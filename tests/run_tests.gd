@@ -459,6 +459,8 @@ func test_raid_sim() -> void:
 
 	check(load("res://scenes/raid/raid.gd").can_instantiate(), "레이드 화면 스크립트 컴파일")
 
+	_test_controls()
+
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
 	L2.enemies = [{"cell": Vector2i(7, 2), "id": "rifleman"}]
@@ -477,3 +479,89 @@ func test_raid_sim() -> void:
 	loud.player.facing = Vector2.UP
 	loud.tick(1.0 / 30.0, {"fire": true})
 	check(loud.enemies[0].state == "search" and not loud.enemies[0].path.is_empty(), "총소리 듣고 수색")
+
+
+func _shots(seen: Array) -> int:
+	return seen.count("shot")
+
+
+func _test_controls() -> void:
+	var ctl: Dictionary = db.rules.controls
+	var L := _room_layout(24, 24)
+	# 조준 구간은 쏘지 않고, 사격 구간은 쏘며, 일단 쏘기 시작하면 fire_off까지 계속 쏜다
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	var aim_only := Vector2.RIGHT * lerpf(float(ctl.aim_dead), float(ctl.fire_off), 0.5)
+	var hold := Vector2.RIGHT * lerpf(float(ctl.fire_off), float(ctl.fire_on), 0.5)
+	check(_shots(_run(sim, 0.5, {"aim": aim_only})) == 0 and sim.player.aiming, "조준 구간: 쏘지 않고 겨누기만")
+	check(_shots(_run(sim, 0.5, {"aim": hold})) == 0, "fire_on에 닿기 전에는 쏘지 않음")
+	check(_shots(_run(sim, 0.3, {"aim": Vector2.RIGHT})) > 0, "사격 구간: 연사형은 밀면 발사")
+	check(_shots(_run(sim, 0.3, {"aim": hold})) > 0, "히스테리시스: 쏘는 중에는 fire_off까지 계속")
+	check(_shots(_run(sim, 0.3, {"aim": aim_only})) == 0, "fire_off 안으로 들어오면 멈춤")
+
+	# 단발형: 떼는 순간 한 발, 안쪽으로 되돌리면 취소
+	var db2: Dictionary = db.duplicate(true)
+	db2.items.pistol_p12.weapon.trigger = "release"
+	var one = RaidSim.new(db2, "factory", _raid_loadout(), 1, L)
+	check(_shots(_run(one, 0.3, {"aim": Vector2.RIGHT})) == 0 and one.player.trigger, "단발형: 밀고 있으면 겨누기만")
+	one.tick(1.0 / 30.0, {"aim": Vector2.RIGHT, "aim_release": true})
+	check(_shots(one.events.map(func(e): return e.type)) == 1, "단발형: 떼면 한 발")
+	_run(one, 0.5, {"aim": Vector2.RIGHT})
+	_run(one, 0.1, {"aim": Vector2.RIGHT * 0.1})
+	one.tick(1.0 / 30.0, {"aim": Vector2.RIGHT * 0.1, "aim_release": true})
+	check(_shots(one.events.map(func(e): return e.type)) == 0, "단발형: 안쪽으로 되돌리면 취소")
+
+	# 탄퍼짐: 멈춰서 겨누면 좁아지고, 움직이면 넓어진다
+	var sp = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	var wide: float = sp.aim().spread_deg
+	_run(sp, 1.0, {"aim": aim_only})
+	var narrow: float = sp.aim().spread_deg
+	_run(sp, 0.3, {"move": Vector2.DOWN, "aim": aim_only})
+	check(narrow < wide and sp.aim().spread_deg > narrow, "멈춰 겨누면 탄퍼짐 감소, 움직이면 증가")
+	var a: Dictionary = sp.aim()
+	check(a.left.distance_to(a.right) > 0.1 and a.aiming, "탄퍼짐 양쪽 경계선")
+
+	# 걷기는 느리고 조용하다, 달리면 발소리를 듣고 온다
+	var LE := _room_layout(24, 24)
+	LE.enemies = [{"cell": Vector2i(2, 7), "id": "scrapper"}]
+	var walk = RaidSim.new(db, "factory", _raid_loadout(), 1, LE)
+	walk.enemies[0].facing = Vector2.DOWN
+	var start: Vector2 = walk.player.pos
+	_run(walk, 0.5, {"move": Vector2.RIGHT * 0.4})
+	var walked: float = walk.player.pos.x - start.x
+	check(walk.enemies[0].state == "patrol", "걷기는 발소리 없음")
+	walk.player.pos = start
+	_run(walk, 0.5, {"move": Vector2.RIGHT})
+	check(walk.player.pos.x - start.x > walked * 1.5, "달리기가 걷기보다 빠름")
+	check(walk.enemies[0].state != "patrol", "달리면 발소리를 듣고 다가옴")
+
+	# 구르기: 빠르게 이동, 스태미나 소모, 재장전 취소, 스태미나가 모자라면 못 구름
+	var roll = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	roll.player.mag.primary = 0
+	roll.tick(1.0 / 30.0, {"reload": true})
+	var p0: Vector2 = roll.player.pos
+	roll.tick(1.0 / 30.0, {"roll": true, "move": Vector2.RIGHT})
+	_run(roll, float(db.rules.player.roll_sec))
+	check(roll.player.pos.x - p0.x > 2.0 and roll.player.reload_left <= 0.0 and roll.player.mag.primary == 0, "구르기: 이동 + 재장전 취소")
+	roll.player.stamina = 0.0
+	var p1: Vector2 = roll.player.pos
+	roll.tick(1.0 / 30.0, {"roll": true, "move": Vector2.RIGHT})
+	check(roll.player.roll_left <= 0.0 and roll.player.pos.x - p1.x < 0.2, "스태미나가 모자라면 구르지 못함")
+
+	# 벽 뒤의 적을 겨누면 막힘 표시
+	var LB := _room_layout(24, 24)
+	for y in range(1, 6):
+		LB.walls[y * 24 + 5] = 1
+	LB.enemies = [{"cell": Vector2i(9, 2), "id": "scrapper"}]
+	var blk = RaidSim.new(db, "factory", _raid_loadout(), 1, LB)
+	blk.player.facing = Vector2.RIGHT
+	var ab: Dictionary = blk.aim()
+	check(ab.blocked and ab.enemy == -1 and ab.pos.x <= 5.01, "벽 뒤의 적을 겨누면 막힌 지점 표시")
+
+	# 상호작용은 한 번 누르면 수색이 이어진다
+	var LC := _room_layout(16, 16)
+	LC.crates = [{"cell": Vector2i(3, 2), "table": "crate_common"}]
+	var tap = RaidSim.new(db, "factory", _raid_loadout(), 1, LC)
+	tap.tick(1.0 / 30.0, {"interact": true})
+	var r0: float = tap.hud().search_ratio
+	var seen := _run(tap, float(db.maps.factory.crate_search_sec) + 0.1)
+	check(r0 >= 0.0 and "opened" in seen, "한 번 눌러 수색 시작 → 끝나면 창")

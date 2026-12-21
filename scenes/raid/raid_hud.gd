@@ -1,6 +1,9 @@
 ## 레이드 HUD: 정보 표시 + 터치 입력. 시뮬레이션을 모르고 값만 받아 그리며, read_input()으로 입력을 넘긴다.
 ## 멀티터치는 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
-## 데스크톱 확인용 키: WASD 이동, Space 사격, R 재장전, H 치료, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
+## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준·사격(바깥 링 = 사격), 버튼 재장전·치료·구르기.
+## 수색은 대상 위 동그라미를, 무기 교체는 오른쪽 위 무기 정보를 누른다.
+## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기,
+## R 재장전, H 치료, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
 ## 창(가방·전리품)과 일시정지 메뉴도 여기서 그린다. 칸을 누르면 transfer_requested만 보내고 결과는 받는 쪽이 다시 넘겨준다.
 extends CanvasLayer
 
@@ -59,17 +62,49 @@ class Pad extends Control:
 		draw_string(font, size / 2.0 + Vector2(-w / 2.0, fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.9 * a))
 
 
-## 총알이 닿을 곳 표시. 적에게 닿으면 진하게.
-class Crosshair extends Control:
-	var on_enemy := false
+## 조준 표시: 탄퍼짐 양쪽 경계선(V자), 흐린 중심 점선, 끝의 십자선. 면은 칠하지 않는다.
+## state: "" | "enemy"(맞는 적 위, 원 추가) | "blocked"(겨눈 적이 벽에 가림, X). gap: 반동·탄퍼짐에 따라 벌어지는 십자선 간격
+class AimView extends Control:
+	var origin := Vector2.ZERO
+	var left := Vector2.ZERO
+	var right := Vector2.ZERO
+	var end := Vector2.ZERO
+	var state := ""
+	var gap := 5.0
+	var lines := false
 
 	func _draw() -> void:
-		var c := Color(1, 1, 1, 0.95 if on_enemy else 0.55)
-		var w := 3.0 if on_enemy else 2.0
+		if lines:
+			draw_line(origin, left, Color(1, 1, 1, 0.35), 1.5, true)
+			draw_line(origin, right, Color(1, 1, 1, 0.35), 1.5, true)
+			draw_dashed_line(origin, end, Color(1, 1, 1, 0.25), 1.5, 6.0)
+		if state == "blocked":
+			for d in [Vector2(1, 1), Vector2(1, -1)]:
+				draw_line(end - d * 9.0, end + d * 9.0, Color(1, 1, 1, 0.6), 2.5, true)
+			return
+		var on := state == "enemy"
+		var c := Color(1, 1, 1, 0.95 if on else 0.6)
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-			draw_line(d * 5.0, d * 14.0, c, w, true)
-		if on_enemy:
-			draw_arc(Vector2.ZERO, 10.0, 0, TAU, 24, c, 1.5, true)
+			draw_line(end + d * gap, end + d * (gap + 9.0), c, 3.0 if on else 2.0, true)
+		if on:
+			draw_arc(end, gap + 5.0, 0, TAU, 24, c, 1.5, true)
+
+
+## 상호작용 동그라미: 대상 위에 흰 원, 수색이 진행되면 안이 차오르고 끝나면 꽉 찬 원
+class Ring extends Control:
+	const R := 30.0
+	var ratio := -1.0
+
+	func _draw() -> void:
+		draw_circle(Vector2.ZERO, R, Color(0, 0, 0, 0.25))
+		draw_arc(Vector2.ZERO, R, 0, TAU, 48, Color(1, 1, 1, 0.9), 3.0, true)
+		if ratio >= 1.0:
+			draw_circle(Vector2.ZERO, R, Color(1, 1, 1, 0.85))
+		elif ratio > 0.0:
+			var pts := PackedVector2Array([Vector2.ZERO])
+			for i in 33:
+				pts.append(Vector2.from_angle(-PI / 2.0 + TAU * ratio * i / 32.0) * (R - 2.0))
+			draw_colored_polygon(pts, Color(1, 1, 1, 0.7))
 
 
 ## 떠 있는 조이스틱: 왼쪽 영역 아무 곳이나 누른 자리가 중심이 된다
@@ -78,6 +113,8 @@ class Stick extends Control:
 	var knob := Vector2.ZERO
 	var active := false
 	var home := Vector2.ZERO
+	var zone := 0.0     # 안쪽 링 (왼쪽: 걷기 구간, 오른쪽: 사격 시작 경계)
+	var hot := false    # 사격 중이면 바깥 링을 굵게
 
 	func value() -> Vector2:
 		return (knob - origin) / STICK_RADIUS if active else Vector2.ZERO
@@ -100,7 +137,9 @@ class Stick extends Control:
 		var o := origin if active else home
 		var k := knob if active else home
 		draw_circle(o - global_position, STICK_RADIUS, Color(1, 1, 1, 0.08))
-		draw_arc(o - global_position, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.3), 2.0, true)
+		draw_arc(o - global_position, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.85 if hot else 0.3), 5.0 if hot else 2.0, true)
+		if zone > 0.0:
+			draw_arc(o - global_position, STICK_RADIUS * zone, 0, TAU, 40, Color(1, 1, 1, 0.15), 1.5, true)
 		draw_circle(k - global_position, 28, Color(1, 1, 1, 0.35 if active else 0.18))
 
 
@@ -109,7 +148,14 @@ var paused := false
 var window_open := false
 
 var _root: Control
-var _crosshair: Crosshair
+var _aim_view: AimView
+var _ring: Ring
+var _aim_stick: Stick
+var _aim_release := false
+var _interact_edge := false
+var _swap_edge := false
+var _was_armed := false
+var _gear_panel: Control
 var _window: Control
 var _menu: Control
 var _stick: Stick
@@ -168,6 +214,7 @@ func _ready() -> void:
 
 	# 오른쪽 위: 무기·탄약·배낭
 	var gear := _panel(Vector2(view.x - m.right - 240, m.top), 240)
+	_gear_panel = gear.get_parent()  # 누르면 무기 교체
 	_weapon = Style.label("", 16, Style.DIM)
 	gear.add_child(_weapon)
 	_ammo = Style.label("", 30)
@@ -193,9 +240,14 @@ func _ready() -> void:
 	_style_bar(_progress)
 	prog.add_child(_progress)
 
-	_crosshair = Crosshair.new()
-	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_crosshair)
+	_aim_view = AimView.new()
+	_aim_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_aim_view)
+	_aim_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ring = Ring.new()
+	_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ring.visible = false
+	_root.add_child(_ring)
 
 	# 오른쪽 위, 정보 패널 옆: 일시정지·가방
 	_button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu)
@@ -207,12 +259,18 @@ func _ready() -> void:
 	_root.add_child(_stick)
 	_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stick.home = Vector2(m.left + 130, view.y - m.bottom - 130)
-	var fire_at := Vector2(view.x - m.right - 120, view.y - m.bottom - 120)
-	_pad("fire", "사격", 72, fire_at)
-	_pad("reload", "재장전", 38, fire_at + Vector2(-150, 30))
-	_pad("interact", "수색", 38, fire_at + Vector2(-120, -100))
-	_pad("heal", "치료", 38, fire_at + Vector2(-10, -160))
-	_pad("swap", "교체", 32, fire_at + Vector2(-230, 60))
+	_stick.zone = float(db.rules.controls.walk_zone)
+	_aim_stick = Stick.new()
+	_aim_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_aim_stick)
+	_aim_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_aim_stick.home = Vector2(view.x - m.right - 150, view.y - m.bottom - 130)
+	_aim_stick.zone = float(db.rules.controls.fire_on)
+	# 버튼은 조준 스틱 왼쪽 위로 둥글게: 엄지를 스틱에서 살짝 옮겨 누른다
+	var at := _aim_stick.home
+	_pad("reload", "재장전", 40, at + Vector2(-175, 40))
+	_pad("roll", "구르기", 40, at + Vector2(-150, -95))
+	_pad("heal", "치료", 40, at + Vector2(-30, -175))
 
 
 # ---------- 입력 ----------
@@ -234,33 +292,58 @@ func _input(event: InputEvent) -> void:
 			if target == "":
 				return
 			_fingers[event.index] = target
-			if target == "stick":
-				_stick.press(event.position)
-			else:
-				_pads[target].set_held(true)
+			match target:
+				"stick":
+					_stick.press(event.position)
+				"aim":
+					_aim_stick.press(event.position)
+				"ring":
+					_interact_edge = true
+				"gear":
+					_swap_edge = true
+				_:
+					_pads[target].set_held(true)
 		elif _fingers.has(event.index):
 			var target: String = _fingers[event.index]
 			_fingers.erase(event.index)
-			if target == "stick":
-				_stick.release()
-			else:
-				_pads[target].set_held(false)
-	elif event is InputEventScreenDrag and _fingers.get(event.index) == "stick":
-		_stick.drag(event.position)
+			match target:
+				"stick":
+					_stick.release()
+				"aim":
+					_aim_release = true  # 마지막 위치는 read_input이 한 번 더 넘긴다 (단발형 발사)
+				"ring", "gear":
+					pass
+				_:
+					_pads[target].set_held(false)
+	elif event is InputEventScreenDrag:
+		match _fingers.get(event.index):
+			"stick":
+				_stick.drag(event.position)
+			"aim":
+				_aim_stick.drag(event.position)
 
 
 func _target_at(p: Vector2) -> String:
 	for name in _pads:
 		if _pads[name].hit(p):
 			return name
-	if p.x < _root.get_viewport_rect().size.x * 0.45 and p.y > 160:
+	if _ring.visible and p.distance_to(_ring.position) <= Ring.R * 1.8:
+		return "ring"
+	if _gear_panel.get_global_rect().has_point(p):
+		return "gear"
+	var w := _root.get_viewport_rect().size.x
+	if p.y > 160 and p.x < w * 0.45:
 		return "stick"
+	if p.y > 160 and p.x > w * 0.55:
+		return "aim"
 	return ""
 
 
 func _release_all() -> void:
 	_fingers.clear()
 	_stick.release()
+	_aim_stick.release()
+	_aim_release = false
 	for p in _pads.values():
 		p.set_held(false)
 		p.take_edge()
@@ -287,16 +370,31 @@ func _back() -> void:
 func read_input() -> Dictionary:
 	var keys := Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
-		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
-	var move := _stick.value() if _stick.active else keys.limit_length(1.0)
-	return {
-		"move": move,
-		"fire": _pads.fire.held or Input.is_physical_key_pressed(KEY_SPACE),
-		"interact": _pads.interact.held or Input.is_physical_key_pressed(KEY_E),
+		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length(1.0)
+	if Input.is_physical_key_pressed(KEY_CTRL):
+		keys *= 0.4
+	var arrows := Vector2(
+		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
+		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
+	var release := _aim_release
+	var aim := _aim_stick.value() if _aim_stick.active else arrows
+	if release:
+		_aim_release = false
+		_aim_stick.release()
+	var input := {
+		"move": _stick.value() if _stick.active else keys,
+		"aim": aim,
+		"aim_release": release,
+		"fire": Input.is_physical_key_pressed(KEY_SPACE),
+		"interact": _interact_edge or Input.is_physical_key_pressed(KEY_E),
+		"swap": _swap_edge or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
 		"heal": _pads.heal.take_edge() or _key_edge(KEY_H),
-		"swap": _pads.swap.take_edge() or _key_edge(KEY_TAB),
+		"roll": _pads.roll.take_edge() or _key_edge(KEY_SHIFT),
 	}
+	_interact_edge = false
+	_swap_edge = false
+	return input
 
 
 func _key_edge(key: Key) -> bool:
@@ -321,9 +419,14 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_weapon.text = s.weapon
 	_ammo.text = "%d / %d" % [s.mag, s.reserve]
 	_bag.text = "배낭 " + s.bag
-	_pads.interact.enabled = s.can_interact
 	_pads.heal.enabled = s.can_heal
-	_pads.swap.enabled = s.can_swap
+	_pads.roll.enabled = s.can_roll
+	if s.armed and not _was_armed:
+		Input.vibrate_handheld(20)  # 사격 구간에 들어선 순간 짧게
+	_was_armed = s.armed
+	if _aim_stick.hot != s.armed:
+		_aim_stick.hot = s.armed
+		_aim_stick.queue_redraw()
 	for p in _pads.values():
 		p.queue_redraw()
 	_progress.get_parent().visible = not s.progress.is_empty()
@@ -341,14 +444,23 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_flash.color.a = maxf(0.0, _flash.color.a - 0.03)
 
 
-## screen_pos가 null이면 숨긴다
-func show_crosshair(screen_pos, on_enemy: bool) -> void:
-	_crosshair.visible = screen_pos != null and not window_open and not paused
-	if _crosshair.visible:
-		_crosshair.position = screen_pos
-		if _crosshair.on_enemy != on_enemy:
-			_crosshair.on_enemy = on_enemy
-			_crosshair.queue_redraw()
+## 화면 좌표로 받은 조준 표시. a가 비어 있으면(무기 없음) 숨긴다.
+func show_aim(a: Dictionary) -> void:
+	_aim_view.visible = not a.is_empty() and not window_open and not paused
+	if not _aim_view.visible:
+		return
+	for k in ["origin", "left", "right", "end", "state", "gap", "lines"]:
+		_aim_view.set(k, a[k])
+	_aim_view.queue_redraw()
+
+
+## screen_pos가 null이면 숨긴다. ratio: -1 대기, 0~1 수색 진행
+func show_ring(screen_pos, ratio: float) -> void:
+	_ring.visible = screen_pos != null and not window_open and not paused
+	if _ring.visible:
+		_ring.position = screen_pos
+		_ring.ratio = ratio
+		_ring.queue_redraw()
 
 
 # ---------- 가방·전리품 창 ----------

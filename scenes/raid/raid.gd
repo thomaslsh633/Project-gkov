@@ -13,6 +13,8 @@ const WALL_HEIGHT := 2.0
 const CAMERA_OFFSET := Vector3(0, 15, 10)
 const TRACER_SEC := 0.05
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
+const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
+const RING_HEIGHT := 0.9
 
 var sim: RaidSim
 var hud: RaidHud
@@ -23,8 +25,6 @@ var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _state := {}         # 마지막 sim.hud()
-var _outlined: Node3D
-var _outline_mats: Array = []
 
 
 func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int) -> void:
@@ -62,7 +62,7 @@ func _physics_process(dt: float) -> void:
 func _process(dt: float) -> void:
 	if sim == null:
 		return
-	_place(_player, sim.player, dt, _input.get("fire", false))
+	_place(_player, sim.player, dt, sim.player.aiming or sim.player.trigger)
 	for i in _enemies.size():
 		var e: Dictionary = sim.enemies[i]
 		if e.hp > 0.0:
@@ -75,14 +75,30 @@ func _process(dt: float) -> void:
 	for i in _crates.size():
 		if _crates[i] != null and sim.crates[i].items != null and sim.crates[i].items.is_empty():
 			_crates[i].visible = false
-	var target := _player.position + CAMERA_OFFSET
-	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 8.0))
 	var aim := sim.aim()
-	hud.show_crosshair(_cam.unproject_position(Vector3(aim.pos.x, AIM_HEIGHT, aim.pos.y)) if not aim.is_empty() else null,
-			aim.get("enemy", -2) >= 0)
-	_outline(_interactable_node())
-	for m in _outline_mats:
-		m.stencil_outline_thickness = 0.04 + 0.02 * sin(Time.get_ticks_msec() / 150.0)  # 숨쉬듯 굵기가 변해 눈에 띄게
+	var target := _player.position + CAMERA_OFFSET
+	if aim.get("aiming", false):
+		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * LOOK_AHEAD
+	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
+	if aim.is_empty():
+		hud.show_aim({})
+	else:
+		hud.show_aim({
+			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
+			"end": _screen(aim.pos), "lines": aim.aiming or sim.player.trigger,
+			"state": "enemy" if aim.enemy >= 0 else ("blocked" if aim.blocked else ""),
+			"gap": 4.0 + aim.spread_deg * 1.5,
+		})
+	var i: int = _state.get("interact_index", -1)
+	if i >= 0 and i < sim.crates.size():
+		var c: Vector2 = sim.crates[i].pos
+		hud.show_ring(_cam.unproject_position(Vector3(c.x, RING_HEIGHT, c.y)), _state.search_ratio)
+	else:
+		hud.show_ring(null, -1.0)
+
+
+func _screen(p: Vector2) -> Vector2:
+	return _cam.unproject_position(Vector3(p.x, AIM_HEIGHT, p.y))
 
 
 func _show_window() -> void:
@@ -95,37 +111,12 @@ func _after_transfer() -> void:
 	_show_window()
 
 
-## 상호작용할 수 있는 가장 가까운 상자 또는 시체의 노드
-func _interactable_node() -> Node3D:
-	var i: int = _state.get("interact_index", -1)
-	if i < 0 or i >= sim.crates.size():
-		return null
-	return _enemies[sim.crates[i].enemy] if sim.crates[i].body else _crates[i]
-
-
-## 윤곽선: 노드의 재질에 스텐실 윤곽을 켠다 (평평한 상자 면에서도 끊기지 않는다)
-func _outline(node: Node3D) -> void:
-	if node == _outlined:
-		return
-	_outline_mats.clear()
-	for n in [_outlined, node]:
-		if n == null:
-			continue
-		var on: bool = n == node
-		for mi in ([n] if n is MeshInstance3D else []) + n.find_children("*", "MeshInstance3D", true, false):
-			var m: BaseMaterial3D = mi.material_override
-			m.stencil_mode = BaseMaterial3D.STENCIL_MODE_OUTLINE if on else BaseMaterial3D.STENCIL_MODE_DISABLED
-			m.stencil_color = Color.WHITE
-			if on and not m in _outline_mats:
-				_outline_mats.append(m)
-	_outlined = node
-
-
 func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:
 	node.position = Vector3(actor.pos.x, 0, actor.pos.y)
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
 	_phase[node] = _phase.get(node, 0.0) + (dt * 10.0 if actor.moving else 0.0)
 	node.pose(_phase[node], 0.7 if actor.moving else 0.0, 1.0 if aim else 0.0)
+	node.rotation.x = 0.6 if actor.get("roll_left", 0.0) > 0.0 else 0.0  # 구르기: 앞으로 숙인 자세
 
 
 # ---------- 월드 만들기 ----------
