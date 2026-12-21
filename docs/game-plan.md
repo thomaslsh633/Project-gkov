@@ -252,9 +252,10 @@ tests/       run_tests.gd      헤드리스 테스트
 - 레이드: 탄창 장전·재장전, 치료, 탈출과 탄 반환, 시간 초과, 사격으로 적 처치 → 시체 수색(움직이면 끊김), 적에게 사망, 총소리에 반응
 
 ### 5.6 빌드 파이프라인
-- 필요 도구: Godot 4.8 에디터(헤드리스), Android 내보내기 템플릿, JDK 17, Android SDK(platform-tools, build-tools, platform).
-- 디버그 APK: `godot --headless --export-debug "Android" build/blockfall-debug.apk`
-- 이 클라우드 환경에서 Godot 4.8 다운로드, 헤드리스 테스트, 가상 화면 렌더링까지 확인했습니다. Android SDK와 내보내기 템플릿 설치 후 APK 생성은 M0에서 진행합니다.
+- `tools/build_apk.sh` 한 번으로 끝납니다. Godot 4.8, Android 내보내기 템플릿(필요한 3개 파일만 범위 요청으로 추출), Android SDK, 테스트 서명 키 중 없는 것을 받거나 만들고, 테스트가 통과할 때만 `build/blockfall.apk`(arm64, Android 7.0+)를 내보냅니다. JDK 17 이상이 필요합니다.
+- 서명 키는 저장소 밖(`~/.android/blockfall-test.keystore`)에 둡니다. 키가 바뀌면 기기에서 기존 앱을 지워야 새 APK가 설치됩니다.
+- 내보내기 설정은 `export_presets.cfg`에 있습니다. `data/*.json`을 포함하고 `tests/`와 `docs/`는 뺍니다.
+- 한글 글꼴은 Noto Sans KR(SIL OFL, `fonts/OFL.txt`)을 같이 넣습니다.
 - 조작감과 성능은 실기기에서만 확인할 수 있습니다. APK를 직접 설치해서 검증합니다.
 
 ---
@@ -263,7 +264,8 @@ tests/       run_tests.gd      헤드리스 테스트
 
 ### M0 — 빌드 파이프라인 (가장 먼저)
 - [x] 프로젝트 골격, 데이터·규칙 레이어, 128 스킨 블록 캐릭터, 은신처 UI, 헤드리스 테스트 통과
-- [ ] Android 디버그 APK가 생성되어 실기기에서 실행되는 것까지 확인
+- [x] 서명된 Android APK 생성 (`tools/build_apk.sh`)
+- [ ] 실기기에서 실행·조작감·성능 확인
 
 ### M1 — 핵심 루프 1바퀴
 1. [x] 블록 캐릭터(6파츠 + 스킨)를 만들고 보행 애니메이션을 붙입니다.
