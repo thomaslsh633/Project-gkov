@@ -3,7 +3,8 @@
 ##
 ## input: { move: Vector2(길이 0~1), fire: bool, interact: bool(누르고 있기),
 ##          reload: bool, heal: bool, swap: bool (이번 프레임에 눌림) }
-## events(매 tick 새로 채움): {type: shot|player_hit|enemy_hit|enemy_died|loot|bag_full|reload|heal|swap, ...}
+## events(매 tick 새로 채움): {type: shot|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap, ...}
+## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -31,7 +32,8 @@ var events: Array = []
 
 var player := {}
 var enemies: Array = []
-var crates: Array = []   # {pos, table, items(null = 미개봉), search_sec, body}
+var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body}
+var opened := -1         # 전리품 창에 열린 상자 번호
 
 
 ## layout을 주면 지도 생성을 건너뛴다 (테스트용 고정 지도)
@@ -119,6 +121,7 @@ func hud() -> Dictionary:
 		"reserve": _ammo_count(ammo_id) if w else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_interact": crate >= 0,
+		"interact_index": crate,
 		"can_heal": _first_consumable() != "",
 		"extract_vec": _center(near_extract) - player.pos,
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
@@ -180,18 +183,21 @@ func _update_player(dt: float, input: Dictionary) -> void:
 			_shoot(p.pos, p.facing, ws, 1.0, -1)
 			_noise(p.pos)
 
-	if input.get("interact", false) and p.heal_left <= 0.0 and not p.moving:
+	if p.moving:
+		opened = -1
+	if input.get("interact", false) and p.heal_left <= 0.0 and not p.moving and p.search != -2:
 		var i := _nearest_crate()
 		if i < 0:
 			p.search = -1
+		elif crates[i].items != null:
+			_open_crate(i)
 		else:
 			if p.search != i:
 				p.search = i
 				p.search_t = 0.0
 			p.search_t += dt
 			if p.search_t >= crates[i].search_sec:
-				_loot_crate(i)
-				p.search = -1
+				_open_crate(i)
 	elif not input.get("interact", false):
 		p.search = -1
 
@@ -213,22 +219,62 @@ func _auto_target(max_range: float) -> int:
 	return best
 
 
-func _loot_crate(i: int) -> void:
+func _open_crate(i: int) -> void:
 	var c: Dictionary = crates[i]
 	if c.items == null:
-		c.items = Loot.roll(db.loot_tables[c.table], rng)
-	var left := []
-	for s in c.items:
-		var added := Inventory.add(loadout.backpack, Loadout.capacity(loadout, db, "backpack"), db.items,
-				Inventory.new_stack(db.items, s.id, int(s.qty)))
-		if added.ok:
-			loadout.backpack = added.stacks
-			events.append({"type": "loot", "id": s.id, "name": db.items[s.id].name, "qty": int(s.qty)})
+		c.items = Loot.roll(db.loot_tables[c.table], rng).map(func(r): return Inventory.new_stack(db.items, r.id, int(r.qty)))
+	opened = i
+	player.search = -2  # 버튼을 뗄 때까지 다시 열지 않는다
+	events.append({"type": "opened", "index": i})
+
+
+## 창에서 칸 하나를 누름: 전리품 -> 배낭(가득이면 주머니), 배낭 -> 열린 상자(없으면 주머니), 주머니 -> 배낭
+func transfer(from: String, index: int) -> Dictionary:
+	if outcome != "" or (from == "loot" and opened < 0):
+		return {"ok": false, "reason": "열린 상자 없음"}
+	var src: Array = crates[opened].items if from == "loot" else loadout[from]
+	if index < 0 or index >= src.size():
+		return {"ok": false, "reason": "잘못된 칸"}
+	var stack: Dictionary = src[index]
+	var dests: Array = {"loot": ["backpack", "pouch"], "pouch": ["backpack"],
+			"backpack": ["loot"] if opened >= 0 else ["pouch"]}[from]
+	for to in dests:
+		if to == "loot":
+			crates[opened].items.append(stack)
 		else:
-			left.append(s)
-	c.items = left
-	if not left.is_empty():
-		events.append({"type": "bag_full"})
+			var added := Inventory.add(loadout[to], Loadout.capacity(loadout, db, to), db.items, stack)
+			if not added.ok:
+				continue
+			loadout[to] = added.stacks
+		src.remove_at(index)
+		if from == "loot":
+			events.append({"type": "loot", "id": stack.id, "name": db.items[stack.id].name, "qty": int(stack.qty)})
+		return {"ok": true}
+	events.append({"type": "bag_full"})
+	return {"ok": false, "reason": "공간 부족"}
+
+
+func close() -> void:
+	opened = -1
+
+
+## 레이드 포기 = 사망 처리
+func abandon() -> void:
+	if outcome == "":
+		_end("died")
+
+
+## 지금 쏘면 맞는 곳(퍼짐 제외): {pos, enemy(맞는 적 번호, 없으면 -1)}. 무기가 없으면 빈 사전.
+func aim() -> Dictionary:
+	var w = _weapon_def(player.slot)
+	if w == null:
+		return {}
+	var dir: Vector2 = player.facing
+	var target := _auto_target(float(w.weapon.range))
+	if target >= 0:
+		dir = (enemies[target].pos - player.pos).normalized()
+	var t := _trace(player.pos, dir, float(w.weapon.range), -1)
+	return {"pos": player.pos + dir * t.dist, "enemy": maxi(t.hit, -1)}
 
 
 # ---------- 적 ----------
@@ -333,8 +379,18 @@ func _noise(at: Vector2) -> void:
 ## shooter: -1 = 플레이어, 그 외 = 적 인덱스
 func _shoot(from: Vector2, facing: Vector2, w: Dictionary, spread_mult: float, shooter: int) -> void:
 	var dir := facing.rotated(deg_to_rad(float(w.spread_deg) * spread_mult) * rng.randf_range(-0.5, 0.5))
-	var end := Grid.ray(layout.walls, layout.size, from, dir, float(w.range))
-	var hit := -2  # -2 없음, -1 플레이어, 0+ 적
+	var t := _trace(from, dir, float(w.range), shooter)
+	events.append({"type": "shot", "from": from, "to": from + dir * t.dist, "by": shooter})
+	if t.hit == -1:
+		_hit_player(w)
+	elif t.hit >= 0:
+		_hit_enemy(t.hit, w)
+
+
+## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
+func _trace(from: Vector2, dir: Vector2, max_range: float, shooter: int) -> Dictionary:
+	var end := Grid.ray(layout.walls, layout.size, from, dir, max_range)
+	var hit := -2
 	if shooter == -1:
 		for i in enemies.size():
 			if enemies[i].hp <= 0.0:
@@ -348,11 +404,7 @@ func _shoot(from: Vector2, facing: Vector2, w: Dictionary, spread_mult: float, s
 		if t >= 0.0 and t < end:
 			end = t
 			hit = -1
-	events.append({"type": "shot", "from": from, "to": from + dir * end, "by": shooter})
-	if hit == -1:
-		_hit_player(w)
-	elif hit >= 0:
-		_hit_enemy(hit, w)
+	return {"dist": end, "hit": hit}
 
 
 func _hit_player(w: Dictionary) -> void:
@@ -381,7 +433,7 @@ func _hit_enemy(index: int, w: Dictionary) -> void:
 		_path_to(e, player.pos)
 	events.append({"type": "enemy_hit", "index": index})
 	if e.hp <= 0.0:
-		crates.append({"pos": e.pos, "table": def.drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true})
+		crates.append({"pos": e.pos, "table": def.drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true, "enemy": index})
 		events.append({"type": "enemy_died", "index": index})
 
 

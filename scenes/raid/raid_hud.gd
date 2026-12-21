@@ -1,11 +1,22 @@
 ## 레이드 HUD: 정보 표시 + 터치 입력. 시뮬레이션을 모르고 값만 받아 그리며, read_input()으로 입력을 넘긴다.
 ## 멀티터치는 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
-## 데스크톱 확인용 키: WASD 이동, Space 사격, R 재장전, H 치료, E 수색, Tab 무기 교체.
+## 데스크톱 확인용 키: WASD 이동, Space 사격, R 재장전, H 치료, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
+## 창(가방·전리품)과 일시정지 메뉴도 여기서 그린다. 칸을 누르면 transfer_requested만 보내고 결과는 받는 쪽이 다시 넘겨준다.
 extends CanvasLayer
 
+signal transfer_requested(from: String, index: int)  # from: loot | backpack | pouch
+signal window_closed
+signal bag_requested
+signal take_all_requested
+signal abandon_requested
+
 const Style = preload("res://scenes/ui/ui_style.gd")
+const ItemCell = preload("res://scenes/ui/item_cell.gd")
+const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
+const Loadout = preload("res://core/loadout.gd")
 
 const STICK_RADIUS := 70.0
+const WINDOW_W := 380.0  # 가방·전리품 창 너비 (칸 5개)
 
 
 ## 원형 터치 버튼
@@ -48,6 +59,19 @@ class Pad extends Control:
 		draw_string(font, size / 2.0 + Vector2(-w / 2.0, fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.9 * a))
 
 
+## 총알이 닿을 곳 표시. 적에게 닿으면 진하게.
+class Crosshair extends Control:
+	var on_enemy := false
+
+	func _draw() -> void:
+		var c := Color(1, 1, 1, 0.95 if on_enemy else 0.55)
+		var w := 3.0 if on_enemy else 2.0
+		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(d * 5.0, d * 14.0, c, w, true)
+		if on_enemy:
+			draw_arc(Vector2.ZERO, 10.0, 0, TAU, 24, c, 1.5, true)
+
+
 ## 떠 있는 조이스틱: 왼쪽 영역 아무 곳이나 누른 자리가 중심이 된다
 class Stick extends Control:
 	var origin := Vector2.ZERO
@@ -80,7 +104,14 @@ class Stick extends Control:
 		draw_circle(k - global_position, 28, Color(1, 1, 1, 0.35 if active else 0.18))
 
 
+var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는다
+var paused := false
+var window_open := false
+
 var _root: Control
+var _crosshair: Crosshair
+var _window: Control
+var _menu: Control
 var _stick: Stick
 var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
@@ -162,6 +193,14 @@ func _ready() -> void:
 	_style_bar(_progress)
 	prog.add_child(_progress)
 
+	_crosshair = Crosshair.new()
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_crosshair)
+
+	# 오른쪽 위, 정보 패널 옆: 일시정지·가방
+	_button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu)
+	_button("가방", Vector2(view.x - m.right - 240 - 68, m.top + 64), bag_requested.emit)
+
 	# 조작부
 	_stick = Stick.new()
 	_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -179,6 +218,16 @@ func _ready() -> void:
 # ---------- 입력 ----------
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_ESCAPE:
+			_back()
+		elif event.physical_keycode == KEY_I and not paused:
+			if window_open:
+				close_window()
+			else:
+				bag_requested.emit()
+	if paused or window_open:
+		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			var target := _target_at(event.position)
@@ -207,6 +256,32 @@ func _target_at(p: Vector2) -> String:
 	if p.x < _root.get_viewport_rect().size.x * 0.45 and p.y > 160:
 		return "stick"
 	return ""
+
+
+func _release_all() -> void:
+	_fingers.clear()
+	_stick.release()
+	for p in _pads.values():
+		p.set_held(false)
+		p.take_edge()
+
+
+## 앱이 뒤로 가면 자동으로 일시정지
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if _root and not paused:
+			_open_menu()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 뒤로 가기
+		_back()
+
+
+func _back() -> void:
+	if paused:
+		_close_menu()
+	elif window_open:
+		close_window()
+	else:
+		_open_menu()
 
 
 func read_input() -> Dictionary:
@@ -266,6 +341,181 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_flash.color.a = maxf(0.0, _flash.color.a - 0.03)
 
 
+## screen_pos가 null이면 숨긴다
+func show_crosshair(screen_pos, on_enemy: bool) -> void:
+	_crosshair.visible = screen_pos != null and not window_open and not paused
+	if _crosshair.visible:
+		_crosshair.position = screen_pos
+		if _crosshair.on_enemy != on_enemy:
+			_crosshair.on_enemy = on_enemy
+			_crosshair.queue_redraw()
+
+
+# ---------- 가방·전리품 창 ----------
+
+## 왼쪽 가장자리에 가방(장비·배낭·주머니), 오른쪽 위에 전리품을 따로 띄우고 가운데는 게임 화면을 그대로 보여 준다.
+## loot가 null이면 열린 상자가 없어 가방만 뜬다. 열려 있으면 내용만 다시 그린다.
+func show_window(loadout: Dictionary, loot) -> void:
+	_release_all()
+	window_open = true
+	if _window:
+		_window.queue_free()
+	_window = Control.new()
+	_window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_window)
+	_window.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_set_controls_visible(false)
+	var view := _root.get_viewport_rect().size
+	var m := Style.safe_margins(_root)
+
+	var bag := _window_panel(Vector2(m.left, m.top), Vector2(WINDOW_W, view.y - m.top - m.bottom))
+	var head := HBoxContainer.new()
+	bag.add_child(head)
+	var title := Style.label("가방", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var close := Button.new()
+	close.text = "닫기"
+	close.custom_minimum_size = Vector2(96, 48)
+	close.pressed.connect(close_window)
+	head.add_child(close)
+	var eq := HBoxContainer.new()
+	bag.add_child(eq)
+	for slot in HideoutLogic.SLOT_NAMES:
+		var c := ItemCell.new()
+		eq.add_child(c)
+		c.setup(loadout.equipment.get(slot), db, false, HideoutLogic.SLOT_NAMES[slot])
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # 레이드 중 장비 교체는 하지 않는다
+	for cont in ["backpack", "pouch"]:
+		var cap := Loadout.capacity(loadout, db, cont)
+		bag.add_child(Style.label("%s  %d/%d" % [HideoutLogic.CONTAINER_NAMES[cont], loadout[cont].size(), cap], 14, Style.DIM))
+		_window_grid(bag, loadout[cont], cap, cont, cont == "backpack")
+	bag.add_child(Style.label("배낭 칸을 누르면 %s, 주머니 칸을 누르면 배낭으로" % ("상자로" if loot != null else "주머니로"), 13, Style.DIM))
+
+	if loot == null:
+		return
+	var right := _window_panel(Vector2(view.x - m.right - WINDOW_W, m.top), Vector2(WINDOW_W, 0))
+	right.add_child(Style.label("전리품 (%d)" % loot.size(), 22))
+	if loot.is_empty():
+		right.add_child(Style.label("비어 있음", 16, Style.DIM))
+	else:
+		_window_grid(right, loot, 0, "loot", false)
+		right.add_child(Style.label("누르면 배낭으로 (가득 차면 주머니로)", 13, Style.DIM))
+		var all := Button.new()
+		all.text = "모두 가져가기"
+		all.custom_minimum_size = Vector2(0, 52)
+		all.pressed.connect(take_all_requested.emit)
+		right.add_child(all)
+
+
+func close_window() -> void:
+	if _window:
+		_window.queue_free()
+		_window = null
+	window_open = false
+	_set_controls_visible(true)
+	window_closed.emit()
+
+
+## 창이 떠 있는 동안 남은 시간과 피격 표시만 남기고 HUD를 숨긴다
+func _set_controls_visible(v: bool) -> void:
+	for c in _root.get_children():
+		if c not in [_window, _menu, _flash, _time.get_parent()]:
+			c.visible = v
+	_progress.get_parent().visible = false  # 다음 show_state가 상황에 맞게 다시 켠다
+
+
+## 어두운 반투명 판 하나. 반환값은 내용을 넣을 VBox. size.y가 0이면 내용 높이에 맞춘다.
+func _window_panel(pos: Vector2, size: Vector2) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", Style.box(Color(0, 0, 0, 0.72), Style.LINE, 1, 8))
+	_window.add_child(panel)
+	panel.position = pos
+	panel.custom_minimum_size = size
+	panel.size = size
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	panel.add_child(v)
+	return v
+
+
+## capacity만큼 빈 칸을 채운다 (0이면 채우지 않음). scroll이면 남는 높이를 채우고 넘치면 스크롤한다.
+func _window_grid(parent: Control, stacks: Array, capacity: int, src: String, scroll: bool) -> void:
+	var holder: Control = parent
+	if scroll or capacity == 0:
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		if scroll:
+			sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		else:  # 전리품: 3줄까지 보이고 넘치면 스크롤
+			sc.custom_minimum_size.y = mini(ceili(stacks.size() / 5.0), 3) * (Style.CELL_SIZE + 6)
+		parent.add_child(sc)
+		holder = sc
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	holder.add_child(grid)
+	for i in maxi(stacks.size(), capacity):
+		var c := ItemCell.new()
+		grid.add_child(c)
+		c.setup(stacks[i] if i < stacks.size() else null, db, false)
+		c.pressed.connect(func(): transfer_requested.emit(src, i))
+
+
+# ---------- 일시정지 ----------
+
+func _open_menu() -> void:
+	_release_all()
+	paused = true
+	_show_menu("일시정지", [["계속하기", _close_menu], ["레이드 포기", _confirm_abandon]])
+
+
+func _confirm_abandon() -> void:
+	_show_menu("레이드를 포기할까요?\n가져온 장비와 전리품을 모두 잃습니다.",
+			[["포기", func(): abandon_requested.emit()], ["취소", _open_menu]])
+
+
+func _close_menu() -> void:
+	if _menu:
+		_menu.queue_free()
+		_menu = null
+	paused = false
+
+
+func _show_menu(title: String, items: Array) -> void:
+	if _menu:
+		_menu.queue_free()
+	_menu = _overlay()
+	var v := VBoxContainer.new()
+	v.custom_minimum_size.x = 360
+	v.add_theme_constant_override("separation", 12)
+	var panel := PanelContainer.new()
+	panel.add_child(v)
+	_menu.get_child(0).add_child(panel)
+	var l := Style.label(title, 22)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	for it in items:
+		var b := Button.new()
+		b.text = it[0]
+		b.custom_minimum_size = Vector2(0, 60)
+		b.pressed.connect(it[1])
+		v.add_child(b)
+
+
+## 화면을 덮는 반투명 판 + 가운데 정렬 상자. 내용은 get_child(0)에 넣는다.
+func _overlay() -> Control:
+	var o := ColorRect.new()
+	o.color = Color(0, 0, 0, 0.6)
+	_root.add_child(o)
+	o.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	o.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return o
+
+
 func _notify(text: String) -> void:
 	var l := Style.label(text, 16)
 	_feed.add_child(l)
@@ -279,6 +529,16 @@ func _pad(name: String, text: String, radius: float, center: Vector2) -> void:
 	_root.add_child(p)
 	p.position = center - p.size / 2.0
 	_pads[name] = p
+
+
+func _button(text: String, pos: Vector2, on_press: Callable) -> void:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(60, 56)
+	b.position = pos
+	b.pressed.connect(on_press)
+	_root.add_child(b)
 
 
 func _panel(pos: Vector2, width: float) -> VBoxContainer:

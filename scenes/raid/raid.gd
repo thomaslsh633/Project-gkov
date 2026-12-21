@@ -12,6 +12,7 @@ const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const WALL_HEIGHT := 2.0
 const CAMERA_OFFSET := Vector3(0, 15, 10)
 const TRACER_SEC := 0.05
+const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 
 var sim: RaidSim
 var hud: RaidHud
@@ -21,24 +22,39 @@ var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러�
 var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
+var _state := {}         # 마지막 sim.hud()
+var _outlined: Node3D
+var _outline_mats: Array = []
 
 
 func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int) -> void:
 	sim = RaidSim.new(db, map_id, loadout, seed)
 	hud = RaidHud.new()
+	hud.db = db
 	add_child(hud)
+	hud.bag_requested.connect(_show_window)
+	hud.transfer_requested.connect(func(from: String, index: int): sim.transfer(from, index); _after_transfer())
+	hud.take_all_requested.connect(func():
+		while sim.opened >= 0 and not sim.crates[sim.opened].items.is_empty() and sim.transfer("loot", 0).ok:
+			pass
+		_after_transfer())
+	hud.window_closed.connect(sim.close)
+	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
 	_build_world(db, player_skin)
 
 
 func _physics_process(dt: float) -> void:
-	if sim == null or sim.outcome != "":
+	if sim == null or sim.outcome != "" or hud.paused:
 		return
-	_input = hud.read_input()
+	_input = {} if hud.window_open else hud.read_input()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
 	sim.tick(dt, _input)
-	hud.show_state(sim.hud(), sim.events)
+	_state = sim.hud()
+	hud.show_state(_state, sim.events)
 	for e in sim.events:
 		if e.type == "shot":
 			_tracer(e.from, e.to)
+		elif e.type == "opened":
+			_show_window()
 	if sim.outcome != "":
 		finished.emit(sim.outcome, sim.loadout)
 
@@ -61,6 +77,48 @@ func _process(dt: float) -> void:
 			_crates[i].visible = false
 	var target := _player.position + CAMERA_OFFSET
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 8.0))
+	var aim := sim.aim()
+	hud.show_crosshair(_cam.unproject_position(Vector3(aim.pos.x, AIM_HEIGHT, aim.pos.y)) if not aim.is_empty() else null,
+			aim.get("enemy", -2) >= 0)
+	_outline(_interactable_node())
+	for m in _outline_mats:
+		m.stencil_outline_thickness = 0.04 + 0.02 * sin(Time.get_ticks_msec() / 150.0)  # 숨쉬듯 굵기가 변해 눈에 띄게
+
+
+func _show_window() -> void:
+	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null)
+
+
+func _after_transfer() -> void:
+	hud.show_state(sim.hud(), sim.events)  # 획득 알림·배낭 칸 수
+	sim.events.clear()
+	_show_window()
+
+
+## 상호작용할 수 있는 가장 가까운 상자 또는 시체의 노드
+func _interactable_node() -> Node3D:
+	var i: int = _state.get("interact_index", -1)
+	if i < 0 or i >= sim.crates.size():
+		return null
+	return _enemies[sim.crates[i].enemy] if sim.crates[i].body else _crates[i]
+
+
+## 윤곽선: 노드의 재질에 스텐실 윤곽을 켠다 (평평한 상자 면에서도 끊기지 않는다)
+func _outline(node: Node3D) -> void:
+	if node == _outlined:
+		return
+	_outline_mats.clear()
+	for n in [_outlined, node]:
+		if n == null:
+			continue
+		var on: bool = n == node
+		for mi in ([n] if n is MeshInstance3D else []) + n.find_children("*", "MeshInstance3D", true, false):
+			var m: BaseMaterial3D = mi.material_override
+			m.stencil_mode = BaseMaterial3D.STENCIL_MODE_OUTLINE if on else BaseMaterial3D.STENCIL_MODE_DISABLED
+			m.stencil_color = Color.WHITE
+			if on and not m in _outline_mats:
+				_outline_mats.append(m)
+	_outlined = node
 
 
 func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:

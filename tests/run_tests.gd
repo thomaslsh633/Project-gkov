@@ -419,9 +419,45 @@ func test_raid_sim() -> void:
 	_run(fight, 0.5, {"interact": true, "move": Vector2.UP})
 	check(fight.crates[0].items == null, "움직이면 수색 안 됨")
 	fight.player.pos = fight.crates[0].pos + Vector2(-0.8, 0)
-	_run(fight, 1.2, {"interact": true})
-	check(fight.loadout.backpack.size() > before or "bag_full" in seen, "수색하면 배낭에 전리품")
-	check(fight.hud().can_interact == false, "다 가져간 시체는 상호작용 없음")
+	var opened_seen := _run(fight, 1.2, {"interact": true})
+	check("opened" in opened_seen and fight.opened == 0 and fight.loadout.backpack.size() == before, "수색이 끝나면 전리품 창이 열리고 자동으로 담지 않음")
+	_run(fight, 0.2, {"move": Vector2.UP})
+	check(fight.opened == -1, "움직이면 창이 닫힘")
+	fight.player.pos = fight.crates[0].pos + Vector2(-0.8, 0)
+	fight.tick(1.0 / 30.0, {})
+	fight.tick(1.0 / 30.0, {"interact": true})
+	check(fight.opened == 0, "이미 수색한 시체는 바로 열림")
+	fight.crates[0].items.append(Inventory.new_stack(db.items, "bandage", 1))
+	var loot_n: int = fight.crates[0].items.size()
+	check(fight.transfer("loot", loot_n - 1).ok and Inventory.count(fight.loadout.backpack, "bandage") == 3, "전리품 -> 배낭")
+	check(fight.crates[0].items.size() == loot_n - 1 and "loot" in fight.events.map(func(e): return e.type), "옮기면 상자에서 빠지고 획득 알림")
+	var bp: int = fight.loadout.backpack.size()
+	check(fight.transfer("backpack", 0).ok and fight.loadout.backpack.size() == bp - 1 and fight.crates[0].items.size() == loot_n, "배낭 -> 열린 상자")
+	check(not fight.transfer("loot", 99).ok, "없는 칸은 거부")
+	while not fight.crates[0].items.is_empty() and fight.transfer("loot", 0).ok:
+		pass
+	check(fight.crates[0].items.is_empty() or "bag_full" in fight.events.map(func(e): return e.type), "모두 가져가기")
+	fight.close()
+	check(not fight.transfer("loot", 0).ok, "상자를 닫으면 전리품 이동 불가")
+	check(fight.transfer("backpack", 0).ok and fight.loadout.pouch.size() == 1, "상자 없이 배낭 -> 주머니")
+	check(fight.transfer("pouch", 0).ok and fight.loadout.pouch.is_empty(), "주머니 -> 배낭")
+	if fight.crates[0].items.is_empty():
+		check(fight.hud().can_interact == false, "다 가져간 시체는 상호작용 없음")
+
+	# 조준점: 적이 보이면 적 위, 아니면 벽에 닿는 곳
+	var L4 := _room_layout(16, 16)
+	L4.enemies = [{"cell": Vector2i(8, 2), "id": "scrapper"}]
+	var aimer = RaidSim.new(db, "factory", _raid_loadout(), 3, L4)
+	aimer.player.facing = Vector2.RIGHT
+	var a1: Dictionary = aimer.aim()
+	check(a1.enemy == 0 and a1.pos.distance_to(aimer.enemies[0].pos) < 0.5, "조준점이 적 위")
+	aimer.player.facing = Vector2.DOWN
+	var a2: Dictionary = aimer.aim()
+	check(a2.enemy == -1 and absf(a2.pos.y - 15.0) < 0.05, "조준점이 벽에 닿는 곳")
+	aimer.abandon()
+	check(aimer.outcome == "died", "레이드 포기는 사망")
+
+	check(load("res://scenes/raid/raid.gd").can_instantiate(), "레이드 화면 스크립트 컴파일")
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
