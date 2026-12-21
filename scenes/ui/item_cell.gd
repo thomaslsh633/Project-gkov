@@ -15,23 +15,23 @@ func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
 	for c in get_children():
 		c.queue_free()
 	if stack == null:
-		add_theme_stylebox_override("disabled", Style.box(Style.CELL.darkened(0.35), Style.LINE, 1, 4))
+		add_theme_stylebox_override("disabled", Style.box(Color(1, 1, 1, 0.03), Style.LINE, 1, 4))
 		if hint != "":
 			_corner(hint, 12, Style.DIM, PRESET_CENTER)
 		return
 	var def: Dictionary = db.items[stack.id]
-	var bg: Color = Style.CATEGORY.get(def.category, Style.CELL)
+	var bg := Style.CELL
 	add_theme_stylebox_override("normal", Style.box(bg, Style.LINE, 1, 4))
-	add_theme_stylebox_override("hover", Style.box(bg.lightened(0.1), Style.LINE, 1, 4))
-	add_theme_stylebox_override("pressed", Style.box(bg, Style.AMBER, 2, 4))
-	add_theme_stylebox_override("hover_pressed", Style.box(bg, Style.AMBER, 2, 4))
+	add_theme_stylebox_override("hover", Style.box(bg * Color(1, 1, 1, 1.6), Style.LINE, 1, 4))
+	add_theme_stylebox_override("pressed", Style.box(bg, Style.ACCENT, 2, 4))
+	add_theme_stylebox_override("hover_pressed", Style.box(bg, Style.ACCENT, 2, 4))
 	_corner(HideoutLogic.short_name(def), 13, Style.TEXT, PRESET_TOP_LEFT)
 	if int(stack.qty) > 1:
-		_corner(str(stack.qty), 13, Style.AMBER, PRESET_BOTTOM_RIGHT)
+		_corner(str(stack.qty), 13, Style.ACCENT, PRESET_BOTTOM_RIGHT)
 	if stack.has("dur") and def.has("armor"):
 		var ratio := clampf(float(stack.dur) / float(def.armor.durability), 0.0, 1.0)
 		var bar := ColorRect.new()
-		bar.color = Style.MINT if ratio > 0.3 else Style.CORAL
+		bar.color = Style.POSITIVE if ratio > 0.3 else Style.NEGATIVE
 		bar.mouse_filter = MOUSE_FILTER_IGNORE
 		bar.position = Vector2(4, Style.CELL_SIZE - 7)
 		bar.size = Vector2((Style.CELL_SIZE - 8) * ratio, 3)

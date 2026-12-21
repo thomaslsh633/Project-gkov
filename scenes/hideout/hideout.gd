@@ -3,13 +3,15 @@
 ## game(GameState)과 db는 bind()로 주입받고, 프로필이 바뀌면 화면을 통째로 다시 그린다.
 extends Control
 
+## 출격이 저장된 뒤 보낸다. 받는 쪽(main)이 레이드 화면으로 넘긴다.
+signal raid_requested(map_id: String, loadout: Dictionary, before: Dictionary)
+
 const Style = preload("res://scenes/ui/ui_style.gd")
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
 const CharacterPreview = preload("res://scenes/ui/character_preview.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
-const Loot = preload("res://core/loot.gd")
 
 const PAGES := [["gear", "장비"], ["trader", "상인"], ["deploy", "출격"]]
 
@@ -27,8 +29,6 @@ var _body: HBoxContainer
 var _preview: CharacterPreview
 var _toast: PanelContainer
 var _overlay: Control
-var _raid_before := {}
-var _loadout := {}
 
 
 func bind(p_game: Node, p_db: Dictionary, skin: Texture2D) -> void:
@@ -56,7 +56,7 @@ func _build_frame(skin: Texture2D) -> void:
 	var margin := MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var m := _safe_margins()
+	var m := Style.safe_margins(self)
 	for side in ["left", "top", "right", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, m[side])
 	var root := VBoxContainer.new()
@@ -79,7 +79,7 @@ func _build_frame(skin: Texture2D) -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = SIZE_EXPAND_FILL
 	top.add_child(spacer)
-	_credits = Style.label("", 22, Style.AMBER)
+	_credits = Style.label("", 22, Style.ACCENT)
 	top.add_child(_credits)
 
 	_body = HBoxContainer.new()
@@ -93,26 +93,11 @@ func _build_frame(skin: Texture2D) -> void:
 	_preview.setup(db.rig, skin)
 
 	_toast = PanelContainer.new()
-	_toast.add_theme_stylebox_override("panel", Style.box(Color(0, 0, 0, 0.8), Style.AMBER, 1))
+	_toast.add_theme_stylebox_override("panel", Style.box(Color(0, 0, 0, 0.8), Style.ACCENT, 1))
 	_toast.add_child(Style.label("", 18))
 	_toast.visible = false
 	_toast.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_toast)
-
-
-## 노치·펀치홀·제스처 바를 피하는 여백 (모바일에서만)
-func _safe_margins() -> Dictionary:
-	var m := {"left": 16, "top": 12, "right": 16, "bottom": 12}
-	var screen := DisplayServer.screen_get_size()
-	if not OS.has_feature("mobile") or screen.x <= 0:
-		return m
-	var safe := DisplayServer.get_display_safe_area()
-	var k := get_viewport_rect().size / Vector2(screen)
-	m.left += int(safe.position.x * k.x)
-	m.top += int(safe.position.y * k.y)
-	m.right += int((screen.x - safe.end.x) * k.x)
-	m.bottom += int((screen.y - safe.end.y) * k.y)
-	return m
 
 
 func _notification(what: int) -> void:
@@ -163,7 +148,7 @@ func _gear_page(profile: Dictionary) -> void:
 		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 12, Style.DIM))
 	var weight := Loadout.carry_weight(profile, db)
 	var limit := float(db.rules.base_carry_weight)
-	slots.add_child(Style.label("무게 %.1f / %.0fkg" % [weight, limit], 16, Style.CORAL if weight > limit else Style.TEXT))
+	slots.add_child(Style.label("무게 %.1f / %.0fkg" % [weight, limit], 16, Style.NEGATIVE if weight > limit else Style.TEXT))
 
 	var mid := _column(4 * Style.CELL_SIZE + 3 * 6 + 16)
 	var bag := Style.section(mid, "배낭  %d / %d칸" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack")])
@@ -193,7 +178,7 @@ func _trader_page(profile: Dictionary) -> void:
 		_cell(row, Inventory.new_stack(db.items, id, 1), {"src": "trader", "id": id})
 		var info := VBoxContainer.new()
 		info.add_child(Style.label(db.items[id].name, 16))
-		info.add_child(Style.label("%s 크레딧" % _num(int(db.items[id].price)), 14, Style.AMBER))
+		info.add_child(Style.label("%s 크레딧" % _num(int(db.items[id].price)), 14, Style.ACCENT))
 		row.add_child(info)
 	_stash_column(profile)
 	_detail_column(profile)
@@ -226,17 +211,17 @@ func _deploy_page(profile: Dictionary) -> void:
 		var s = profile.equipment[slot]
 		check.add_child(Style.label("%s   %s" % [HideoutLogic.SLOT_NAMES.get(slot, slot), "—" if s == null else db.items[s.id].name], 17, Style.TEXT if s else Style.DIM))
 	check.add_child(Style.label("배낭 %d / %d칸 · 무게 %.1fkg" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack"), Loadout.carry_weight(profile, db)], 17))
-	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧 (안전 주머니 제외)" % _num(HideoutLogic.value_at_risk(profile, db)), 17, Style.AMBER))
+	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧 (안전 주머니 제외)" % _num(HideoutLogic.value_at_risk(profile, db)), 17, Style.ACCENT))
 	var warnings := HideoutLogic.deploy_warnings(profile, db)
 	for w in warnings:
-		check.add_child(Style.label("⚠ " + w, 17, Style.CORAL))
+		check.add_child(Style.label("⚠ " + w, 17, Style.NEGATIVE))
 	if warnings.is_empty():
-		check.add_child(Style.label("준비 완료", 17, Style.MINT))
+		check.add_child(Style.label("준비 완료", 17, Style.POSITIVE))
 	var go := Button.new()
 	go.text = "출격 개시"
 	go.custom_minimum_size = Vector2(0, 72)
 	go.add_theme_font_size_override("font_size", 26)
-	go.add_theme_stylebox_override("normal", Style.box(Style.AMBER.darkened(0.25), Style.AMBER, 2))
+	go.add_theme_stylebox_override("normal", Style.box(Style.ACCENT * Color(1, 1, 1, 0.85), Style.ACCENT, 2))
 	go.add_theme_color_override("font_color", Style.BG)
 	go.pressed.connect(_deploy)
 	mid.add_child(go)
@@ -269,7 +254,7 @@ func _detail_column(profile: Dictionary) -> void:
 	if stack == null:
 		box.add_child(Style.label("아이템을 눌러 선택하세요", 15, Style.DIM))
 		return
-	var title := Style.label(db.items[stack.id].name, 22, Style.AMBER)
+	var title := Style.label(db.items[stack.id].name, 22, Style.ACCENT)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(title)
 	for line in HideoutLogic.describe(stack, db):
@@ -334,56 +319,25 @@ func _run(action: Dictionary) -> void:
 
 
 func _deploy() -> void:
-	_raid_before = game.profile.duplicate(true)
+	var before: Dictionary = game.profile.duplicate(true)
 	var r: Dictionary = game.deploy(map_id)
 	if not r.ok:
 		toast(r.reason)
 		return
-	_loadout = r.loadout
-	_show_raid_placeholder()
+	raid_requested.emit(map_id, r.loadout, before)
 
 
-# shortcut: 레이드 씬이 아직 없어 결과만 고르는 대체 화면. 레이드 씬이 생기면 씬 전환으로 교체.
-func _show_raid_placeholder() -> void:
-	var box := _modal("레이드 진행 중 — %s" % db.maps[map_id].name)
-	box.add_child(Style.label("레이드 화면은 다음 단계에서 구현됩니다.\n결과를 골라 정산 흐름을 확인하세요.", 16, Style.DIM))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	box.add_child(row)
-	for opt in [["탈출 (상자 1개 획득)", "extracted"], ["사망", "died"]]:
-		var b := Button.new()
-		b.text = opt[0]
-		b.custom_minimum_size = Vector2(220, 56)
-		b.pressed.connect(_finish_raid.bind(opt[1]))
-		row.add_child(b)
-
-
-func _finish_raid(outcome: String) -> void:
-	if outcome == "extracted":
-		var rng := RandomNumberGenerator.new()
-		rng.randomize()
-		for s in Loot.roll(db.loot_tables[db.maps[map_id].crate_tables[0]], rng):
-			var added := Inventory.add(_loadout.backpack, Loadout.capacity(_loadout, db, "backpack"), db.items, s)
-			if added.ok:
-				_loadout.backpack = added.stacks
-	var r: Dictionary = game.finish_raid(outcome, _loadout)
-	if not r.ok:
-		toast(r.reason)
-		return
-	_show_result(outcome, HideoutLogic.raid_summary(_raid_before, game.profile, db))
-
-
-func _show_result(outcome: String, summary: Dictionary) -> void:
+func show_result(outcome: String, summary: Dictionary) -> void:
 	var ok := outcome == "extracted"
-	var box := _modal("생환" if ok else "사망 — 장비 손실", Style.MINT if ok else Style.CORAL)
-	for kind in [["gained", "획득", Style.MINT, "+"], ["lost", "손실", Style.CORAL, "-"]]:
+	var box := _modal("생환" if ok else "사망 — 장비 손실", Style.POSITIVE if ok else Style.NEGATIVE)
+	for kind in [["gained", "획득", Style.POSITIVE, "+"], ["lost", "손실", Style.NEGATIVE, "-"]]:
 		if summary[kind[0]].is_empty():
 			continue
 		box.add_child(Style.label(kind[1], 16, Style.DIM))
 		for e in summary[kind[0]]:
 			box.add_child(Style.label("%s%s ×%d" % [kind[3], db.items[e[0]].name, e[1]], 17, kind[2]))
 	var delta: int = summary.delta_value
-	box.add_child(Style.label("가치 변화  %s%s 크레딧" % ["+" if delta >= 0 else "-", _num(absi(delta))], 20, Style.AMBER))
+	box.add_child(Style.label("가치 변화  %s%s 크레딧" % ["+" if delta >= 0 else "-", _num(absi(delta))], 20, Style.ACCENT))
 	var b := Button.new()
 	b.text = "확인"
 	b.custom_minimum_size = Vector2(0, 56)
@@ -392,7 +346,7 @@ func _show_result(outcome: String, summary: Dictionary) -> void:
 
 
 ## 화면을 덮는 창. 반환값은 내용을 넣을 VBox.
-func _modal(title: String, color := Style.AMBER) -> VBoxContainer:
+func _modal(title: String, color := Style.ACCENT) -> VBoxContainer:
 	if _overlay:
 		_overlay.queue_free()
 	_overlay = ColorRect.new()

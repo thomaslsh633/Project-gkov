@@ -1,10 +1,16 @@
-## 부트 씬 = 조립 지점(composition root).
-## 데이터를 읽고 검증한 뒤 Game에 주입하고, 화면에 필요한 것만 연결한다.
+## 부트 씬 = 조립 지점(composition root)이자 화면 전환 담당.
+## 데이터를 읽고 검증한 뒤 Game에 주입한다. 은신처와 레이드는 서로를 모르고, 여기서만 이어진다.
 extends Node
 
 const DataRegistry = preload("res://systems/data_registry.gd")
 const Hideout = preload("res://scenes/hideout/hideout.gd")
+const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
+const Raid = preload("res://scenes/raid/raid.gd")
 const PLAYER_SKIN := "res://skins/player.png"
+
+var _db: Dictionary
+var _skin: Texture2D
+var _hideout: Control
 
 
 func _ready() -> void:
@@ -17,7 +23,26 @@ func _ready() -> void:
 		for err in loaded.errors:
 			push_error(err)
 		return
-	Game.setup(loaded.db, "user://save.json")
-	var hideout := Hideout.new()
-	add_child(hideout)
-	hideout.bind(Game, loaded.db, load(PLAYER_SKIN))
+	_db = loaded.db
+	_skin = load(PLAYER_SKIN)
+	Game.setup(_db, "user://save.json")
+	_hideout = Hideout.new()
+	add_child(_hideout)
+	_hideout.bind(Game, _db, _skin)
+	_hideout.raid_requested.connect(_start_raid)
+
+
+func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> void:
+	_hideout.hide()
+	var raid := Raid.new()
+	add_child(raid)
+	raid.start(_db, map_id, loadout, _skin, randi())
+	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
+		raid.queue_free()
+		var r := Game.finish_raid(outcome, final_loadout)
+		_hideout.show()
+		if r.ok:
+			_hideout.show_result(outcome, HideoutLogic.raid_summary(before, Game.profile, _db))
+		else:
+			_hideout.toast(r.reason)
+	)

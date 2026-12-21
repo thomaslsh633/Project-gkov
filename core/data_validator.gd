@@ -13,7 +13,9 @@ const BLOCKS := {
 }
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
-	"starter_kit_credit_threshold", "starter_kit", "equipment_slots"]
+	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult"]
+const PLAYER_KEYS := ["hp", "stamina", "move_speed", "sprint_mult", "stamina_drain", "stamina_regen", "radius"]
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 
 
@@ -78,13 +80,28 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for en in m.get("enemies", []):
 			if not db.enemies.has(en):
 				e.append("maps/%s: enemies '%s' 없음" % [id, en])
-		if not _range_ok(m.get("enemy_count")) or float(m.get("time_limit_sec", 0)) <= 0:
-			e.append("maps/%s: enemy_count/time_limit_sec 오류" % id)
+		for k in ["enemy_count", "buildings", "crate_count"]:
+			if not _range_ok(m.get(k)):
+				e.append("maps/%s: %s는 [최소, 최대]" % [id, k])
+		for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec", "spawn_safe_radius"]:
+			if float(m.get(k, 0)) <= 0:
+				e.append("maps/%s: %s 없음 또는 0 이하" % [id, k])
+		var size = m.get("size")
+		if typeof(size) != TYPE_ARRAY or size.size() != 2 or size[0] < 24 or size[1] < 24:
+			e.append("maps/%s: size는 [가로, 세로] 24 이상" % id)
+		for en in m.get("enemies", []):
+			if db.enemies.has(en) and float(db.enemies[en].get("vision_range", 0)) >= float(m.get("spawn_safe_radius", 0)):
+				e.append("maps/%s: spawn_safe_radius가 '%s'의 시야보다 작아 시작하자마자 발견됨" % [id, en])
+		if m.get("crate_tables", []).is_empty() or m.get("enemies", []).is_empty():
+			e.append("maps/%s: crate_tables/enemies 비어 있음" % id)
 
 	var rules: Dictionary = db.rules
 	for k in RULE_KEYS:
 		if not rules.has(k):
 			e.append("rules: '%s' 없음" % k)
+	for k in PLAYER_KEYS:
+		if not rules.get("player", {}).has(k):
+			e.append("rules: player.%s 없음" % k)
 	for entry in rules.get("starter_kit", []):
 		_ref(e, items, "rules: starter_kit", entry.get("id"))
 	for slot in rules.get("equipment_slots", {}):

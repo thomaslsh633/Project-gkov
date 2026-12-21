@@ -15,6 +15,9 @@ const PixelBox = preload("res://core/box_mesh.gd")
 const GameState = preload("res://systems/game_state.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Hideout = preload("res://scenes/hideout/hideout.gd")
+const Grid = preload("res://core/grid.gd")
+const MapGen = preload("res://core/map_gen.gd")
+const RaidSim = preload("res://core/raid_sim.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -39,6 +42,9 @@ func _initialize() -> void:
 		test_game_state_persistence()
 		test_hideout_logic()
 		test_hideout_ui()
+		test_grid()
+		test_map_gen()
+		test_raid_sim()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -301,10 +307,137 @@ func test_hideout_ui() -> void:
 	check(_find_button(h, "해제 → 창고") != null, "슬롯 선택 시 해제 버튼")
 	h.page = "deploy"
 	h.refresh()
+	var requested := []
+	h.raid_requested.connect(func(m, lo, before): requested.append([m, lo, before]))
 	_find_button(h, "출격 개시").pressed.emit()
-	check(g.profile.raid != null, "UI 출격 -> 레이드 상태 저장")
-	_find_button(h, "사망").pressed.emit()
-	check(g.profile.raid == null and g.profile.equipment.bag == null, "UI 결과 선택 -> 정산")
+	check(g.profile.raid != null and requested.size() == 1 and requested[0][1].equipment.bag != null, "UI 출격 -> 레이드 상태 저장 + 레이드 요청")
+	g.finish_raid("died", requested[0][1])
+	h.show_result("died", HideoutLogic.raid_summary(requested[0][2], g.profile, db))
+	check(g.profile.raid == null and g.profile.equipment.bag == null, "사망 정산")
 	check(_find_button(h, "확인") != null, "결과 화면 표시")
 	h.free()
 	g.free()
+
+
+func _room_layout(w: int, h: int) -> Dictionary:
+	var walls := PackedByteArray()
+	walls.resize(w * h)
+	for x in w:
+		walls[x] = 1
+		walls[(h - 1) * w + x] = 1
+	for y in h:
+		walls[y * w] = 1
+		walls[y * w + w - 1] = 1
+	return {"size": Vector2i(w, h), "walls": walls, "spawn": Vector2i(2, 2), "extracts": [Vector2i(w - 3, h - 3)], "crates": [], "enemies": []}
+
+
+func test_grid() -> void:
+	var L := _room_layout(16, 16)
+	check(is_equal_approx(Grid.ray(L.walls, L.size, Vector2(2.5, 2.5), Vector2.RIGHT, 50.0), 12.5), "광선은 벽 면까지")
+	check(is_equal_approx(Grid.ray(L.walls, L.size, Vector2(2.5, 2.5), Vector2.RIGHT, 5.0), 5.0), "사거리 안에 벽 없으면 사거리")
+	var p := Grid.move_box(L.walls, L.size, Vector2(14.5, 5.5), Vector2(0.9, 0.0), 0.3)
+	check(is_equal_approx(p.x, 15.0 - 0.3 - 0.001) and is_equal_approx(p.y, 5.5), "벽 앞에서 멈춤")
+	check(Grid.move_box(L.walls, L.size, Vector2(5.5, 5.5), Vector2(0.5, 0.5), 0.3).is_equal_approx(Vector2(6, 6)), "빈 곳은 그대로 이동")
+	L.walls[2 * 16 + 5] = 1
+	check(not Grid.line_of_sight(L.walls, L.size, Vector2(2.5, 2.5), Vector2(8.5, 2.5)), "벽 뒤는 안 보임")
+	check(Grid.line_of_sight(L.walls, L.size, Vector2(2.5, 4.5), Vector2(8.5, 4.5)), "막힘 없으면 보임")
+	check(is_equal_approx(Grid.ray_circle(Vector2.ZERO, Vector2.RIGHT, Vector2(5, 0), 0.5), 4.5), "광선-원 충돌 거리")
+	check(Grid.ray_circle(Vector2.ZERO, Vector2.RIGHT, Vector2(5, 1), 0.5) < 0.0, "빗나감")
+
+
+func test_map_gen() -> void:
+	var map: Dictionary = db.maps.factory
+	for seed in [1, 2, 3, 4, 5, 6, 7, 8]:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(map, rng)
+		check(MapGen._all_reachable(m), "시드 %d: 모든 목표에 걸어서 도달" % seed)
+		check(not Grid.is_wall(m.walls, m.size, m.spawn) and m.extracts.size() == 2, "시드 %d: 출발점·탈출 지점" % seed)
+		check(m.enemies.size() >= int(map.enemy_count[0]) and m.crates.size() > 0, "시드 %d: 적 %d, 상자 %d" % [seed, m.enemies.size(), m.crates.size()])
+		check(m.enemies.all(func(e): return e.cell.distance_to(m.spawn) >= float(map.spawn_safe_radius)), "시드 %d: 적은 출발점에서 멀리" % seed)
+	var a := RandomNumberGenerator.new()
+	var b := RandomNumberGenerator.new()
+	a.seed = 42
+	b.seed = 42
+	check(MapGen.generate(map, a).walls == MapGen.generate(map, b).walls, "같은 시드 같은 지도")
+
+
+func _raid_loadout() -> Dictionary:
+	var eq: Dictionary = SaveCodec.new_profile(db).equipment
+	eq.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
+	eq.bag = Inventory.new_stack(db.items, "bag_small", 1)
+	return {"equipment": eq, "backpack": [Inventory.new_stack(db.items, "ammo_9mm", 30), Inventory.new_stack(db.items, "bandage", 2)], "pouch": []}
+
+
+func _run(sim, seconds: float, input := {}) -> Array:
+	var seen := []
+	var t := 0.0
+	while t < seconds and sim.outcome == "":
+		sim.tick(1.0 / 30.0, input)
+		seen.append_array(sim.events.map(func(e): return e.type))
+		t += 1.0 / 30.0
+	return seen
+
+
+func test_raid_sim() -> void:
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16))
+	check(sim.player.mag.primary == 12 and Inventory.count(sim.loadout.backpack, "ammo_9mm") == 18, "출격 시 탄창 장전")
+
+	# 재장전: 예비탄에서 채운다
+	sim.player.mag.primary = 0
+	_run(sim, 1.7, {"reload": true})
+	check(sim.player.mag.primary == 12 and Inventory.count(sim.loadout.backpack, "ammo_9mm") == 6, "재장전")
+
+	# 치료: 붕대 하나 소모
+	sim.player.hp = 50.0
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 2.1)
+	check(sim.player.hp == 65.0 and Inventory.count(sim.loadout.backpack, "bandage") == 1, "붕대 치료")
+
+	# 탈출: 구역에서 버티면 탈출, 탄창의 탄은 배낭으로
+	sim.player.pos = Vector2(13.5, 13.5)
+	_run(sim, 5.2)
+	check(sim.outcome == "extracted" and Inventory.count(sim.loadout.backpack, "ammo_9mm") == 18, "탈출 + 탄창 반환")
+
+	# 시간 초과 = 사망
+	var late = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16))
+	late.time_left = 0.05
+	_run(late, 0.2)
+	check(late.outcome == "died", "시간 초과는 사망")
+
+	# 전투: 정면의 적을 쏘아 쓰러뜨리고 시체를 수색
+	var L := _room_layout(16, 16)
+	L.enemies = [{"cell": Vector2i(8, 2), "id": "scrapper"}]
+	var fight = RaidSim.new(db, "factory", _raid_loadout(), 3, L)
+	fight.player.facing = Vector2.RIGHT
+	var seen := _run(fight, 3.0, {"fire": true})
+	check("enemy_died" in seen and fight.enemies[0].hp <= 0.0, "사격으로 적 처치")
+	check(fight.crates.size() == 1 and fight.crates[0].body, "쓰러진 적은 수색 가능한 시체")
+	check(fight.player.mag.primary < 12, "사격하면 탄 소모")
+	var before: int = fight.loadout.backpack.size()
+	fight.player.pos = fight.crates[0].pos + Vector2(-0.8, 0)
+	_run(fight, 0.5, {"interact": true, "move": Vector2.UP})
+	check(fight.crates[0].items == null, "움직이면 수색 안 됨")
+	fight.player.pos = fight.crates[0].pos + Vector2(-0.8, 0)
+	_run(fight, 1.2, {"interact": true})
+	check(fight.loadout.backpack.size() > before or "bag_full" in seen, "수색하면 배낭에 전리품")
+	check(fight.hud().can_interact == false, "다 가져간 시체는 상호작용 없음")
+
+	# 적에게 당하면 사망
+	var L2 := _room_layout(16, 16)
+	L2.enemies = [{"cell": Vector2i(7, 2), "id": "rifleman"}]
+	var doomed = RaidSim.new(db, "factory", {"equipment": SaveCodec.new_profile(db).equipment, "backpack": [], "pouch": []}, 5, L2)
+	doomed.enemies[0].facing = Vector2.LEFT
+	doomed.player.hp = 30.0
+	var s2 := _run(doomed, 5.0)
+	check("player_hit" in s2 and doomed.outcome == "died", "적의 공격으로 사망")
+	check(doomed.hud().weapon == "무기 없음" and doomed.hud().mag == 0, "무기 없이 출격 가능")
+
+	# 총소리를 들은 적은 소리 난 곳으로 온다
+	var L3 := _room_layout(24, 24)
+	L3.enemies = [{"cell": Vector2i(14, 14), "id": "scrapper"}]
+	var loud = RaidSim.new(db, "factory", _raid_loadout(), 9, L3)
+	loud.enemies[0].facing = Vector2.DOWN
+	loud.player.facing = Vector2.UP
+	loud.tick(1.0 / 30.0, {"fire": true})
+	check(loud.enemies[0].state == "search" and not loud.enemies[0].path.is_empty(), "총소리 듣고 수색")

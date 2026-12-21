@@ -2,5 +2,7 @@
   { "id": "factory", "name": "폐공장 지구", "time_limit_sec": 720, "danger": 2,
     "crate_tables": ["crate_common", "crate_rare"],
     "enemies": ["scrapper", "rifleman"], "enemy_count": [12, 16],
-    "extract_hold_sec": 5.0 }
+    "extract_hold_sec": 5.0,
+    "size": [48, 48], "buildings": [5, 7], "crate_count": [10, 14],
+    "crate_search_sec": 2.0, "body_search_sec": 1.0, "spawn_safe_radius": 24 }
 ]
