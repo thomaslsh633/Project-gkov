@@ -13,6 +13,8 @@ const SaveCodec = preload("res://core/save_codec.gd")
 const DataValidator = preload("res://core/data_validator.gd")
 const PixelBox = preload("res://core/box_mesh.gd")
 const GameState = preload("res://systems/game_state.gd")
+const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
+const Hideout = preload("res://scenes/hideout/hideout.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -35,6 +37,8 @@ func _initialize() -> void:
 		test_validator_catches_bad_refs()
 		test_box_mesh_uv()
 		test_game_state_persistence()
+		test_hideout_logic()
+		test_hideout_ui()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -231,3 +235,76 @@ func test_game_state_persistence() -> void:
 	check(g3.profile.stats.raids >= 1, "깨진 세이브는 .bak에서 복구")
 	for n in [g, g2, g3]:
 		n.free()
+
+
+func _labels(actions: Array) -> String:
+	return " | ".join(actions.map(func(a): return a.label))
+
+
+func test_hideout_logic() -> void:
+	var p := _profile_with(["pistol_p12", "bag_small"])
+	var gear := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "gear", "quartermaster"))
+	check("주무기 장착" in gear and "보조무기 장착" in gear and not "판매" in gear, "장비 탭: 무기는 두 슬롯 장착 가능, 판매 없음: " + gear)
+	check(not "배낭(으)로" in gear, "배낭 없으면 배낭 이동 버튼 없음")
+	var shop := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "trader", "quartermaster"))
+	check(shop == "판매  (+175)", "상인 탭: 창고 아이템은 판매만: " + shop)
+	var buy := _labels(HideoutLogic.actions({"src": "trader", "id": "ammo_9mm"}, p, db, "trader", "quartermaster"))
+	check("구매 ×1" in buy and "구매 ×120" in buy, "묶음 구매 버튼")
+	p = Loadout.equip(p, db, "stash", 1, "bag").profile
+	check(_labels(HideoutLogic.actions({"src": "slot", "slot": "bag"}, p, db, "gear", "")) == "해제 → 창고", "가방 슬롯은 창고로만 해제")
+
+	var w := "\n".join(HideoutLogic.deploy_warnings(SaveCodec.new_profile(db), db))
+	check("무기가 없습니다" in w and "배낭이 없어" in w, "빈 장비 경고")
+	p = Loadout.equip(p, db, "stash", 0, "primary").profile
+	check("9mm 탄" in "".join(HideoutLogic.deploy_warnings(p, db)), "탄약 없음 경고")
+	p.backpack = [Inventory.new_stack(db.items, "ammo_9mm", 30)]
+	check(HideoutLogic.deploy_warnings(p, db).is_empty(), "준비되면 경고 없음")
+	check(HideoutLogic.value_at_risk(p, db) == 350 + 400 + 120, "위험 가치 = 장착 + 배낭")
+
+	var after := p.duplicate(true)
+	after.backpack = [Inventory.new_stack(db.items, "gold_watch", 1)]
+	var sum := HideoutLogic.raid_summary(p, after, db)
+	check(sum.gained == [["gold_watch", 1]] and sum.lost == [["ammo_9mm", 30]] and sum.delta_value == 1500 - 120, "레이드 결과 요약")
+
+
+func _find_button(node: Node, prefix: String) -> Button:
+	if node is Button and node.text.begins_with(prefix):
+		return node
+	for c in node.get_children():
+		var b := _find_button(c, prefix)
+		if b:
+			return b
+	return null
+
+
+## 실제 화면을 만들고 버튼을 눌러 명령이 프로필까지 가는지 확인한다.
+func test_hideout_ui() -> void:
+	for suffix in ["", ".bak"]:
+		DirAccess.remove_absolute(SAVE + suffix)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.page = "trader"
+	h.sel = {"src": "trader", "id": "bag_small"}
+	h.refresh()
+	_find_button(h, "구매 ×1").pressed.emit()
+	check(g.profile.stash.size() == 1 and g.profile.stash[0].id == "bag_small", "UI 구매 버튼 -> 창고")
+	h.page = "gear"
+	h.sel = {"src": "stash", "index": 0}
+	h.refresh()
+	_find_button(h, "배낭 장착").pressed.emit()
+	check(g.profile.equipment.bag != null and h.sel.is_empty(), "UI 장착 버튼 -> 슬롯, 선택 해제")
+	h.sel = {"src": "slot", "slot": "bag"}
+	h.refresh()
+	check(_find_button(h, "해제 → 창고") != null, "슬롯 선택 시 해제 버튼")
+	h.page = "deploy"
+	h.refresh()
+	_find_button(h, "출격 개시").pressed.emit()
+	check(g.profile.raid != null, "UI 출격 -> 레이드 상태 저장")
+	_find_button(h, "사망").pressed.emit()
+	check(g.profile.raid == null and g.profile.equipment.bag == null, "UI 결과 선택 -> 정산")
+	check(_find_button(h, "확인") != null, "결과 화면 표시")
+	h.free()
+	g.free()
