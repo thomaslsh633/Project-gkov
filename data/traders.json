@@ -1,0 +1,4 @@
+[
+  { "id": "quartermaster", "name": "보급관",
+    "stock": ["pistol_p12", "smg_v9", "rifle_r5", "ammo_9mm", "ammo_556", "helmet_light", "vest_light", "vest_plate", "bag_small", "bag_tactical", "bandage", "medkit"] }
+]

@@ -1,0 +1,19 @@
+{
+  "texture_size": 128,
+  "meters_per_texel": 0.028125,
+  "outer_inflate": 1.0,
+  "facing": "+Z",
+  "parts": [
+    { "id": "head",  "parent": "body", "size": [16, 16, 16], "uv": [0, 0],   "outer_uv": [64, 0],  "pivot": [0, 48, 0],   "origin": [-8, 0, -8] },
+    { "id": "body",  "parent": "",     "size": [16, 24, 8],  "uv": [32, 32], "outer_uv": [32, 64], "pivot": [0, 24, 0],   "origin": [-8, 0, -4] },
+    { "id": "arm_r", "parent": "body", "size": [8, 24, 8],   "uv": [80, 32], "outer_uv": [80, 64], "pivot": [-12, 44, 0], "origin": [-4, -20, -4] },
+    { "id": "arm_l", "parent": "body", "size": [8, 24, 8],   "uv": [64, 96], "outer_uv": [96, 96], "pivot": [12, 44, 0],  "origin": [-4, -20, -4] },
+    { "id": "leg_r", "parent": "",     "size": [8, 24, 8],   "uv": [0, 32],  "outer_uv": [0, 64],  "pivot": [-4, 24, 0],  "origin": [-4, -24, -4] },
+    { "id": "leg_l", "parent": "",     "size": [8, 24, 8],   "uv": [32, 96], "outer_uv": [0, 96],  "pivot": [4, 24, 0],   "origin": [-4, -24, -4] }
+  ],
+  "sockets": [
+    { "id": "hand_r", "part": "arm_r", "offset": [0, -20, 2] },
+    { "id": "back",   "part": "body",  "offset": [0, 14, -5] },
+    { "id": "head_top", "part": "head", "offset": [0, 17, 0] }
+  ]
+}

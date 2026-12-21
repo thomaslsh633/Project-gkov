@@ -1,0 +1,6 @@
+[
+  { "id": "factory", "name": "폐공장 지구", "time_limit_sec": 720, "danger": 2,
+    "crate_tables": ["crate_common", "crate_rare"],
+    "enemies": ["scrapper", "rifleman"], "enemy_count": [12, 16],
+    "extract_hold_sec": 5.0 }
+]

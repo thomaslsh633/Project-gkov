@@ -1,0 +1,233 @@
+## 헤드리스 테스트: godot --headless --path . --script res://tests/run_tests.gd
+## 실패가 하나라도 있으면 종료 코드 1.
+extends SceneTree
+
+const DataRegistry = preload("res://systems/data_registry.gd")
+const Inventory = preload("res://core/inventory.gd")
+const Loadout = preload("res://core/loadout.gd")
+const Shop = preload("res://core/shop.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
+const Combat = preload("res://core/combat.gd")
+const Loot = preload("res://core/loot.gd")
+const SaveCodec = preload("res://core/save_codec.gd")
+const DataValidator = preload("res://core/data_validator.gd")
+const PixelBox = preload("res://core/box_mesh.gd")
+const GameState = preload("res://systems/game_state.gd")
+
+const SAVE := "user://test_save.json"
+
+var failures := 0
+var checks := 0
+var db: Dictionary
+
+
+func _initialize() -> void:
+	var loaded := DataRegistry.load_db("res://data")
+	check(loaded.errors.is_empty(), "실제 데이터 검증 통과: %s" % "\n".join(loaded.errors))
+	db = loaded.db
+	if failures == 0:
+		test_inventory()
+		test_loadout()
+		test_shop()
+		test_combat_and_loot()
+		test_raid_rules()
+		test_save_codec()
+		test_validator_catches_bad_refs()
+		test_box_mesh_uv()
+		test_game_state_persistence()
+	print("%d개 검사 중 실패 %d" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func check(cond: bool, msg: String) -> void:
+	checks += 1
+	if not cond:
+		failures += 1
+		printerr("실패: " + msg)
+
+
+func test_inventory() -> void:
+	var r := Inventory.add([], 2, db.items, {"id": "ammo_9mm", "qty": 150})
+	check(r.ok and r.stacks.size() == 2 and r.stacks[0].qty == 120, "최대 스택 넘으면 나눠 담기")
+	var full := Inventory.add(r.stacks, 2, db.items, {"id": "copper_wire", "qty": 1})
+	check(not full.ok and full.stacks == r.stacks, "칸 부족이면 아무것도 안 넣음")
+	var merged := Inventory.add(r.stacks, 2, db.items, {"id": "ammo_9mm", "qty": 90})
+	check(merged.ok and Inventory.count(merged.stacks, "ammo_9mm") == 240, "기존 스택에 합치기")
+	var over := Inventory.add(r.stacks, 2, db.items, {"id": "ammo_9mm", "qty": 91})
+	check(not over.ok, "합쳐도 넘치면 실패(전부 아니면 무)")
+	var rem := Inventory.remove(merged.stacks, "ammo_9mm", 200)
+	check(rem.ok and Inventory.count(rem.stacks, "ammo_9mm") == 40 and rem.stacks.size() == 1, "뒤에서부터 빼기")
+	check(not Inventory.remove(rem.stacks, "ammo_9mm", 41).ok, "부족하면 빼기 실패")
+	var vest := Inventory.new_stack(db.items, "vest_light", 1)
+	var two := Inventory.add(Inventory.add([], 5, db.items, vest).stacks, 5, db.items, vest)
+	check(two.stacks.size() == 2, "내구도 아이템은 합치지 않음")
+	check(is_equal_approx(Inventory.weight(rem.stacks, db.items), 0.4), "무게 계산")
+
+
+func _profile_with(stash: Array) -> Dictionary:
+	var p := SaveCodec.new_profile(db)
+	for s in stash:
+		p.stash.append(Inventory.new_stack(db.items, s, 1))
+	return p
+
+
+func test_loadout() -> void:
+	var p := _profile_with(["bag_small", "pistol_p12", "copper_wire"])
+	check(not Loadout.equip(p, db, "stash", 2, "primary").ok, "카테고리 다른 슬롯 장착 불가")
+	check(not Loadout.move(p, db, "stash", 2, "backpack").ok, "가방 없으면 배낭 용량 0")
+	var r := Loadout.equip(p, db, "stash", 0, "bag")
+	check(r.ok and r.profile.equipment.bag.id == "bag_small", "가방 장착")
+	check(p.equipment.bag == null, "원본 프로필은 바뀌지 않음")
+	r = Loadout.move(r.profile, db, "stash", 1, "backpack")
+	check(r.ok and r.profile.backpack[0].id == "copper_wire", "창고 -> 배낭")
+	var blocked := Loadout.unequip(r.profile, db, "bag", "stash")
+	check(not blocked.ok and blocked.reason == "배낭을 먼저 비우세요", "내용물 있는 가방 해제 불가")
+	r = Loadout.equip(r.profile, db, "stash", 0, "primary")
+	var swapped := Loadout.equip(Loadout.unequip(r.profile, db, "primary", "stash").profile, db, "stash", 0, "primary")
+	check(swapped.ok and swapped.profile.equipment.primary.id == "pistol_p12", "장착 해제 후 재장착")
+	# 데이터 변경으로 이미 넘친 창고: 줄이는 연산은 허용, 늘리는 연산은 거부
+	var crowded := _profile_with([])
+	for i in int(db.rules.stash_slots) + 3:
+		crowded.stash.append(Inventory.new_stack(db.items, "fuel_can", 1))
+	check(Shop.sell(crowded, db, 0).ok, "넘친 창고에서도 판매 가능")
+	check(not Shop.buy(crowded, db, "quartermaster", "bandage", 1).ok, "넘친 창고에 구매 불가")
+	var starter := Loadout.ensure_starter(SaveCodec.new_profile(db).merged({"credits": 0}, true), db)
+	check(starter.granted and Inventory.count(starter.profile.stash, "pistol_p12") == 1, "무기·돈 없으면 기본 키트")
+	check(not Loadout.ensure_starter(starter.profile, db).granted, "기본 키트는 무기가 있으면 다시 안 줌")
+
+
+func test_shop() -> void:
+	var p := SaveCodec.new_profile(db)
+	var r := Shop.buy(p, db, "quartermaster", "bandage", 3)
+	check(r.ok and r.profile.credits == int(db.rules.start_credits) - 180, "구매 시 크레딧 차감")
+	check(not Shop.buy(p, db, "quartermaster", "rifle_r5", 1).ok, "크레딧 부족 구매 불가")
+	check(not Shop.buy(p, db, "quartermaster", "gold_watch", 1).ok, "판매 목록에 없는 물건 구매 불가")
+	var s := Shop.sell(r.profile, db, 0)
+	check(s.ok and s.profile.credits == r.profile.credits + 90 and s.profile.stash.is_empty(), "판매가 = 가격 x 수량 x 배율")
+
+
+func test_combat_and_loot() -> void:
+	var pistol: Dictionary = db.items.pistol_p12.weapon
+	var rifle: Dictionary = db.items.rifle_r5.weapon
+	var plate := Inventory.new_stack(db.items, "vest_plate", 1)
+	var hit := Combat.hit(pistol, plate, db.items.vest_plate.armor, db.rules)
+	check(is_equal_approx(hit.damage, 22 * 0.4) and hit.armor_dur < plate.dur, "관통 부족이면 감소 + 내구도 소모")
+	var light := Inventory.new_stack(db.items, "vest_light", 1)
+	check(is_equal_approx(Combat.hit(rifle, light, db.items.vest_light.armor, db.rules).damage, 34.0), "관통하면 전체 피해")
+	light.dur = 0.0
+	check(Combat.hit(pistol, light, db.items.vest_light.armor, db.rules).damage == 22.0, "내구도 0 방어구는 무시")
+	check(Combat.hit(pistol, null, null, db.rules).armor_dur == -1.0, "방어구 없음")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var a := Loot.roll(db.loot_tables.crate_rare, rng)
+	rng.seed = 7
+	check(a == Loot.roll(db.loot_tables.crate_rare, rng) and a.size() >= 2 and a.size() <= 3, "같은 시드 같은 드롭, rolls 범위")
+	for s in a:
+		check(db.items.has(s.id) and s.qty >= 1, "드롭 아이템 유효")
+
+
+func test_raid_rules() -> void:
+	var p := _profile_with(["bag_small", "pistol_p12"])
+	p = Loadout.equip(p, db, "stash", 0, "bag").profile
+	p = Loadout.equip(p, db, "stash", 0, "primary").profile
+	p.pouch = [Inventory.new_stack(db.items, "gold_watch", 1)]
+	check(not RaidRules.deploy(p, db, "nowhere").ok, "없는 지역 출격 불가")
+	var d := RaidRules.deploy(p, db, "factory")
+	check(d.ok and d.profile.raid != null, "출격하면 레이드 중 표시")
+	check(not RaidRules.deploy(d.profile, db, "factory").ok, "중복 출격 불가")
+	var lo: Dictionary = d.loadout
+	lo.backpack.append(Inventory.new_stack(db.items, "circuit_board", 2))
+	lo.pouch.append(Inventory.new_stack(db.items, "battery_cell", 1))
+	check(d.profile.backpack.is_empty(), "레이드 중 획득은 프로필에 바로 반영되지 않음")
+
+	var ex: Dictionary = RaidRules.settle(d.profile, "extracted", lo).profile
+	check(ex.raid == null and ex.backpack.size() == 1 and ex.equipment.primary != null and ex.stats.extracted == 1, "탈출: 전부 유지")
+	var died: Dictionary = RaidRules.settle(d.profile, "died", lo).profile
+	check(died.equipment.primary == null and died.backpack.is_empty() and died.pouch.size() == 2 and died.stats.died == 1, "사망: 레이드 중 안전 주머니만 보존")
+	var gone: Dictionary = RaidRules.settle(d.profile, "abandoned", {}).profile
+	check(gone.equipment.bag == null and gone.pouch.size() == 1 and gone.pouch[0].id == "gold_watch", "강제 종료: 출격 전 안전 주머니만 보존")
+	check(not RaidRules.settle(ex, "extracted", lo).ok, "레이드 없으면 정산 불가")
+
+
+func test_save_codec() -> void:
+	var p := _profile_with(["vest_light", "pistol_p12"])
+	p.credits = 777
+	var back := SaveCodec.decode(SaveCodec.encode(p), db)
+	check(back.ok and back.profile == p, "저장 -> 불러오기 왕복이 같음")
+	check(typeof(back.profile.stash[1].qty) == TYPE_INT, "JSON 숫자는 int로 정리")
+	var raw := {"version": 1, "credits": 5, "stash": [{"id": "deleted_item", "qty": 1}, {"id": "bandage", "qty": 99}],
+		"equipment": {"primary": {"id": "bandage", "qty": 1}, "old_slot": null}}
+	var r := SaveCodec.decode(JSON.stringify(raw), db)
+	check(r.ok and r.profile.stash.size() == 2 and r.warnings.size() == 2, "없어진 아이템 제거, 잘못 장착된 건 창고로")
+	check(r.profile.stash[0].qty == 5, "수량은 max_stack으로 제한")
+	check(r.profile.equipment.has("armor") and not r.profile.equipment.has("old_slot"), "슬롯은 현재 규칙 기준")
+	check(not SaveCodec.decode("{\"version\": 99}", db).ok, "더 최신 세이브는 거부")
+	check(not SaveCodec.decode("not json", db).ok, "깨진 세이브는 거부")
+
+
+func test_validator_catches_bad_refs() -> void:
+	var bad := {
+		"items": {"gun": {"name": "x", "category": "weapon", "weight": 1, "price": 1, "max_stack": 1,
+			"weapon": {"class": "pistol", "damage": 1, "penetration": 1, "rpm": 1, "mag_size": 1, "reload_sec": 1,
+				"spread_deg": 1, "range": 1, "ammo": "missing_ammo"}}},
+		"traders": {"t": {"stock": ["nope"]}},
+		"loot_tables": {}, "enemies": {}, "maps": {},
+		"rules": {}, "rig": {"texture_size": 128, "meters_per_texel": 0.03, "parts": [
+			{"id": "head", "size": [16, 16, 16], "uv": [100, 0], "outer_uv": [64, 0]}]},
+	}
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	check("missing_ammo" in errs, "없는 탄약 참조 잡음")
+	check("nope" in errs, "상인 목록의 없는 아이템 잡음")
+	check("rules: 'stash_slots' 없음" in errs, "빠진 규칙 잡음")
+	check("head: uv가 128x128" in errs, "텍스처 밖 UV 잡음")
+	check("파츠 'leg_l' 없음" in errs, "빠진 파츠 잡음")
+
+
+func test_box_mesh_uv() -> void:
+	# 128 레이아웃 머리(16x16x16, uv 0,0): 앞면은 텍셀 (16,16)-(32,32)
+	var mesh := PixelBox.build([16, 16, 16], [0, 0], [-8, 0, -8], 0.0, 128.0, 1.0)
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	check(verts.size() == 36, "박스 = 6면 x 2삼각형")
+	var front_uv := []
+	for i in verts.size():
+		check(uvs[i].x >= 0.0 and uvs[i].x <= 0.5 and uvs[i].y >= 0.0 and uvs[i].y <= 0.25, "머리 UV는 128 텍스처의 (0,0)-(64,32) 안")
+		if normals[i].distance_to(Vector3.BACK) < 0.01:  # 법선은 압축 저장되어 근사 비교
+			front_uv.append(uvs[i] * 128.0)
+	check(front_uv.size() == 6 and Vector2(16, 16) in front_uv and Vector2(32, 32) in front_uv, "앞면(+Z) UV = (16,16)-(32,32)")
+	# 앞면 좌상단 정점은 캐릭터 오른쪽(-X) 위
+	var i_tl := front_uv.find(Vector2(16, 16))
+	var fronts := []
+	for i in verts.size():
+		if normals[i].distance_to(Vector3.BACK) < 0.01:  # 법선은 압축 저장되어 근사 비교
+			fronts.append(verts[i])
+	check(fronts[i_tl].is_equal_approx(Vector3(-8, 16, 8)), "앞면 텍스처 왼쪽 위 = 캐릭터 오른쪽 위")
+	var inflated := PixelBox.build([16, 16, 16], [0, 0], [-8, 0, -8], 1.0, 128.0, 1.0)
+	check(inflated.get_aabb().size.is_equal_approx(Vector3(18, 18, 18)), "바깥 레이어는 텍셀 1씩 팽창")
+
+
+func test_game_state_persistence() -> void:
+	for suffix in ["", ".bak", ".tmp"]:
+		DirAccess.remove_absolute(SAVE + suffix)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	check(FileAccess.file_exists(SAVE), "첫 실행에 세이브 생성")
+	check(g.buy("quartermaster", "bag_small", 1).ok and g.equip("stash", g.profile.stash.size() - 1, "bag").ok, "명령 실행")
+	var d := g.deploy("factory")
+	check(d.ok, "출격")
+	# 앱이 레이드 중에 강제 종료됐다고 보고 새 인스턴스로 다시 시작
+	var g2 := GameState.new()
+	g2.setup(db, SAVE)
+	check(g2.profile.raid == null and g2.profile.equipment.bag == null and g2.profile.stats.died == 1, "재실행 시 사망 정산")
+	check(g2.notices.size() >= 1, "비정상 종료 안내")
+	# 메인 세이브가 깨져도 .bak으로 복구
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	f.store_string("{broken")
+	f.close()
+	var g3 := GameState.new()
+	g3.setup(db, SAVE)
+	check(g3.profile.stats.raids >= 1, "깨진 세이브는 .bak에서 복구")
+	for n in [g, g2, g3]:
+		n.free()

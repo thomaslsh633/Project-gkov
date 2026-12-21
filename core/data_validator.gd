@@ -1,0 +1,131 @@
+## 부팅 시 데이터 전체를 한 번에 검사한다.
+## 잘못된 참조는 게임 도중이 아니라 시작할 때, 어느 파일의 무엇인지 메시지로 드러난다.
+extends RefCounted
+
+const CATEGORIES := ["weapon", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
+## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
+const BLOCKS := {
+	"weapon": ["weapon", ["class", "damage", "penetration", "rpm", "mag_size", "reload_sec", "spread_deg", "range", "ammo"]],
+	"helmet": ["armor", ["class", "durability"]],
+	"armor": ["armor", ["class", "durability"]],
+	"bag": ["bag", ["slots"]],
+	"consumable": ["consumable", ["heal", "use_sec"]],
+}
+const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
+	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
+	"starter_kit_credit_threshold", "starter_kit", "equipment_slots"]
+const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
+
+
+## resource_exists: 경로 -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
+static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringArray:
+	var e := PackedStringArray()
+	var items: Dictionary = db.items
+
+	for id in items:
+		var it: Dictionary = items[id]
+		for k in ["name", "category", "weight", "price", "max_stack"]:
+			if not it.has(k):
+				e.append("items/%s: '%s' 없음" % [id, k])
+		if not it.get("category") in CATEGORIES:
+			e.append("items/%s: 알 수 없는 category '%s'" % [id, it.get("category")])
+			continue
+		if float(it.get("weight", 0)) < 0 or int(it.get("price", 0)) < 0 or int(it.get("max_stack", 0)) < 1:
+			e.append("items/%s: weight/price/max_stack 범위 오류" % id)
+		if BLOCKS.has(it.category):
+			var block: String = BLOCKS[it.category][0]
+			if typeof(it.get(block)) != TYPE_DICTIONARY:
+				e.append("items/%s: '%s' 블록 없음" % [id, block])
+				continue
+			for k in BLOCKS[it.category][1]:
+				if not it[block].has(k):
+					e.append("items/%s: %s.%s 없음" % [id, block, k])
+			if it.category != "consumable" and int(it.max_stack) != 1:
+				e.append("items/%s: 장착 아이템은 max_stack 1" % id)
+		if it.category == "weapon" and it.has("weapon"):
+			_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
+
+	for id in db.traders:
+		for item_id in db.traders[id].get("stock", []):
+			_ref(e, items, "traders/%s: stock" % id, item_id)
+
+	for id in db.loot_tables:
+		var t: Dictionary = db.loot_tables[id]
+		if not _range_ok(t.get("rolls")):
+			e.append("loot_tables/%s: rolls는 [최소, 최대]" % id)
+		if t.get("entries", []).is_empty():
+			e.append("loot_tables/%s: entries 비어 있음" % id)
+		for en in t.get("entries", []):
+			_ref(e, items, "loot_tables/%s: entries" % id, en.get("id"))
+			if float(en.get("weight", 0)) <= 0 or not _range_ok(en.get("qty")):
+				e.append("loot_tables/%s: %s weight/qty 오류" % [id, en.get("id")])
+
+	for id in db.enemies:
+		var en: Dictionary = db.enemies[id]
+		_ref(e, items, "enemies/%s: weapon" % id, en.get("weapon"), "weapon")
+		if en.has("armor"):
+			_ref(e, items, "enemies/%s: armor" % id, en.armor, "armor")
+		if not db.loot_tables.has(en.get("drop_table")):
+			e.append("enemies/%s: drop_table '%s' 없음" % [id, en.get("drop_table")])
+		if not resource_exists.call(str(en.get("skin", ""))):
+			e.append("enemies/%s: skin 파일 없음 '%s'" % [id, en.get("skin")])
+
+	for id in db.maps:
+		var m: Dictionary = db.maps[id]
+		for t in m.get("crate_tables", []):
+			if not db.loot_tables.has(t):
+				e.append("maps/%s: crate_tables '%s' 없음" % [id, t])
+		for en in m.get("enemies", []):
+			if not db.enemies.has(en):
+				e.append("maps/%s: enemies '%s' 없음" % [id, en])
+		if not _range_ok(m.get("enemy_count")) or float(m.get("time_limit_sec", 0)) <= 0:
+			e.append("maps/%s: enemy_count/time_limit_sec 오류" % id)
+
+	var rules: Dictionary = db.rules
+	for k in RULE_KEYS:
+		if not rules.has(k):
+			e.append("rules: '%s' 없음" % k)
+	for entry in rules.get("starter_kit", []):
+		_ref(e, items, "rules: starter_kit", entry.get("id"))
+	for slot in rules.get("equipment_slots", {}):
+		if not rules.equipment_slots[slot] in CATEGORIES:
+			e.append("rules: equipment_slots.%s 카테고리 오류" % slot)
+
+	_validate_rig(e, db.rig)
+	return e
+
+
+static func _validate_rig(e: PackedStringArray, rig: Dictionary) -> void:
+	var size := int(rig.get("texture_size", 0))
+	if size <= 0 or float(rig.get("meters_per_texel", 0)) <= 0:
+		e.append("character_rig: texture_size/meters_per_texel 오류")
+		return
+	var ids := []
+	for p in rig.get("parts", []):
+		ids.append(p.get("id"))
+	for want in PART_IDS:
+		if not want in ids:
+			e.append("character_rig: 파츠 '%s' 없음" % want)
+	for p in rig.get("parts", []):
+		if p.get("parent", "") != "" and not p.parent in ids:
+			e.append("character_rig/%s: parent '%s' 없음" % [p.get("id"), p.parent])
+		var s: Array = p.get("size", [0, 0, 0])
+		for key in ["uv", "outer_uv"]:
+			var uv: Array = p.get(key, [-1, -1])
+			# 박스 전개도 폭 = 2*(w+d), 높이 = d+h
+			if uv[0] < 0 or uv[1] < 0 or uv[0] + 2 * (s[0] + s[2]) > size or uv[1] + s[2] + s[1] > size:
+				e.append("character_rig/%s: %s가 %dx%d 텍스처를 벗어남" % [p.get("id"), key, size, size])
+	for sk in rig.get("sockets", []):
+		if not sk.get("part") in ids:
+			e.append("character_rig: 소켓 '%s'의 part 없음" % sk.get("id"))
+
+
+static func _ref(e: PackedStringArray, items: Dictionary, where: String, id, category := "") -> void:
+	if not items.has(id):
+		e.append("%s: 아이템 '%s' 없음" % [where, id])
+	elif category != "" and items[id].category != category:
+		e.append("%s: '%s'는 %s가 아님" % [where, id, category])
+
+
+static func _range_ok(r) -> bool:
+	return typeof(r) == TYPE_ARRAY and r.size() == 2 and float(r[0]) <= float(r[1]) and float(r[0]) >= 0

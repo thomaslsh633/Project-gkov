@@ -1,0 +1,18 @@
+[
+  { "id": "crate_common", "rolls": [1, 3],
+    "entries": [
+      { "id": "copper_wire", "weight": 30, "qty": [1, 3] },
+      { "id": "battery_cell", "weight": 20, "qty": [1, 2] },
+      { "id": "ammo_9mm", "weight": 25, "qty": [10, 30] },
+      { "id": "bandage", "weight": 15, "qty": [1, 2] },
+      { "id": "circuit_board", "weight": 10, "qty": [1, 1] }
+    ] },
+  { "id": "crate_rare", "rolls": [2, 3],
+    "entries": [
+      { "id": "circuit_board", "weight": 30, "qty": [1, 2] },
+      { "id": "medkit", "weight": 20, "qty": [1, 1] },
+      { "id": "ammo_556", "weight": 25, "qty": [15, 45] },
+      { "id": "fuel_can", "weight": 15, "qty": [1, 1] },
+      { "id": "gold_watch", "weight": 10, "qty": [1, 1] }
+    ] }
+]

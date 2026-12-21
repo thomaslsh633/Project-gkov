@@ -1,0 +1,34 @@
+[
+  { "id": "pistol_p12", "name": "P-12 권총", "category": "weapon", "weight": 0.9, "price": 350, "max_stack": 1,
+    "weapon": { "class": "pistol", "damage": 22, "penetration": 2, "rpm": 360, "mag_size": 12, "reload_sec": 1.6, "spread_deg": 3.0, "range": 18, "ammo": "ammo_9mm" } },
+  { "id": "smg_v9", "name": "V9 기관단총", "category": "weapon", "weight": 2.6, "price": 1400, "max_stack": 1,
+    "weapon": { "class": "smg", "damage": 18, "penetration": 2, "rpm": 800, "mag_size": 30, "reload_sec": 2.2, "spread_deg": 5.0, "range": 20, "ammo": "ammo_9mm" } },
+  { "id": "rifle_r5", "name": "R5 소총", "category": "weapon", "weight": 3.4, "price": 3200, "max_stack": 1,
+    "weapon": { "class": "rifle", "damage": 34, "penetration": 4, "rpm": 600, "mag_size": 30, "reload_sec": 2.6, "spread_deg": 2.0, "range": 32, "ammo": "ammo_556" } },
+
+  { "id": "ammo_9mm", "name": "9mm 탄", "category": "ammo", "weight": 0.01, "price": 4, "max_stack": 120 },
+  { "id": "ammo_556", "name": "5.56 탄", "category": "ammo", "weight": 0.012, "price": 9, "max_stack": 90 },
+
+  { "id": "helmet_light", "name": "경량 헬멧", "category": "helmet", "weight": 1.2, "price": 600, "max_stack": 1,
+    "armor": { "class": 2, "durability": 30 } },
+  { "id": "vest_light", "name": "경량 조끼", "category": "armor", "weight": 3.0, "price": 900, "max_stack": 1,
+    "armor": { "class": 2, "durability": 50 } },
+  { "id": "vest_plate", "name": "강화 조끼", "category": "armor", "weight": 6.5, "price": 2600, "max_stack": 1,
+    "armor": { "class": 4, "durability": 70 } },
+
+  { "id": "bag_small", "name": "소형 배낭", "category": "bag", "weight": 0.8, "price": 400, "max_stack": 1,
+    "bag": { "slots": 12 } },
+  { "id": "bag_tactical", "name": "전술 배낭", "category": "bag", "weight": 1.6, "price": 1800, "max_stack": 1,
+    "bag": { "slots": 20 } },
+
+  { "id": "bandage", "name": "붕대", "category": "consumable", "weight": 0.1, "price": 60, "max_stack": 5,
+    "consumable": { "heal": 15, "use_sec": 2.0 } },
+  { "id": "medkit", "name": "구급 키트", "category": "consumable", "weight": 0.6, "price": 450, "max_stack": 2,
+    "consumable": { "heal": 60, "use_sec": 5.0 } },
+
+  { "id": "copper_wire", "name": "구리선 뭉치", "category": "loot", "weight": 0.5, "price": 120, "max_stack": 5 },
+  { "id": "circuit_board", "name": "회로 기판", "category": "loot", "weight": 0.3, "price": 340, "max_stack": 3 },
+  { "id": "battery_cell", "name": "배터리 셀", "category": "loot", "weight": 0.4, "price": 220, "max_stack": 4 },
+  { "id": "fuel_can", "name": "연료통", "category": "loot", "weight": 4.0, "price": 600, "max_stack": 1 },
+  { "id": "gold_watch", "name": "금시계", "category": "loot", "weight": 0.2, "price": 1500, "max_stack": 1 }
+]

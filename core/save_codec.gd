@@ -1,0 +1,75 @@
+## 세이브 JSON <-> 프로필 변환.
+## 데이터(아이템 표)가 바뀌어도 옛 세이브가 깨지지 않도록 불러올 때 정리(sanitize)한다.
+extends RefCounted
+
+const Inventory = preload("res://core/inventory.gd")
+
+
+static func new_profile(db: Dictionary) -> Dictionary:
+	var equipment := {}
+	for slot in db.rules.equipment_slots:
+		equipment[slot] = null
+	return {
+		"version": int(db.rules.save_version),
+		"credits": int(db.rules.start_credits),
+		"stash": [],
+		"backpack": [],
+		"pouch": [],
+		"equipment": equipment,
+		"raid": null,
+		"stats": {"raids": 0, "extracted": 0, "died": 0},
+	}
+
+
+static func encode(profile: Dictionary) -> String:
+	return JSON.stringify(profile, "\t")
+
+
+## 결과: { ok, profile, warnings } 또는 { ok: false, reason }
+static func decode(text: String, db: Dictionary) -> Dictionary:
+	var json := JSON.new()
+	var data = json.data if json.parse(text) == OK else null
+	if typeof(data) != TYPE_DICTIONARY:
+		return {"ok": false, "reason": "세이브 형식 오류"}
+	var version := int(data.get("version", 0))
+	if version > int(db.rules.save_version):
+		return {"ok": false, "reason": "더 최신 버전의 세이브"}
+	# 버전별 마이그레이션은 여기에 순서대로 추가한다 (현재 v1 하나).
+	var warnings := PackedStringArray()
+	var p := new_profile(db)  # 빠진 필드는 기본값으로 채워진다
+	p.credits = maxi(0, int(data.get("credits", p.credits)))
+	for c in ["stash", "backpack", "pouch"]:
+		p[c] = _clean_stacks(data.get(c, []), db, warnings)
+	var eq = data.get("equipment", {})
+	if typeof(eq) == TYPE_DICTIONARY:
+		for slot in eq:
+			var cleaned := _clean_stacks([eq[slot]] if eq[slot] != null else [], db, warnings)
+			if cleaned.is_empty():
+				continue
+			if p.equipment.has(slot) and db.items[cleaned[0].id].category == db.rules.equipment_slots[slot]:
+				p.equipment[slot] = cleaned[0]
+			else:
+				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
+				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
+	var raid = data.get("raid")
+	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
+	var stats = data.get("stats", {})
+	if typeof(stats) == TYPE_DICTIONARY:
+		for k in p.stats:
+			p.stats[k] = int(stats.get(k, 0))
+	return {"ok": true, "profile": p, "warnings": warnings}
+
+
+static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray) -> Array:
+	var out := []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for s in raw:
+		if typeof(s) != TYPE_DICTIONARY or not db.items.has(str(s.get("id", ""))):
+			warnings.append("알 수 없는 아이템 제거: %s" % str(s))
+			continue
+		var stack := Inventory.new_stack(db.items, str(s.id), clampi(int(s.get("qty", 1)), 1, int(db.items[s.id].max_stack)))
+		if stack.has("dur"):
+			stack.dur = clampf(float(s.get("dur", stack.dur)), 0.0, stack.dur)
+		out.append(stack)
+	return out

@@ -1,0 +1,9 @@
+[
+  { "id": "scrapper", "name": "약탈자", "hp": 80, "move_speed": 4.2, "behavior": "rush",
+    "weapon": "pistol_p12", "vision_range": 12, "vision_deg": 100, "hearing_range": 18,
+    "skin": "res://skins/enemy_scrapper.png", "drop_table": "crate_common" },
+  { "id": "rifleman", "name": "무장 경비", "hp": 110, "move_speed": 3.4, "behavior": "ranged",
+    "weapon": "rifle_r5", "vision_range": 20, "vision_deg": 80, "hearing_range": 24,
+    "armor": "vest_light",
+    "skin": "res://skins/enemy_rifleman.png", "drop_table": "crate_rare" }
+]

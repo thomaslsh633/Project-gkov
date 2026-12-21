@@ -1,0 +1,24 @@
+{
+  "save_version": 1,
+  "start_credits": 1500,
+  "stash_slots": 60,
+  "safe_pouch_slots": 2,
+  "base_carry_weight": 25.0,
+  "overweight_speed_mult": 0.6,
+  "armor_block_mult": 0.4,
+  "armor_wear_per_damage": 0.15,
+  "sell_price_mult": 0.5,
+  "starter_kit_credit_threshold": 400,
+  "starter_kit": [
+    { "id": "pistol_p12", "qty": 1 },
+    { "id": "ammo_9mm", "qty": 48 },
+    { "id": "bandage", "qty": 2 }
+  ],
+  "equipment_slots": {
+    "primary": "weapon",
+    "secondary": "weapon",
+    "helmet": "helmet",
+    "armor": "armor",
+    "bag": "bag"
+  }
+}

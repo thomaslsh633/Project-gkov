@@ -1,0 +1,103 @@
+## 오토로드 'Game'. 프로필의 유일한 소유자.
+## 화면은 프로필을 직접 고치지 않고 여기 명령만 호출한다.
+## 명령 흐름은 항상 같다: core 순수 함수 -> 성공 시 저장 -> profile_changed 발행.
+## db와 저장 경로는 setup()으로 주입받는다 (다른 오토로드를 모른다).
+extends Node
+
+signal profile_changed(profile: Dictionary)
+
+const Loadout = preload("res://core/loadout.gd")
+const Shop = preload("res://core/shop.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
+const SaveCodec = preload("res://core/save_codec.gd")
+const SaveStore = preload("res://systems/save_store.gd")
+
+var db: Dictionary = {}
+var profile: Dictionary = {}
+var save_path := ""
+## 부팅 중 생긴 안내 문구 (세이브 정리, 비정상 종료 정산, 기본 키트 지급)
+var notices := PackedStringArray()
+
+
+func setup(p_db: Dictionary, p_save_path: String) -> void:
+	db = p_db
+	save_path = p_save_path
+	notices.clear()
+	profile = _load_profile()
+	if profile.raid != null:
+		profile = RaidRules.settle(profile, "abandoned", {}).profile
+		notices.append("지난 레이드가 비정상 종료되어 사망으로 처리했습니다.")
+	var starter := Loadout.ensure_starter(profile, db)
+	if starter.granted:
+		notices.append("기본 보급품을 창고에 지급했습니다.")
+	profile = starter.profile
+	if not _commit(profile):
+		notices.append("저장 공간에 쓸 수 없습니다. 진행 상황이 저장되지 않습니다.")
+
+
+# --- 명령 (결과: { ok, reason? }) ---
+
+func move(from: String, index: int, to: String) -> Dictionary:
+	return _apply(Loadout.move(profile, db, from, index, to))
+
+
+func equip(from: String, index: int, slot: String) -> Dictionary:
+	return _apply(Loadout.equip(profile, db, from, index, slot))
+
+
+func unequip(slot: String, to: String) -> Dictionary:
+	return _apply(Loadout.unequip(profile, db, slot, to))
+
+
+func buy(trader_id: String, item_id: String, qty: int) -> Dictionary:
+	return _apply(Shop.buy(profile, db, trader_id, item_id, qty))
+
+
+func sell(index: int) -> Dictionary:
+	return _apply(Shop.sell(profile, db, index))
+
+
+## 성공하면 결과에 loadout(레이드용 사본)이 담긴다. 이 시점에 이미 저장되어 장비가 위험 상태가 된다.
+func deploy(map_id: String) -> Dictionary:
+	var r := RaidRules.deploy(profile, db, map_id)
+	if r.ok and not _commit(r.profile):
+		return {"ok": false, "reason": "저장 실패로 출격 취소"}
+	return r
+
+
+func finish_raid(outcome: String, loadout: Dictionary) -> Dictionary:
+	var r := _apply(RaidRules.settle(profile, outcome, loadout))
+	var starter := Loadout.ensure_starter(profile, db)
+	if r.ok and starter.granted:
+		_apply(starter)
+	return r
+
+
+# --- 내부 ---
+
+func _apply(result: Dictionary) -> Dictionary:
+	if result.ok and not _commit(result.profile):
+		return {"ok": false, "reason": "저장 실패"}
+	return result
+
+
+func _commit(p: Dictionary) -> bool:
+	if not SaveStore.write_atomic(save_path, SaveCodec.encode(p)):
+		return false  # 저장 못 한 변경은 메모리에도 반영하지 않는다
+	profile = p
+	profile_changed.emit(profile)
+	return true
+
+
+func _load_profile() -> Dictionary:
+	var found := SaveStore.candidates(save_path)
+	if found.is_empty():
+		return SaveCodec.new_profile(db)
+	for text in found:
+		var r := SaveCodec.decode(text, db)
+		if r.ok:
+			notices.append_array(r.warnings)
+			return r.profile
+	SaveStore.quarantine(save_path)
+	notices.append("세이브를 읽을 수 없어 새로 시작합니다. 기존 파일은 .corrupt로 보관했습니다.")
+	return SaveCodec.new_profile(db)

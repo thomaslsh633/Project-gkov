@@ -1,0 +1,81 @@
+## 칸·무게 기반 컨테이너 연산.
+## 순수 함수만 둔다: 입력 배열을 바꾸지 않고 새 배열을 담은 결과를 반환한다.
+## 스택 형식: { "id": String, "qty": int, "dur"(선택): float }
+extends RefCounted
+
+
+## 정의에 맞는 새 스택. 방어구는 최대 내구도로 시작한다.
+static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
+	var s := {"id": id, "qty": qty}
+	var def: Dictionary = defs[id]
+	if def.has("armor"):
+		s.dur = float(def.armor.durability)
+	return s
+
+
+static func weight(stacks: Array, defs: Dictionary) -> float:
+	var total := 0.0
+	for s in stacks:
+		total += float(defs[s.id].weight) * int(s.qty)
+	return total
+
+
+static func count(stacks: Array, id: String) -> int:
+	var n := 0
+	for s in stacks:
+		if s.id == id:
+			n += int(s.qty)
+	return n
+
+
+## 전부 넣거나 아무것도 넣지 않는다.
+static func add(stacks: Array, capacity: int, defs: Dictionary, stack: Dictionary) -> Dictionary:
+	var out := stacks.duplicate(true)
+	var max_stack := int(defs[stack.id].max_stack)
+	var left := int(stack.qty)
+	if left <= 0:
+		return {"ok": false, "stacks": stacks, "reason": "수량 오류"}
+	if not stack.has("dur"):  # 내구도가 다른 아이템끼리는 합치지 않는다
+		for s in out:
+			if left == 0:
+				break
+			if s.id == stack.id and not s.has("dur") and int(s.qty) < max_stack:
+				var take := mini(max_stack - int(s.qty), left)
+				s.qty = int(s.qty) + take
+				left -= take
+	while left > 0:
+		if out.size() >= capacity:
+			return {"ok": false, "stacks": stacks, "reason": "공간 부족"}
+		var n := stack.duplicate(true)
+		n.qty = mini(max_stack, left)
+		left -= n.qty
+		out.append(n)
+	return {"ok": true, "stacks": out}
+
+
+## id 기준으로 qty개를 뒤쪽 스택부터 뺀다. 부족하면 실패.
+static func remove(stacks: Array, id: String, qty: int) -> Dictionary:
+	if qty <= 0 or count(stacks, id) < qty:
+		return {"ok": false, "stacks": stacks, "reason": "수량 부족"}
+	var out := stacks.duplicate(true)
+	var left := qty
+	for i in range(out.size() - 1, -1, -1):
+		if left == 0:
+			break
+		if out[i].id != id:
+			continue
+		var take := mini(int(out[i].qty), left)
+		out[i].qty = int(out[i].qty) - take
+		left -= take
+		if out[i].qty == 0:
+			out.remove_at(i)
+	return {"ok": true, "stacks": out}
+
+
+## index 위치의 스택을 통째로 꺼낸다.
+static func take_at(stacks: Array, index: int) -> Dictionary:
+	if index < 0 or index >= stacks.size():
+		return {"ok": false, "stacks": stacks, "reason": "잘못된 칸"}
+	var out := stacks.duplicate(true)
+	var stack: Dictionary = out.pop_at(index)
+	return {"ok": true, "stacks": out, "stack": stack}
