@@ -10,7 +10,9 @@ const BlockCharacter = preload("res://scenes/actors/block_character.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 
 const WALL_HEIGHT := 2.0
-const CAMERA_OFFSET := Vector3(0, 15, 10)
+const CAMERA_OFFSET := Vector3(0, 22, 11)  # 더 높고 가파르게: 화면 위아래로도 넓게 보이게
+const CAMERA_FOV := 50.0
+const FOG_MASK_PX := Vector2i(256, 256)  # 시야 mask 해상도 (지도 전체)
 const TRACER_SEC := 0.05
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
@@ -24,7 +26,19 @@ var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러�
 var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
-var _fog: MeshInstance3D  # 시야 밖을 어둡게 덮는 바닥 메시 (매 프레임 다시 만든다)
+var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
+
+
+## 보이는 영역을 플레이어 중심 삼각형 부채로 그린다. 경계가 벽에 붙어 점이 겹쳐도 다각형 분할이 실패하지 않는다.
+class FogFan extends Node2D:
+	var center := Vector2.ZERO
+	var pts := PackedVector2Array()
+	const WHITE := [Color.WHITE, Color.WHITE, Color.WHITE]
+
+	func _draw() -> void:
+		var cols := PackedColorArray(WHITE)
+		for i in pts.size():
+			draw_primitive(PackedVector2Array([center, pts[i], pts[(i + 1) % pts.size()]]), cols, PackedVector2Array())
 var _state := {}         # 마지막 sim.hud()
 
 
@@ -108,23 +122,15 @@ func _process(dt: float) -> void:
 	hud.show_health_bars(bars)
 
 
-## 시야 경계에서 바깥 큰 원까지를 띠 모양 사각형으로 채운다. 경계가 플레이어 기준 별 모양이라 구멍 없이 덮인다.
+## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
 func _update_fog() -> void:
-	const FAR := 80.0
-	const Y := 0.03
+	var scale := Vector2(FOG_MASK_PX) / Vector2(sim.layout.size)
 	var pts := sim.vision_polygon()
-	var c: Vector2 = sim.player.pos
-	var m: ImmediateMesh = _fog.mesh
-	m.clear_surfaces()
-	m.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in pts.size():
-		var a: Vector2 = pts[i]
-		var b: Vector2 = pts[(i + 1) % pts.size()]
-		var fa: Vector2 = c + (a - c).normalized() * FAR
-		var fb: Vector2 = c + (b - c).normalized() * FAR
-		for v in [a, b, fb, a, fb, fa]:
-			m.surface_add_vertex(Vector3(v.x, Y, v.y))
-	m.surface_end()
+		pts[i] *= scale
+	_fog_fan.center = sim.player.pos * scale
+	_fog_fan.pts = pts
+	_fog_fan.queue_redraw()
 
 
 func _screen(p: Vector2) -> Vector2:
@@ -164,7 +170,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	sun.rotation_degrees = Vector3(-60, 30, 0)
 	add_child(sun)
 	_cam = Camera3D.new()
-	_cam.fov = 45
+	_cam.fov = CAMERA_FOV
 	_cam.rotation.x = -atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z)
 	add_child(_cam)
 
@@ -197,12 +203,24 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	for c in L.extracts:
 		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5))
 
-	_fog = MeshInstance3D.new()
-	_fog.mesh = ImmediateMesh.new()
-	var fog_mat := _mat(Color(0, 0, 0, 0.6), true)
-	fog_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_fog.material_override = fog_mat
-	add_child(_fog)
+	var mask := SubViewport.new()
+	mask.size = FOG_MASK_PX
+	mask.disable_3d = true
+	mask.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(mask)
+	var black := ColorRect.new()
+	black.color = Color.BLACK
+	black.size = Vector2(FOG_MASK_PX)
+	mask.add_child(black)
+	_fog_fan = FogFan.new()
+	mask.add_child(_fog_fan)
+	var fog_mat := ShaderMaterial.new()
+	fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
+	fog_mat.set_shader_parameter("mask", mask.get_texture())
+	fog_mat.set_shader_parameter("map_size", Vector2(L.size))
+	var fog_mesh := PlaneMesh.new()
+	fog_mesh.size = Vector2(L.size)
+	_add_mesh(fog_mesh, fog_mat, Vector3(L.size.x / 2.0, 0.03, L.size.y / 2.0))
 
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)

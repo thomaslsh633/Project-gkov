@@ -599,6 +599,16 @@ func _test_vision() -> void:
 	check(absf(ahead - 4.5) < 0.05, "앞쪽 광선은 벽 면에서 멈춤")
 	check(absf(behind - near) < 0.05, "뒤쪽 광선은 가까운 원까지")
 
+	# 조금 돌아도 시야각과 상관없는 뒤쪽 경계점은 그대로 (떨림 방지: 고정 각도 광선)
+	var before := sim.vision_polygon(36)
+	sim.player.facing = Vector2.RIGHT.rotated(0.01)
+	var after := sim.vision_polygon(36)
+	var same := 0
+	for p in before:
+		if (p - sim.player.pos).x < -0.5 and p in after:
+			same += 1
+	check(same >= 15, "돌아도 뒤쪽 시야 경계점은 움직이지 않음")
+
 	# 시야 밖의 적은 seen = false
 	L.enemies = [{"cell": Vector2i(20, 35), "id": "scrapper"}]
 	var hidden = RaidSim.new(db, "factory", _raid_loadout(), 1, L)

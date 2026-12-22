@@ -283,16 +283,17 @@ func can_see(pos: Vector2) -> bool:
 
 
 ## 보이는 영역의 경계: 플레이어에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
+## 광선은 월드 기준 고정 각도로 쏜다. 바라보는 방향 기준으로 쏘면 돌 때마다 표본 위치가 바뀌어 벽 그림자가 떨린다.
 ## 시야각 경계 양쪽에 광선을 하나씩 더 쏴서 부채꼴 모서리를 또렷하게 한다.
-func vision_polygon(rays := 180) -> PackedVector2Array:
+func vision_polygon(rays := 360) -> PackedVector2Array:
 	var vr: Dictionary = rules.vision
 	var half := deg_to_rad(float(vr.deg)) / 2.0
 	var base: float = player.facing.angle()
 	var angles := []
 	for i in rays:
-		angles.append(base - PI + TAU * i / rays)
+		angles.append(-PI + TAU * i / rays)
 	for edge in [-half, half]:
-		angles.append_array([base + edge - 0.001, base + edge + 0.001])
+		angles.append_array([wrapf(base + edge - 0.001, -PI, PI), wrapf(base + edge + 0.001, -PI, PI)])
 	angles.sort()
 	var pts := PackedVector2Array()
 	for a in angles:
