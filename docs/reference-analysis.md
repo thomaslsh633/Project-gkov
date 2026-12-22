@@ -484,7 +484,7 @@ func _draw_bullets() -> void:
 | ✓ 0.11 타격 피드백 | 이벤트 필드 추가, 총구 위치(보이는 위치만), 예광 MultiMesh, 파편·자국, 히트마커·데미지 숫자·피격 방향·화면 밖 화살표, 진동·흔들림·숫자·효과 낮게 설정, 예열 | `core/raid_sim.gd`, `scenes/raid/raid_fx.gd`(새), `raid.gd`, `raid_hud.gd`, `data/rules.json`(fx), `data_validator.gd`, `game_state.gd`, `loading_screen.gd` |
 | ✓ 0.12 인벤토리 | 근접 전용 칸(장착 규칙·세이브 자동 이동·레이드 교체 순서), 알아서 고르는 치료 버튼, 무게 표시 보강 | `rules.json`, `core/loadout.gd`, `core/raid_sim.gd`, `save_codec.gd`, `raid_hud.gd`, `hideout_logic.gd` |
 | ✓ 0.13 거점 UI | `TwoPane`, 위 탭, 액션 바, 칸 크기, 카테고리 칩, 정리·전체 보관, 길게 눌러 상세, 상인 상세 | `scenes/hideout/*`, `scenes/ui/item_cell.gd`, `ui_style.gd`, `core/inventory.gd`(정렬) |
-| 0.14 전투 콘텐츠 | 탄종, 산탄·점사, 부착물, 무기 내구도·수리, 출혈 | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
+| 0.14 전투 콘텐츠 | ✓ 적 AI 분리(`core/enemy_ai.gd`), ✓ 탄종(구경·자동 선택), ✓ 산탄 / **남음:** 점사, 부착물, 무기 내구도·수리, 출혈 | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
 | 0.15 거점 콘텐츠 | 퀘스트, 시설 업그레이드, 사격장, 배지 | `data/quests.json`(새), `data/facilities.json`(새), `base.json`, `base.gd`, `hideout.gd` |
 
 각 단계마다 헤드리스 테스트를 추가하고, APK를 만들어 실기기에서 확인합니다.
@@ -530,6 +530,6 @@ func _draw_bullets() -> void:
 |---|---|
 | 0.12 인벤토리 | 근접 칸 신설 시 기존 세이브에서 근접 무기가 주무기 칸에 있는 경우 처리 · 버튼 수를 늘리지 않기 |
 | 0.13 거점 UI | 2단 틀 하나로 장비·상인·퀘스트·시설 페이지 통일 · `CELL_SIZE` 64 → 76–80 변경 시 기존 창(레이드 가방 창 포함) 배치 · 상인 갱신 카운터를 프로필에 저장(세이브 형식) |
-| 0.14 전투 콘텐츠 | `raid_sim.gd`에서 적 AI 분리 먼저 · 탄종은 무기 `caliber` + 탄 `ammo` 블록, 기존 `weapon.ammo`와 호환 · 부착물 효과는 `combat.gd`의 순수 함수 하나로 계산 |
+| 0.14 전투 콘텐츠 | ✓ 적 AI 분리 · ✓ 탄종: 무기에 `caliber`를 따로 두지 않고 기본 탄(`weapon.ammo`)의 구경을 씀(기존 데이터 그대로 호환) · 부착물 효과는 `combat.gd`의 순수 함수 하나로 계산 |
 | 0.15 거점 콘텐츠 | 퀘스트·시설은 새 데이터 파일 + 검증기 · 사격장은 적 없는 RaidSim 재사용 |
 | 공통 | 각 단계 끝에 헤드리스 테스트, 렌더 스크린샷 확인, APK 빌드, 실기기 확인(아직 못 함) |

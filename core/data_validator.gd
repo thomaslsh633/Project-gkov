@@ -11,6 +11,7 @@ const BLOCKS := {
 	"armor": ["armor", ["class", "durability"]],
 	"bag": ["bag", ["slots"]],
 	"consumable": ["consumable", ["heal", "use_sec"]],
+	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult
 }
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
@@ -54,7 +55,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			for k in BLOCKS[it.category][1]:
 				if not it[block].has(k):
 					e.append("items/%s: %s.%s 없음" % [id, block, k])
-			if it.category != "consumable" and int(it.max_stack) != 1:
+			if not it.category in ["consumable", "ammo"] and int(it.max_stack) != 1:
 				e.append("items/%s: 장착 아이템은 max_stack 1" % id)
 		if it.category == "weapon" and it.has("weapon"):
 			for k in (MELEE_KEYS if it.weapon.get("class") == "melee" else GUN_KEYS):
@@ -62,6 +63,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 					e.append("items/%s: weapon.%s 없음" % [id, k])
 			if it.weapon.get("class") != "melee":
 				_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
+			if int(it.weapon.get("pellets", 1)) < 1:
+				e.append("items/%s: weapon.pellets는 1 이상" % id)
 			if not it.weapon.get("trigger", "auto") in TRIGGERS:
 				e.append("items/%s: weapon.trigger는 %s 중 하나" % [id, TRIGGERS])
 

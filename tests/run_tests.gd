@@ -275,7 +275,7 @@ func test_hideout_logic() -> void:
 	var w := "\n".join(HideoutLogic.deploy_warnings(SaveCodec.new_profile(db), db))
 	check("무기가 없습니다" in w and "배낭이 없어" in w, "빈 장비 경고")
 	p = Loadout.equip(p, db, "stash", 0, "primary").profile
-	check("9mm 탄" in "".join(HideoutLogic.deploy_warnings(p, db)), "탄약 없음 경고")
+	check("9mm 구경" in "".join(HideoutLogic.deploy_warnings(p, db)), "탄약 없음 경고")
 	p.backpack = [Inventory.new_stack(db.items, "ammo_9mm", 30)]
 	check(HideoutLogic.deploy_warnings(p, db).is_empty(), "준비되면 경고 없음")
 	check(HideoutLogic.value_at_risk(p, db) == 350 + 400 + 120, "위험 가치 = 장착 + 배낭")
@@ -494,6 +494,7 @@ func test_raid_sim() -> void:
 	_test_fx()
 	_test_inventory_012()
 	_test_base_ui_013()
+	_test_ammo_014()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1038,6 +1039,47 @@ func _test_base_ui_013() -> void:
 	check(Hideout._cols(1248 - 620 - 24) >= 6 and Hideout._cols(300) == 3, "창고 열 수는 남은 너비에 맞춤")
 	h.free()
 	g.free()
+
+
+## 0.14: 탄 종류(구경), 장전할 탄 자동 선택·바꿀 때 남은 탄 돌려놓기, 산탄총
+func _test_ammo_014() -> void:
+	var pistol: Dictionary = db.items.pistol_p12.weapon
+	check(Combat.ammo_fits(db.items, pistol, "ammo_9mm_ap") and not Combat.ammo_fits(db.items, pistol, "ammo_556")
+			and not Combat.ammo_fits(db.items, db.items.melee_pipe.weapon, "ammo_9mm"), "구경이 맞는 탄만")
+	var ap := Combat.with_ammo(pistol, db.items.ammo_9mm_ap.ammo)
+	check(ap.penetration == 4 and is_equal_approx(ap.damage, 22 * 0.85) and is_equal_approx(ap.bullet_speed, 44.0), "철갑탄: 관통 +2, 피해 ×0.85, 탄속 ×1.1")
+	var vest: Dictionary = db.items.vest_light.armor
+	var plain_wear: float = float(vest.durability) - Combat.hit(pistol, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
+	var ap_wear: float = float(vest.durability) - Combat.hit(ap, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
+	check(is_equal_approx(ap_wear, plain_wear * 0.85 * 1.5), "철갑탄은 방어구를 더 깎는다")
+	var p := _profile_with([])
+	p.equipment.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
+	p.equipment.bag = Inventory.new_stack(db.items, "bag_small", 1)
+	p.backpack = [Inventory.new_stack(db.items, "ammo_9mm_hp", 20)]
+	check(not "탄약" in "".join(HideoutLogic.deploy_warnings(p, db)), "같은 구경 다른 탄이 있으면 탄약 경고 없음")
+	check("구경 9mm · 피해 ×1.30 · 관통 -1 · 방어구 마모 ×0.6" in "\n".join(HideoutLogic.describe(p.backpack[0], db)), "탄 상세")
+
+	var lo := _raid_loadout()
+	lo.backpack = [Inventory.new_stack(db.items, "ammo_9mm_hp", 20), Inventory.new_stack(db.items, "ammo_9mm_ap", 30)]
+	var sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	check(sim.player.ammo.primary == "ammo_9mm_hp" and sim.player.mag.primary == 12 and "9mm HP" in sim.hud().weapon and sim.hud().reserve == 38,
+			"기본 탄이 없으면 앞쪽의 같은 구경 탄을 넣음, 예비탄은 같은 구경 전부")
+	sim.player.mag.primary = 5
+	sim.loadout.backpack = [Inventory.new_stack(db.items, "ammo_9mm_ap", 30)]  # 넣던 HP탄이 떨어짐
+	_run(sim, 1.7, {"reload": true})
+	check(sim.player.ammo.primary == "ammo_9mm_ap" and sim.player.mag.primary == 12 and Inventory.count(sim.loadout.backpack, "ammo_9mm_ap") == 18
+			and Inventory.count(sim.loadout.backpack, "ammo_9mm_hp") == 5, "다른 탄으로 바꿀 때 남은 탄은 배낭으로")
+	sim.player.pos = Vector2(13.5, 13.5)
+	_run(sim, 5.2)
+	check(sim.outcome == "extracted" and Inventory.count(sim.loadout.backpack, "ammo_9mm_ap") == 30, "탈출 시 탄창의 탄은 그 종류로 돌려놓음")
+
+	var sg := _raid_loadout()
+	sg.equipment.primary = Inventory.new_stack(db.items, "shotgun_s12", 1)
+	sg.backpack = [Inventory.new_stack(db.items, "ammo_12g", 10)]
+	sim = RaidSim.new(db, "factory", sg, 1, _room_layout(16, 16))
+	sim.tick(1.0 / 30.0, {"fire": true, "aim": Vector2.RIGHT})
+	var shots: Array = sim.events.filter(func(e): return e.type == "shot")
+	check(sim.bullets.size() == 8 and shots.size() == 1 and sim.player.mag.primary == 4, "산탄총: 한 번에 8알, 사격 사건은 하나, 탄은 1발")
 
 
 func _find_cell(node: Node, short: String) -> Button:

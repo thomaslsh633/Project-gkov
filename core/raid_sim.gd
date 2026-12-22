@@ -17,10 +17,9 @@ const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Combat = preload("res://core/combat.gd")
 const Loot = preload("res://core/loot.gd")
+const EnemyAI = preload("res://core/enemy_ai.gd")
 
-const ENEMY_RADIUS := 0.35
-const SEARCH_WAIT := 3.0
-const REPATH_SEC := 0.5
+const ENEMY_RADIUS := EnemyAI.RADIUS
 const STEP_SEC := 0.5    # 달리는 발소리 간격
 const WEAPON_SLOTS := ["primary", "secondary", "melee"]  # 교체 순서
 
@@ -70,13 +69,14 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "focus": 0.0, "kick": 0.0,
-		"slot": "", "mag": {}, "fire_cd": 0.0, "reload_left": 0.0,
+		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
 	for slot in WEAPON_SLOTS:
 		if loadout.equipment.get(slot) != null:
 			var ws: Dictionary = _weapon_def(slot).weapon
-			player.mag[slot] = 0 if _melee(ws) else _take_ammo(ws.ammo, int(ws.mag_size))
+			player.ammo[slot] = "" if _melee(ws) else _pick_ammo(ws, "")
+			player.mag[slot] = 0 if _melee(ws) else _take_ammo(player.ammo[slot], int(ws.mag_size))
 			if player.slot == "":
 				player.slot = slot
 
@@ -103,8 +103,10 @@ func tick(dt: float, input: Dictionary) -> void:
 		return
 	_update_player(dt, input)
 	for i in enemies.size():
-		if enemies[i].hp > 0.0:
-			_update_enemy(i, dt)
+		var e: Dictionary = enemies[i]
+		if e.hp > 0.0 and EnemyAI.update(self, e, dt):  # AI는 쏠지만 정하고, 총알은 여기서 만든다
+			_shoot(e.pos, e.facing, db.items[db.enemies[e.id].weapon].weapon,
+					float(rules.enemy_spread_mult) * float(diff.enemy_spread), i, float(diff.enemy_bullet_speed))
 	_update_bullets(dt)
 	for e in enemies:
 		e.seen = e.hp > 0.0 and can_see(e.pos)
@@ -117,7 +119,7 @@ func tick(dt: float, input: Dictionary) -> void:
 func hud() -> Dictionary:
 	var w = _weapon_def(player.slot)
 	var melee: bool = w != null and _melee(w.weapon)
-	var ammo_id: String = w.weapon.ammo if w and not melee else ""
+	var loaded: String = player.ammo.get(player.slot, "")
 	var near_extract := _nearest_extract()
 	var crate := _nearest_crate()
 	var progress := {}
@@ -131,10 +133,11 @@ func hud() -> Dictionary:
 		"hp": player.hp, "hp_max": float(rules.player.hp),
 		"stamina": player.stamina, "stamina_max": float(rules.player.stamina),
 		"time_left": time_left,
-		"weapon": db.items[loadout.equipment[player.slot].id].name if w else "무기 없음",
+		"weapon": ("무기 없음" if not w else db.items[loadout.equipment[player.slot].id].name
+				+ ("" if loaded == "" else " · " + db.items[loaded].short)),
 		"melee": melee,
 		"mag": int(player.mag.get(player.slot, 0)),
-		"reserve": _ammo_count(ammo_id) if w and not melee else 0,
+		"reserve": _reserve(w.weapon) if w and not melee else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
 		"can_interact": crate >= 0,
@@ -191,7 +194,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		p.step_t -= dt
 		if not p.walking and p.step_t <= 0.0:
 			p.step_t = STEP_SEC
-			_noise(p.pos, float(pr.step_noise_range))
+			EnemyAI.hear(self, p.pos, float(pr.step_noise_range))
 
 	# 조준 스틱은 방향만 돌리고, 쏘는 것은 사격 버튼뿐이다 (방향을 돌리다 잘못 쏘지 않게)
 	var w = _weapon_def(p.slot)
@@ -235,9 +238,14 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		elif p.reload_left > 0.0:
 			p.reload_left -= dt
 			if p.reload_left <= 0.0:
-				p.mag[p.slot] += _take_ammo(ws.ammo, int(ws.mag_size) - p.mag[p.slot])
+				var id := _pick_ammo(ws, p.ammo[p.slot])
+				if id != p.ammo[p.slot]:  # 넣던 탄이 떨어져 다른 종류로 바꾼다: 탄창에 남은 탄은 꺼내 돌려놓는다
+					_return_rounds(p.ammo[p.slot], p.mag[p.slot])
+					p.mag[p.slot] = 0
+					p.ammo[p.slot] = id
+				p.mag[p.slot] += _take_ammo(id, int(ws.mag_size) - p.mag[p.slot])
 		elif (input.get("reload", false) or (firing and p.mag[p.slot] == 0)) \
-				and p.mag[p.slot] < int(ws.mag_size) and _ammo_count(ws.ammo) > 0:
+				and p.mag[p.slot] < int(ws.mag_size) and _pick_ammo(ws, p.ammo[p.slot]) != "":
 			p.reload_left = float(ws.reload_sec)
 			events.append({"type": "reload"})
 		if p.aiming or firing:
@@ -251,10 +259,10 @@ func _update_player(dt: float, input: Dictionary) -> void:
 				_swing(ws)
 			else:
 				p.mag[p.slot] -= 1
-				_shoot(p.pos, p.facing, ws, _spread_mult(), -1)
+				_shoot(p.pos, p.facing, Combat.with_ammo(ws, db.items[p.ammo[p.slot]].ammo), _spread_mult(), -1)
 				p.focus = maxf(0.0, p.focus - float(ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
 				p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
-				_noise(p.pos)
+				EnemyAI.hear(self, p.pos)
 
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다.
 	var interact: bool = input.get("interact", false)
@@ -462,110 +470,15 @@ func aim() -> Dictionary:
 		"spread_deg": spread, "left": edges[0], "right": edges[1]}
 
 
-# ---------- 적 ----------
-
-func _update_enemy(index: int, dt: float) -> void:
-	var e: Dictionary = enemies[index]
-	var def: Dictionary = db.enemies[e.id]
-	var w: Dictionary = db.items[def.weapon].weapon
-	var speed := float(def.move_speed)
-	e.fire_cd -= dt
-	e.repath_t -= dt
-	e.moving = false
-	if e.reload_left > 0.0:
-		e.reload_left -= dt
-		if e.reload_left <= 0.0:
-			e.mag = int(w.mag_size)
-
-	var to: Vector2 = player.pos - e.pos
-	var dist := to.length()
-	var sees := dist <= float(def.vision_range) * float(diff.enemy_vision) \
-			and (dist < 2.0 or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
-			and Grid.line_of_sight(layout.walls, layout.size, e.pos, player.pos)
-	if sees:
-		e.state = "attack"
-		e.last_known = player.pos
-		e.aim_t += dt
-	else:
-		e.aim_t = 0.0
-
-	match e.state:
-		"patrol":
-			if e.path.is_empty():
-				e.wait_t -= dt
-				if e.wait_t <= 0.0:
-					var goal := Grid.cell_of(e.pos) + Vector2i(rng.randi_range(-8, 8), rng.randi_range(-8, 8))
-					_path_to(e, _center(goal.clamp(Vector2i.ONE, layout.size - Vector2i(2, 2))))
-					e.wait_t = rng.randf_range(1.0, 3.0)
-			else:
-				_follow(e, speed * 0.5, dt)
-		"search":
-			if e.path.is_empty():
-				e.wait_t -= dt
-				if e.wait_t <= 0.0:
-					e.state = "patrol"
-			else:
-				_follow(e, speed, dt)
-		"attack":
-			if not sees:
-				e.state = "search"
-				e.wait_t = SEARCH_WAIT
-				_path_to(e, e.last_known)
-				return
-			e.facing = to / maxf(dist, 0.001)
-			var keep := 1.5 if def.behavior == "rush" else float(w.range) * 0.6
-			if dist > keep:
-				if e.repath_t <= 0.0:
-					_path_to(e, player.pos)
-				_follow(e, speed, dt)
-				e.facing = to / maxf(dist, 0.001)
-			if dist <= float(w.range) and e.aim_t >= float(rules.enemy_reaction_sec) * float(diff.enemy_reaction) \
-					and e.reload_left <= 0.0 and e.fire_cd <= 0.0:
-				e.fire_cd = Combat.fire_interval(w)
-				e.mag -= 1
-				if e.mag <= 0:
-					e.reload_left = float(w.reload_sec)
-				_shoot(e.pos, e.facing, w, float(rules.enemy_spread_mult) * float(diff.enemy_spread), index, float(diff.enemy_bullet_speed))
-
-
-func _path_to(e: Dictionary, goal: Vector2) -> void:
-	e.repath_t = REPATH_SEC
-	var ids := astar.get_id_path(Grid.cell_of(e.pos), Grid.cell_of(goal), true)
-	e.path = []
-	for i in range(1, ids.size()):
-		e.path.append(_center(ids[i]))
-
-
-func _follow(e: Dictionary, speed: float, dt: float) -> void:
-	if e.path.is_empty():
-		return
-	var to: Vector2 = e.path[0] - e.pos
-	if to.length() < 0.1:
-		e.path.pop_front()
-		return
-	var step := to.limit_length(speed * dt)
-	e.pos = Grid.move_box(layout.walls, layout.size, e.pos, step, ENEMY_RADIUS)
-	e.facing = to.normalized()
-	e.moving = true
-
-
-## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
-func _noise(at: Vector2, loud := INF) -> void:
-	for e in enemies:
-		if e.hp > 0.0 and e.state != "attack" and e.pos.distance_to(at) <= minf(loud, float(db.enemies[e.id].hearing_range) * float(diff.enemy_hearing)):
-			e.state = "search"
-			e.last_known = at
-			e.wait_t = SEARCH_WAIT
-			_path_to(e, at)
-
-
 # ---------- 사격 ----------
 
 ## 총알을 하나 날린다. shooter: -1 = 플레이어, 그 외 = 적 인덱스
 func _shoot(from: Vector2, facing: Vector2, w: Dictionary, spread_mult: float, shooter: int, speed_mult := 1.0) -> void:
-	var dir := facing.rotated(deg_to_rad(float(w.spread_deg) * spread_mult) * rng.randf_range(-0.5, 0.5))
-	bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter})
-	events.append({"type": "shot", "from": from, "dir": dir, "by": shooter})
+	var dir := facing
+	for i in int(w.get("pellets", 1)):  # 산탄총은 한 번에 여러 알
+		dir = facing.rotated(deg_to_rad(float(w.spread_deg) * spread_mult) * rng.randf_range(-0.5, 0.5))
+		bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter})
+	events.append({"type": "shot", "from": from, "dir": dir if int(w.get("pellets", 1)) == 1 else facing, "by": shooter})
 
 
 ## 총알을 이번 tick만큼 움직인다. 지나는 구간에서 처음 닿는 대상(또는 벽)에 맞고 사라진다.
@@ -599,7 +512,7 @@ func _swing(ws: Dictionary) -> void:
 				and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ws.arc_deg)) / 2.0 \
 				and Grid.line_of_sight(layout.walls, layout.size, player.pos, enemies[i].pos):
 			_hit_enemy(i, ws)
-	_noise(player.pos, float(rules.player.step_noise_range))
+	EnemyAI.hear(self, player.pos, float(rules.player.step_noise_range))
 
 
 ## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
@@ -645,7 +558,7 @@ func _hit_enemy(index: int, w: Dictionary) -> void:
 	if e.state != "attack":
 		e.state = "search"
 		e.last_known = player.pos
-		_path_to(e, player.pos)
+		EnemyAI.path_to(self, e, player.pos)
 	events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage})
 	if e.hp <= 0.0:
 		crates.append({"pos": e.pos, "table": def.drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true, "enemy": index})
@@ -667,15 +580,7 @@ func _end(result: String) -> void:
 	outcome = result
 	# 탄창에 남은 탄은 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
 	for slot in player.mag:
-		var n: int = player.mag[slot]
-		if n <= 0:
-			continue
-		var stack := Inventory.new_stack(db.items, _weapon_def(slot).weapon.ammo, n)
-		for c in ["backpack", "pouch"]:
-			var added := Inventory.add(loadout[c], Loadout.capacity(loadout, db, c), db.items, stack)
-			if added.ok:
-				loadout[c] = added.stacks
-				break
+		_return_rounds(player.ammo[slot], player.mag[slot])
 		player.mag[slot] = 0
 
 
@@ -721,6 +626,40 @@ func _nearest_extract() -> Vector2i:
 
 func _ammo_count(id: String) -> int:
 	return Inventory.count(loadout.backpack, id) + Inventory.count(loadout.pouch, id)
+
+
+## 예비탄: 배낭·주머니의 구경이 맞는 탄 전부
+func _reserve(ws: Dictionary) -> int:
+	var n := 0
+	for s in loadout.backpack + loadout.pouch:
+		if Combat.ammo_fits(db.items, ws, s.id):
+			n += int(s.qty)
+	return n
+
+
+## 넣을 탄: 지금 넣은 종류가 남아 있으면 그것, 아니면 기본 탄, 아니면 배낭·주머니 앞쪽부터 구경이 맞는 탄. 없으면 ""
+## (탄 고르는 버튼을 따로 두지 않는다: 모바일 조작 한계. 원하는 탄만 챙겨 가면 그 탄을 쓴다)
+func _pick_ammo(ws: Dictionary, loaded: String) -> String:
+	if loaded != "" and _ammo_count(loaded) > 0:
+		return loaded
+	if _ammo_count(ws.ammo) > 0:
+		return ws.ammo
+	for s in loadout.backpack + loadout.pouch:
+		if Combat.ammo_fits(db.items, ws, s.id):
+			return s.id
+	return ""
+
+
+## 탄창의 탄을 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
+func _return_rounds(id: String, n: int) -> void:
+	if n <= 0 or id == "":
+		return
+	var stack := Inventory.new_stack(db.items, id, n)
+	for c in ["backpack", "pouch"]:
+		var added := Inventory.add(loadout[c], Loadout.capacity(loadout, db, c), db.items, stack)
+		if added.ok:
+			loadout[c] = added.stacks
+			return
 
 
 ## 배낭 -> 주머니 순서로 최대 n발을 꺼내고 꺼낸 수를 돌려준다

@@ -1,0 +1,106 @@
+## 적 AI: 순찰 -> (소리를 들으면) 수색 -> (보면) 공격. 적 한 명의 상태 사전(e)만 바꾸고, 쏠지 여부만 돌려준다.
+## 지도·길찾기·난수·플레이어 위치는 RaidSim(sim)에서 읽기만 한다. 총알을 만들고 맞히는 건 RaidSim이 한다.
+extends RefCounted
+
+const Grid = preload("res://core/grid.gd")
+const Combat = preload("res://core/combat.gd")
+
+const RADIUS := 0.35
+const SEARCH_WAIT := 3.0
+const REPATH_SEC := 0.5
+
+
+## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
+static func update(sim, e: Dictionary, dt: float) -> bool:
+	var def: Dictionary = sim.db.enemies[e.id]
+	var w: Dictionary = sim.db.items[def.weapon].weapon
+	var speed := float(def.move_speed)
+	e.fire_cd -= dt
+	e.repath_t -= dt
+	e.moving = false
+	if e.reload_left > 0.0:
+		e.reload_left -= dt
+		if e.reload_left <= 0.0:
+			e.mag = int(w.mag_size)
+
+	var to: Vector2 = sim.player.pos - e.pos
+	var dist := to.length()
+	var sees := dist <= float(def.vision_range) * float(sim.diff.enemy_vision) \
+			and (dist < 2.0 or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
+			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos)
+	if sees:
+		e.state = "attack"
+		e.last_known = sim.player.pos
+		e.aim_t += dt
+	else:
+		e.aim_t = 0.0
+
+	match e.state:
+		"patrol":
+			if e.path.is_empty():
+				e.wait_t -= dt
+				if e.wait_t <= 0.0:
+					var goal := Grid.cell_of(e.pos) + Vector2i(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
+					path_to(sim, e, sim._center(goal.clamp(Vector2i.ONE, sim.layout.size - Vector2i(2, 2))))
+					e.wait_t = sim.rng.randf_range(1.0, 3.0)
+			else:
+				follow(sim, e, speed * 0.5, dt)
+		"search":
+			if e.path.is_empty():
+				e.wait_t -= dt
+				if e.wait_t <= 0.0:
+					e.state = "patrol"
+			else:
+				follow(sim, e, speed, dt)
+		"attack":
+			if not sees:
+				e.state = "search"
+				e.wait_t = SEARCH_WAIT
+				path_to(sim, e, e.last_known)
+				return false
+			e.facing = to / maxf(dist, 0.001)
+			var keep := 1.5 if def.behavior == "rush" else float(w.range) * 0.6
+			if dist > keep:
+				if e.repath_t <= 0.0:
+					path_to(sim, e, sim.player.pos)
+				follow(sim, e, speed, dt)
+				e.facing = to / maxf(dist, 0.001)
+			if dist <= float(w.range) and e.aim_t >= float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
+					and e.reload_left <= 0.0 and e.fire_cd <= 0.0:
+				e.fire_cd = Combat.fire_interval(w)
+				e.mag -= 1
+				if e.mag <= 0:
+					e.reload_left = float(w.reload_sec)
+				return true
+	return false
+
+
+static func path_to(sim, e: Dictionary, goal: Vector2) -> void:
+	e.repath_t = REPATH_SEC
+	var ids: Array = sim.astar.get_id_path(Grid.cell_of(e.pos), Grid.cell_of(goal), true)
+	e.path = []
+	for i in range(1, ids.size()):
+		e.path.append(sim._center(ids[i]))
+
+
+static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
+	if e.path.is_empty():
+		return
+	var to: Vector2 = e.path[0] - e.pos
+	if to.length() < 0.1:
+		e.path.pop_front()
+		return
+	var step := to.limit_length(speed * dt)
+	e.pos = Grid.move_box(sim.layout.walls, sim.layout.size, e.pos, step, RADIUS)
+	e.facing = to.normalized()
+	e.moving = true
+
+
+## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
+static func hear(sim, at: Vector2, loud := INF) -> void:
+	for e in sim.enemies:
+		if e.hp > 0.0 and e.state != "attack" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing)):
+			e.state = "search"
+			e.last_known = at
+			e.wait_t = SEARCH_WAIT
+			path_to(sim, e, at)
