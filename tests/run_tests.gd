@@ -18,6 +18,7 @@ const Hideout = preload("res://scenes/hideout/hideout.gd")
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
+const BaseLayout = preload("res://core/base_layout.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -191,6 +192,11 @@ func test_validator_catches_bad_refs() -> void:
 	check("rules: 'stash_slots' 없음" in errs, "빠진 규칙 잡음")
 	check("head: uv가 128x128" in errs, "텍스처 밖 UV 잡음")
 	check("파츠 'leg_l' 없음" in errs, "빠진 파츠 잡음")
+	check("base: layout" in errs, "거점 배치 없음 잡음")
+	var bad_base := {"layout": ["#####", "#P#G#", "#####"], "stations": {"G": {"name": "g", "page": "nowhere"}}, "interact_range": 1, "move_speed": 1}
+	var berrs := PackedStringArray()
+	DataValidator._validate_base(berrs, bad_base)
+	check("page는" in "\n".join(berrs) and "닿지 않는 시설" in "\n".join(berrs), "거점: 잘못된 화면·닿지 않는 시설 잡음")
 
 
 func test_box_mesh_uv() -> void:
@@ -469,6 +475,7 @@ func test_raid_sim() -> void:
 	_test_controls()
 	_test_vision()
 	_test_drag()
+	_test_base_layout()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -658,3 +665,14 @@ func _test_drag() -> void:
 	sim.tick(1.0 / 30.0, {})
 	sim.tick(1.0 / 30.0, {"interact": true})
 	check(sim.opened == n, "더미는 수색 없이 바로 열림")
+
+
+func _test_base_layout() -> void:
+	var L := BaseLayout.parse(db.base)
+	check(L.stations.size() == db.base.stations.size() and BaseLayout.unreachable(L).is_empty(), "거점: 시설이 모두 배치되고 닿을 수 있음")
+	check(not Grid.is_wall(L.walls, L.size, Grid.cell_of(L.spawn)), "거점: 시작 위치는 바닥")
+	var s0: Dictionary = L.stations[0]
+	check(Grid.is_wall(L.walls, L.size, s0.cell), "거점: 시설 칸은 막힘")
+	var near := Vector2(s0.cell) + Vector2(0.5, 1.5)
+	check(BaseLayout.nearest_station(L, near, float(db.base.interact_range)) == 0, "거점: 가까운 시설 찾기")
+	check(BaseLayout.nearest_station(L, L.spawn + Vector2(40, 40), 1.6) == -1, "거점: 멀면 없음")

@@ -15,6 +15,7 @@ const TABLES := {
 const OBJECTS := {
 	"rules": "rules.json",
 	"rig": "character_rig.json",
+	"base": "base.json",
 }
 
 

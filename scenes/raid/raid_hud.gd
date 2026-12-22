@@ -16,52 +16,14 @@ signal drop_requested(from: String, index: int)                           # 창 
 signal abandon_requested
 
 const Style = preload("res://scenes/ui/ui_style.gd")
+const TouchControls = preload("res://scenes/ui/touch_controls.gd")
+const Pad = TouchControls.Pad
+const Stick = TouchControls.Stick
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Loadout = preload("res://core/loadout.gd")
 
-const STICK_RADIUS := 70.0
 const WINDOW_W := 380.0  # 가방·전리품 창 너비 (칸 5개)
-
-
-## 원형 터치 버튼
-class Pad extends Control:
-	var text := ""
-	var radius := 40.0
-	var held := false
-	var enabled := true
-	var _edge := false
-
-	func _init(p_text: String, p_radius: float) -> void:
-		text = p_text
-		radius = p_radius
-		custom_minimum_size = Vector2.ONE * radius * 2.0
-		size = custom_minimum_size
-		mouse_filter = MOUSE_FILTER_IGNORE
-
-	func hit(p: Vector2) -> bool:
-		return enabled and p.distance_to(global_position + size / 2.0) <= radius
-
-	func set_held(v: bool) -> void:
-		if v and not held:
-			_edge = true
-		held = v
-		queue_redraw()
-
-	## 눌린 순간 한 번만 true
-	func take_edge() -> bool:
-		var e := _edge
-		_edge = false
-		return e
-
-	func _draw() -> void:
-		var a := 1.0 if enabled else 0.35
-		draw_circle(size / 2.0, radius, Color(1, 1, 1, (0.28 if held else 0.10) * a))
-		draw_arc(size / 2.0, radius, 0, TAU, 48, Color(1, 1, 1, 0.45 * a), 2.0, true)
-		var font := get_theme_default_font()
-		var fs := 16 if radius < 60 else 22
-		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x
-		draw_string(font, size / 2.0 + Vector2(-w / 2.0, fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.9 * a))
 
 
 ## 사격각: 탄퍼짐만큼 벌어진 반투명 부채꼴 하나. 멈춰 겨눌수록 좁아져 끝내 한 줄의 사격선이 된다.
@@ -148,42 +110,6 @@ class HealthBars extends Control:
 			var r := Rect2(it.pos - Vector2(W / 2.0, H + GAP), Vector2(W, H))
 			draw_rect(r, Color(0, 0, 0, 0.55))
 			draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
-
-
-## 떠 있는 조이스틱: 왼쪽 영역 아무 곳이나 누른 자리가 중심이 된다
-class Stick extends Control:
-	var origin := Vector2.ZERO
-	var knob := Vector2.ZERO
-	var active := false
-	var home := Vector2.ZERO
-	var zone := 0.0     # 안쪽 링 (왼쪽: 걷기 구간, 오른쪽: 사격 시작 경계)
-	var hot := false    # 사격 중이면 바깥 링을 굵게
-
-	func value() -> Vector2:
-		return (knob - origin) / STICK_RADIUS if active else Vector2.ZERO
-
-	func press(p: Vector2) -> void:
-		active = true
-		origin = p
-		knob = p
-		queue_redraw()
-
-	func drag(p: Vector2) -> void:
-		knob = origin + (p - origin).limit_length(STICK_RADIUS)
-		queue_redraw()
-
-	func release() -> void:
-		active = false
-		queue_redraw()
-
-	func _draw() -> void:
-		var o := origin if active else home
-		var k := knob if active else home
-		draw_circle(o - global_position, STICK_RADIUS, Color(1, 1, 1, 0.08))
-		draw_arc(o - global_position, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.85 if hot else 0.3), 5.0 if hot else 2.0, true)
-		if zone > 0.0:
-			draw_arc(o - global_position, STICK_RADIUS * zone, 0, TAU, 40, Color(1, 1, 1, 0.15), 1.5, true)
-		draw_circle(k - global_position, 28, Color(1, 1, 1, 0.35 if active else 0.18))
 
 
 var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는다

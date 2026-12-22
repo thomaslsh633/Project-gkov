@@ -2,6 +2,7 @@
 ## 잘못된 참조는 게임 도중이 아니라 시작할 때, 어느 파일의 무엇인지 메시지로 드러난다.
 extends RefCounted
 
+const BaseLayout = preload("res://core/base_layout.gd")
 const CATEGORIES := ["weapon", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
 const BLOCKS := {
@@ -22,6 +23,7 @@ const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead", "fire_on", "fire_of
 const VISION_KEYS := ["range", "deg", "near_radius"]
 const TRIGGERS := ["auto", "release"]  # 연사형: 밀면 발사 / 단발형: 밀었다가 떼면 발사
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
+const BASE_PAGES := ["gear", "trader", "deploy"]  # 거점 시설이 여는 은신처 화면
 
 
 ## resource_exists: 경로 -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
@@ -130,7 +132,38 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("rules: equipment_slots.%s 카테고리 오류" % slot)
 
 	_validate_rig(e, db.rig)
+	_validate_base(e, db.get("base", {}))
 	return e
+
+
+static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
+	var rows = base.get("layout")
+	var stations = base.get("stations")
+	if typeof(rows) != TYPE_ARRAY or rows.is_empty() or typeof(stations) != TYPE_DICTIONARY:
+		e.append("base: layout(문자열 배열)과 stations 필요")
+		return
+	for k in ["interact_range", "move_speed"]:
+		if float(base.get(k, 0)) <= 0:
+			e.append("base: %s 없음 또는 0 이하" % k)
+	var spawns := 0
+	for r in rows:
+		if typeof(r) != TYPE_STRING or r.length() != str(rows[0]).length():
+			e.append("base: layout 줄 길이가 모두 같아야 함")
+			return
+		for ch in r:
+			if ch == "P":
+				spawns += 1
+			elif not ch in ["#", ".", " "] and not stations.has(ch):
+				e.append("base: '%s' 글자가 stations에 없음" % ch)
+	if spawns != 1:
+		e.append("base: 시작 위치 P는 정확히 하나")
+		return
+	for key in stations:
+		if not stations[key].get("page") in BASE_PAGES:
+			e.append("base: stations.%s.page는 %s 중 하나" % [key, BASE_PAGES])
+	var cut := BaseLayout.unreachable(BaseLayout.parse(base))
+	if not cut.is_empty():
+		e.append("base: 시작 위치에서 닿지 않는 시설 %s" % [cut])
 
 
 static func _validate_rig(e: PackedStringArray, rig: Dictionary) -> void:

@@ -5,6 +5,8 @@ extends Control
 
 ## 출격이 저장된 뒤 보낸다. 받는 쪽(main)이 레이드 화면으로 넘긴다.
 signal raid_requested(map_id: String, loadout: Dictionary, before: Dictionary)
+## "거점으로" 버튼: 화면을 닫고 거점으로 돌아간다
+signal closed
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
@@ -66,6 +68,11 @@ func _build_frame(skin: Texture2D) -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	root.add_child(top)
+	var back := Button.new()
+	back.text = "← 거점"
+	back.custom_minimum_size = Vector2(110, 52)
+	back.pressed.connect(func(): hide(); closed.emit())
+	top.add_child(back)
 	var group := ButtonGroup.new()
 	for p in PAGES:
 		var b := Button.new()
@@ -104,6 +111,12 @@ func _notification(what: int) -> void:
 	# 미리보기가 다른 탭에 있어 트리 밖이면 직접 해제한다
 	if what == NOTIFICATION_PREDELETE and is_instance_valid(_preview) and _preview.get_parent() == null:
 		_preview.free()
+
+
+## 거점 시설에서 호출: 해당 탭으로 화면을 연다
+func open_page(p: String) -> void:
+	show()
+	_open(p)
 
 
 func _open(p: String) -> void:
