@@ -308,6 +308,8 @@ tests/       run_tests.gd      헤드리스 테스트
 
 ## 6. 마일스톤
 
+> 참고 영상 분석에서 나온 보강·미구현 기능과 0.11~0.15 적용 순서는 [`reference-analysis.md`](reference-analysis.md)에 있습니다.
+
 ### M0 — 빌드 파이프라인 (가장 먼저)
 - [x] 프로젝트 골격, 데이터·규칙 레이어, 128 스킨 블록 캐릭터, 은신처 UI, 헤드리스 테스트 통과
 - [x] 서명된 Android APK 생성 (`tools/build_apk.sh`)
