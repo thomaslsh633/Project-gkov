@@ -13,7 +13,6 @@ const WALL_HEIGHT := 2.0
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_FOV := 48.0
 const FOG_MASK_PX := Vector2i(256, 256)  # 시야 mask 해상도 (지도 전체)
-const TRACER_SEC := 0.05
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
@@ -28,6 +27,9 @@ var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
+var _bullets: Array = []         # 총알 메시 (sim.bullets 순서대로 재사용)
+var _bullet_mesh := BoxMesh.new()
+var _bullet_mat: StandardMaterial3D
 
 
 ## 보이는 영역을 플레이어 중심 삼각형 부채로 그린다. 경계가 벽에 붙어 점이 겹쳐도 다각형 분할이 실패하지 않는다.
@@ -43,8 +45,8 @@ class FogFan extends Node2D:
 var _state := {}         # 마지막 sim.hud()
 
 
-func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int) -> void:
-	sim = RaidSim.new(db, map_id, loadout, seed)
+func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, difficulty := "normal") -> void:
+	sim = RaidSim.new(db, map_id, loadout, seed, {}, difficulty)
 	hud = RaidHud.new()
 	hud.db = db
 	add_child(hud)
@@ -73,9 +75,7 @@ func _physics_process(dt: float) -> void:
 	_state = sim.hud()
 	hud.show_state(_state, sim.events)
 	for e in sim.events:
-		if e.type == "shot":
-			_tracer(e.from, e.to)
-		elif e.type == "opened":
+		if e.type == "opened":
 			_show_window()
 	if sim.outcome != "":
 		finished.emit(sim.outcome, sim.loadout)
@@ -120,14 +120,18 @@ func _process(dt: float) -> void:
 		hud.show_ring(_cam.unproject_position(center), _state.search_ratio)
 	else:
 		hud.show_ring(null, -1.0)
-	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터
+	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
 	var bars := [{"pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
-		var max_hp := float(sim.db.enemies[e.id].hp)
-		if e.seen and e.hp < max_hp:
-			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": e.hp / max_hp})
+		if not e.seen:
+			continue
+		var mark: String = "reload" if e.reload_left > 0.0 else {"search": "?", "attack": "!"}.get(e.state, "")
+		if e.hp < e.hp_max or mark != "":
+			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
+				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark})
 	hud.show_health_bars(bars)
+	_draw_bullets()
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
@@ -231,6 +235,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_add_mesh(fog_mesh, fog_mat, Vector3(L.size.x / 2.0, 0.03, L.size.y / 2.0))
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
+	_bullet_mesh.size = Vector3(0.06, 0.06, 0.5)  # 0.5m 길이: 탄속이 느껴지게
+	_bullet_mat = _mat(Color(1, 1, 1, 0.95), true)
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)
 	for c in sim.crates:
@@ -270,13 +276,16 @@ func _mat(color: Color, translucent := false) -> StandardMaterial3D:
 	return m
 
 
-func _tracer(from: Vector2, to: Vector2) -> void:
-	var a := Vector3(from.x, 1.2, from.y)
-	var b := Vector3(to.x, 1.2, to.y)
-	if a.distance_to(b) < 0.01:
-		return
-	var line := BoxMesh.new()
-	line.size = Vector3(0.03, 0.03, a.distance_to(b))
-	var mi := _add_mesh(line, _mat(Color(1, 1, 1, 0.8), true), (a + b) / 2.0)
-	mi.basis = Basis.looking_at(b - a)
-	get_tree().create_timer(TRACER_SEC).timeout.connect(mi.queue_free)
+## 날아가는 총알: 짧고 밝은 막대. 시야 밖의 총알은 그리지 않는다 (보이는 곳에 들어오면 나타남)
+func _draw_bullets() -> void:
+	while _bullets.size() < sim.bullets.size():
+		_bullets.append(_add_mesh(_bullet_mesh, _bullet_mat, Vector3.ZERO))
+	for i in _bullets.size():
+		var on := i < sim.bullets.size()
+		if on:
+			var b: Dictionary = sim.bullets[i]
+			on = b.by == -1 or sim.can_see(b.pos)
+			if on:
+				_bullets[i].position = Vector3(b.pos.x, AIM_HEIGHT, b.pos.y)
+				_bullets[i].basis = Basis.looking_at(Vector3(b.dir.x, 0, b.dir.y))
+		_bullets[i].visible = on

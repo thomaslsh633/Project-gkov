@@ -56,7 +56,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 	_base.queue_free()
 	var raid := Raid.new()
 	add_child(raid)
-	raid.start(_db, map_id, loadout, _skin, randi())
+	raid.start(_db, map_id, loadout, _skin, randi(), Game.profile.difficulty)
 	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
 		raid.queue_free()
 		var r := Game.finish_raid(outcome, final_loadout)

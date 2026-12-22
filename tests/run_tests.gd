@@ -422,7 +422,9 @@ func test_raid_sim() -> void:
 	L.enemies = [{"cell": Vector2i(8, 2), "id": "scrapper"}]
 	var fight = RaidSim.new(db, "factory", _raid_loadout(), 3, L)
 	fight.player.facing = Vector2.RIGHT
-	var seen := _run(fight, 3.0, {"fire": true})
+	var seen := []
+	for k in 45:  # 단발 권총: 눌렀다 뗐다
+		seen.append_array(_run(fight, 1.0 / 30.0, {"fire": k % 2 == 0}))
 	check("enemy_died" in seen and fight.enemies[0].hp <= 0.0, "사격으로 적 처치")
 	check(fight.crates.size() == 1 and fight.crates[0].body, "쓰러진 적은 수색 가능한 시체")
 	check(fight.player.mag.primary < 12, "사격하면 탄 소모")
@@ -476,6 +478,7 @@ func test_raid_sim() -> void:
 	_test_vision()
 	_test_drag()
 	_test_base_layout()
+	_test_difficulty()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -493,6 +496,7 @@ func test_raid_sim() -> void:
 	var loud = RaidSim.new(db, "factory", _raid_loadout(), 9, L3)
 	loud.enemies[0].facing = Vector2.DOWN
 	loud.player.facing = Vector2.UP
+	loud.player.pos = Vector2(14.5, 4.5)  # 듣는 거리 안, 시야 밖(등 뒤)
 	loud.tick(1.0 / 30.0, {"fire": true})
 	check(loud.enemies[0].state == "search" and not loud.enemies[0].path.is_empty(), "총소리 듣고 수색")
 
@@ -504,27 +508,65 @@ func _shots(seen: Array) -> int:
 func _test_controls() -> void:
 	var ctl: Dictionary = db.rules.controls
 	var L := _room_layout(24, 24)
-	# 조준 구간은 쏘지 않고, 사격 구간은 쏘며, 일단 쏘기 시작하면 fire_off까지 계속 쏜다
+	# 조준 스틱은 아무리 밀어도 쏘지 않는다. 쏘는 것은 사격 버튼뿐
 	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
-	var aim_only := Vector2.RIGHT * lerpf(float(ctl.aim_dead), float(ctl.fire_off), 0.5)
-	var hold := Vector2.RIGHT * lerpf(float(ctl.fire_off), float(ctl.fire_on), 0.5)
-	check(_shots(_run(sim, 0.5, {"aim": aim_only})) == 0 and sim.player.aiming, "조준 구간: 쏘지 않고 겨누기만")
-	check(_shots(_run(sim, 0.5, {"aim": hold})) == 0, "fire_on에 닿기 전에는 쏘지 않음")
-	check(_shots(_run(sim, 0.3, {"aim": Vector2.RIGHT})) > 0, "사격 구간: 연사형은 밀면 발사")
-	check(_shots(_run(sim, 0.3, {"aim": hold})) > 0, "히스테리시스: 쏘는 중에는 fire_off까지 계속")
-	check(_shots(_run(sim, 0.3, {"aim": aim_only})) == 0, "fire_off 안으로 들어오면 멈춤")
+	var aim_only := Vector2.RIGHT * 0.5
+	check(_shots(_run(sim, 0.5, {"aim": Vector2.RIGHT})) == 0 and sim.player.aiming, "조준 스틱 끝까지 밀어도 쏘지 않음")
+	check(sim.player.facing == Vector2.RIGHT, "조준 스틱은 방향만 돌림")
+	# 단발(권총): 누르고 있어도 한 발, 다시 누르면 또 한 발
+	check(_shots(_run(sim, 0.5, {"fire": true})) == 1, "단발형: 누르고 있어도 한 발")
+	sim.tick(1.0 / 30.0, {})
+	check(_shots(_run(sim, 0.1, {"fire": true})) == 1, "단발형: 다시 누르면 또 한 발")
+	# 연사(기관단총): 누르는 동안 계속
+	var auto_lo := _raid_loadout()
+	auto_lo.equipment.primary = Inventory.new_stack(db.items, "smg_v9", 1)
+	var smg = RaidSim.new(db, "factory", auto_lo, 1, L)
+	check(_shots(_run(smg, 0.5, {"fire": true})) > 3, "연사형: 누르는 동안 계속")
 
-	# 단발형: 떼는 순간 한 발, 안쪽으로 되돌리면 취소
-	var db2: Dictionary = db.duplicate(true)
-	db2.items.pistol_p12.weapon.trigger = "release"
-	var one = RaidSim.new(db2, "factory", _raid_loadout(), 1, L)
-	check(_shots(_run(one, 0.3, {"aim": Vector2.RIGHT})) == 0 and one.player.trigger, "단발형: 밀고 있으면 겨누기만")
-	one.tick(1.0 / 30.0, {"aim": Vector2.RIGHT, "aim_release": true})
-	check(_shots(one.events.map(func(e): return e.type)) == 1, "단발형: 떼면 한 발")
-	_run(one, 0.5, {"aim": Vector2.RIGHT})
-	_run(one, 0.1, {"aim": Vector2.RIGHT * 0.1})
-	one.tick(1.0 / 30.0, {"aim": Vector2.RIGHT * 0.1, "aim_release": true})
-	check(_shots(one.events.map(func(e): return e.type)) == 0, "단발형: 안쪽으로 되돌리면 취소")
+	# 총알은 날아간다: 쏜 순간에는 맞지 않고 거리/탄속만큼 뒤에 맞는다. 옆으로 비키면 피한다
+	var LT := _room_layout(30, 10)
+	LT.enemies = [{"cell": Vector2i(20, 5), "id": "rifleman"}]
+	var travel = RaidSim.new(db, "factory", _raid_loadout(), 1, LT)
+	travel.player.pos = Vector2(6.5, 5.5)
+	travel.player.facing = Vector2.RIGHT
+	var hp0: float = travel.enemies[0].hp
+	travel.tick(1.0 / 30.0, {"fire": true})
+	check(travel.bullets.size() == 1 and travel.enemies[0].hp == hp0, "쏜 순간에는 아직 날아가는 중")
+	_run(travel, 1.0)
+	check(travel.bullets.is_empty() and travel.enemies[0].hp < hp0, "날아가서 맞음")
+	var dodge = RaidSim.new(db, "factory", _raid_loadout(), 1, LT)
+	dodge.player.pos = Vector2(6.5, 5.5)
+	dodge._shoot(Vector2(26.5, 5.5), Vector2.LEFT, db.items.rifle_r5.weapon, 0.0, 0)
+	_run(dodge, 1.0, {"move": Vector2.UP})
+	check(dodge.player.hp == float(db.rules.player.hp), "총알이 오는 사이 옆으로 비키면 피함")
+
+	# 근접 무기: 탄 없이 앞 부채꼴의 적을 때린다
+	var LM := _room_layout(12, 12)
+	LM.enemies = [{"cell": Vector2i(6, 5), "id": "scrapper"}]
+	var melee_lo := _raid_loadout()
+	melee_lo.equipment.primary = Inventory.new_stack(db.items, "melee_pipe", 1)
+	var mel = RaidSim.new(db, "factory", melee_lo, 1, LM)
+	mel.player.pos = Vector2(5.5, 5.5)
+	mel.player.facing = Vector2.RIGHT
+	mel.enemies[0].facing = Vector2.LEFT
+	var ehp: float = mel.enemies[0].hp
+	mel.tick(1.0 / 30.0, {"fire": true})
+	check(mel.enemies[0].hp < ehp and mel.hud().melee, "근접 무기로 앞의 적 타격")
+	mel.player.facing = Vector2.LEFT
+	mel.player.fire_cd = 0.0
+	var ehp2: float = mel.enemies[0].hp
+	mel.tick(1.0 / 30.0, {"fire": true, "aim": Vector2.LEFT})
+	check(mel.enemies[0].hp == ehp2, "뒤쪽 적은 맞지 않음")
+
+	# 상호작용: 수색 중에 조준 방향을 돌려도 끊기지 않는다
+	var LS := _room_layout(12, 12)
+	LS.crates = [{"cell": Vector2i(6, 5), "table": "crate_common"}]
+	var srch = RaidSim.new(db, "factory", _raid_loadout(), 1, LS)
+	srch.player.pos = Vector2(5.5, 5.5)
+	srch.tick(1.0 / 30.0, {"interact": true})
+	_run(srch, 1.0, {"aim": Vector2.UP})
+	_run(srch, 1.2, {"aim": Vector2.LEFT})
+	check(srch.opened == 0, "수색 중 조준 방향 돌려도 계속")
 
 	# 탄퍼짐: 멈춰서 겨누면 좁아지고, 움직이면 넓어진다
 	var sp = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
@@ -637,7 +679,7 @@ func _test_vision() -> void:
 	# 쏠 때마다 탄퍼짐이 순간적으로 벌어졌다 돌아온다
 	var k = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(24, 24))
 	var calm: float = k.aim().spread_deg
-	k.tick(1.0 / 30.0, {"aim": Vector2.RIGHT})
+	k.tick(1.0 / 30.0, {"aim": Vector2.RIGHT, "fire": true})
 	var kicked: float = k.aim().spread_deg
 	_run(k, 0.5)
 	check(kicked > calm * 1.5 and k.aim().spread_deg < kicked, "사격 반동으로 사격각이 커졌다 작아짐")
@@ -676,3 +718,27 @@ func _test_base_layout() -> void:
 	var near := Vector2(s0.cell) + Vector2(0.5, 1.5)
 	check(BaseLayout.nearest_station(L, near, float(db.base.interact_range)) == 0, "거점: 가까운 시설 찾기")
 	check(BaseLayout.nearest_station(L, L.spawn + Vector2(40, 40), 1.6) == -1, "거점: 멀면 없음")
+
+
+func _test_difficulty() -> void:
+	var easy = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, "easy")
+	var hard = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, "hard")
+	check(easy.enemies.size() < hard.enemies.size(), "어려움일수록 적이 많음")
+	check(hard.enemies[0].hp > float(db.enemies[hard.enemies[0].id].hp), "어려움: 적 체력 증가")
+	# 같은 적의 같은 총알: 쉬움이 덜 아프다
+	var dmg := {}
+	for d in ["easy", "hard"]:
+		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(12, 12), d)
+		s._hit_player(db.items.pistol_p12.weapon)
+		dmg[d] = float(db.rules.player.hp) - s.player.hp
+	check(dmg.easy < dmg.hard, "쉬움: 받는 피해 감소")
+	var p := SaveCodec.new_profile(db)
+	p.difficulty = "hard"
+	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.difficulty == "hard", "난이도 저장·불러오기")
+	p.difficulty = "nightmare"
+	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.difficulty == "normal", "모르는 난이도는 보통으로")
+	var db3: Dictionary = db.duplicate(true)
+	db3.items.melee_pipe.weapon.erase("arc_deg")
+	db3.items.smg_v9.weapon.erase("bullet_speed")
+	var errs := "\n".join(DataValidator.validate(db3, func(_p): return true))
+	check("melee_pipe: weapon.arc_deg 없음" in errs and "smg_v9: weapon.bullet_speed 없음" in errs, "근접·총기 필수 필드 검사")

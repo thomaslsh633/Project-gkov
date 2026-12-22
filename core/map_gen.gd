@@ -6,17 +6,18 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 
 
-static func generate(map: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+## enemy_mult: 난이도의 적 수 배율
+static func generate(map: Dictionary, rng: RandomNumberGenerator, enemy_mult := 1.0) -> Dictionary:
 	var m := {}
 	for attempt in 30:
-		m = _try(map, rng)
+		m = _try(map, rng, enemy_mult)
 		if _all_reachable(m):
 			return m
 	push_error("map_gen: 30번 시도해도 연결된 지도를 못 만듦 (%s)" % map.get("id"))
 	return m
 
 
-static func _try(map: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float) -> Dictionary:
 	var size := Vector2i(int(map.size[0]), int(map.size[1]))
 	var walls := PackedByteArray()
 	walls.resize(size.x * size.y)
@@ -68,7 +69,7 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	# 적: 넓이에 비례한 수만큼, 출발점에서 멀고 서로 enemy_spacing 이상 떨어진 빈 칸
 	# (몰려 있으면 한 번 교전에 총소리를 듣고 줄줄이 몰려온다)
 	var enemies := []
-	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1]))
+	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1])) * enemy_mult
 	var count := maxi(1, roundi(size.x * size.y * density / 1000.0))
 	for i in count * 30:
 		if enemies.size() >= count:

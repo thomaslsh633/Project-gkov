@@ -57,6 +57,14 @@ func sell(index: int) -> Dictionary:
 	return _apply(Shop.sell(profile, db, index))
 
 
+func set_difficulty(id: String) -> Dictionary:
+	if not db.difficulty.has(id):
+		return {"ok": false, "reason": "알 수 없는 난이도"}
+	var p := profile.duplicate(true)
+	p.difficulty = id
+	return _apply({"ok": true, "profile": p})
+
+
 ## 성공하면 결과에 loadout(레이드용 사본)이 담긴다. 이 시점에 이미 저장되어 장비가 위험 상태가 된다.
 func deploy(map_id: String) -> Dictionary:
 	var r := RaidRules.deploy(profile, db, map_id)

@@ -18,6 +18,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"equipment": equipment,
 		"raid": null,
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
+		"difficulty": "normal",
 	}
 
 
@@ -51,6 +52,8 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 			else:
 				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
 				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
+	if db.difficulty.has(str(data.get("difficulty", ""))):
+		p.difficulty = str(data.difficulty)
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

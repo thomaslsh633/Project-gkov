@@ -1,0 +1,11 @@
+[
+  { "id": "easy", "name": "쉬움", "desc": "적이 적고 둔하며 약합니다. 총알도 느려 피하기 쉽습니다.",
+    "enemy_count": 0.7, "enemy_hp": 0.8, "enemy_damage": 0.6, "enemy_vision": 0.8, "enemy_hearing": 0.7,
+    "enemy_reaction": 1.6, "enemy_spread": 1.4, "enemy_bullet_speed": 0.75 },
+  { "id": "normal", "name": "보통", "desc": "기본 난이도입니다.",
+    "enemy_count": 1.0, "enemy_hp": 1.0, "enemy_damage": 1.0, "enemy_vision": 1.0, "enemy_hearing": 1.0,
+    "enemy_reaction": 1.0, "enemy_spread": 1.0, "enemy_bullet_speed": 1.0 },
+  { "id": "hard", "name": "어려움", "desc": "적이 많고 빠르게 반응하며 정확하고 아프게 쏩니다.",
+    "enemy_count": 1.3, "enemy_hp": 1.2, "enemy_damage": 1.3, "enemy_vision": 1.15, "enemy_hearing": 1.2,
+    "enemy_reaction": 0.7, "enemy_spread": 0.75, "enemy_bullet_speed": 1.2 }
+]

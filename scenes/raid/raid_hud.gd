@@ -97,8 +97,8 @@ class DropZone extends Control:
 		hud.drop_requested.emit(data.src, data.index)
 
 
-## 캐릭터 머리 위 체력 막대들. items: [{pos: 머리 꼭대기의 화면 좌표, ratio: 0~1}]
-## 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
+## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중)}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 class HealthBars extends Control:
 	const W := 40.0
 	const H := 4.0
@@ -107,9 +107,26 @@ class HealthBars extends Control:
 
 	func _draw() -> void:
 		for it in items:
-			var r := Rect2(it.pos - Vector2(W / 2.0, H + GAP), Vector2(W, H))
-			draw_rect(r, Color(0, 0, 0, 0.55))
-			draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
+			var top: Vector2 = it.pos - Vector2(0, GAP)
+			if it.get("ratio", -1.0) >= 0.0:
+				var r := Rect2(top - Vector2(W / 2.0, H), Vector2(W, H))
+				draw_rect(r, Color(0, 0, 0, 0.55))
+				draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
+				top.y -= H + 4.0
+			var mark: String = it.get("mark", "")
+			if mark == "":
+				continue
+			var c := top - Vector2(0, 13)  # 지름 24 배지
+			draw_circle(c, 12.0, Color(0, 0, 0, 0.6))
+			draw_arc(c, 12.0, 0, TAU, 24, Color(1, 1, 1, 0.9), 2.0 if mark == "!" else 1.5, true)
+			if mark == "reload":  # 돌아가는 화살표
+				draw_arc(c, 6.0, -PI * 0.4, PI * 1.2, 16, Color.WHITE, 2.0, true)
+				var tip := c + Vector2.from_angle(-PI * 0.4) * 6.0
+				draw_colored_polygon(PackedVector2Array([tip + Vector2(-4, -3), tip + Vector2(3, -4), tip + Vector2(1, 3)]), Color.WHITE)
+			else:
+				var font := get_theme_default_font()
+				var w := font.get_string_size(mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+				draw_string(font, c + Vector2(-w / 2.0, 6.5), mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 
 
 var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는다
@@ -121,7 +138,6 @@ var _aim_view: AimView
 var _ring: Ring
 var _bars: HealthBars
 var _aim_stick: Stick
-var _aim_release := false
 var _swap_edge := false
 var _was_armed := false
 var _gear_panel: Control
@@ -238,13 +254,14 @@ func _ready() -> void:
 	_root.add_child(_aim_stick)
 	_aim_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_aim_stick.home = Vector2(view.x - m.right - 150, view.y - m.bottom - 130)
-	_aim_stick.zone = float(db.rules.controls.fire_on)
+	_aim_stick.zone = 0.0  # 조준 스틱은 방향만: 사격 구간 없음
 	# 버튼은 조준 스틱 왼쪽 위로 둥글게: 엄지를 스틱에서 살짝 옮겨 누른다
 	var at := _aim_stick.home
 	_pad("reload", "재장전", 40, at + Vector2(-175, 40))
 	_pad("roll", "구르기", 40, at + Vector2(-150, -95))
 	_pad("heal", "치료", 40, at + Vector2(-30, -175))
 	_pad("interact", "상호작용", 44, at + Vector2(70, -175))  # 치료 오른쪽 옆
+	_pad("fire", "사격", 52, _stick.home + Vector2(40, -200))  # 이동 스틱 위: 누르는 동안 사격
 
 
 # ---------- 입력 ----------
@@ -282,7 +299,7 @@ func _input(event: InputEvent) -> void:
 				"stick":
 					_stick.release()
 				"aim":
-					_aim_release = true  # 마지막 위치는 read_input이 한 번 더 넘긴다 (단발형 발사)
+					_aim_stick.release()
 				"gear":
 					pass
 				_:
@@ -313,7 +330,6 @@ func _release_all() -> void:
 	_fingers.clear()
 	_stick.release()
 	_aim_stick.release()
-	_aim_release = false
 	for p in _pads.values():
 		p.set_held(false)
 		p.take_edge()
@@ -346,16 +362,10 @@ func read_input() -> Dictionary:
 	var arrows := Vector2(
 		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
-	var release := _aim_release
-	var aim := _aim_stick.value() if _aim_stick.active else arrows
-	if release:
-		_aim_release = false
-		_aim_stick.release()
 	var input := {
 		"move": _stick.value() if _stick.active else keys,
-		"aim": aim,
-		"aim_release": release,
-		"fire": Input.is_physical_key_pressed(KEY_SPACE),
+		"aim": _aim_stick.value() if _aim_stick.active else arrows,
+		"fire": _pads.fire.held or Input.is_physical_key_pressed(KEY_SPACE),
 		"interact": _pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
@@ -386,17 +396,15 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_arrow.rotation = atan2(v.x, -v.y)  # 지도 +y = 화면 아래
 	_extract.text = " 탈출 %dm" % int(v.length())
 	_weapon.text = s.weapon
-	_ammo.text = "%d / %d" % [s.mag, s.reserve]
+	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]
+	_pads.fire.text = "공격" if s.melee else "사격"
 	_bag.text = "배낭 " + s.bag
 	_pads.heal.enabled = s.can_heal
 	_pads.interact.enabled = s.can_interact
 	_pads.roll.enabled = s.can_roll
 	if s.armed and not _was_armed:
-		Input.vibrate_handheld(20)  # 사격 구간에 들어선 순간 짧게
+		Input.vibrate_handheld(20)  # 사격 버튼을 누른 순간 짧게
 	_was_armed = s.armed
-	if _aim_stick.hot != s.armed:
-		_aim_stick.hot = s.armed
-		_aim_stick.queue_redraw()
 	for p in _pads.values():
 		p.queue_redraw()
 	_progress.get_parent().visible = not s.progress.is_empty()

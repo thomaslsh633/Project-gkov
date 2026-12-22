@@ -6,7 +6,7 @@ const BaseLayout = preload("res://core/base_layout.gd")
 const CATEGORIES := ["weapon", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
 const BLOCKS := {
-	"weapon": ["weapon", ["class", "damage", "penetration", "rpm", "mag_size", "reload_sec", "spread_deg", "range", "ammo"]],
+	"weapon": ["weapon", ["class", "damage", "penetration", "rpm", "range"]],
 	"helmet": ["armor", ["class", "durability"]],
 	"armor": ["armor", ["class", "durability"]],
 	"bag": ["bag", ["slots"]],
@@ -18,10 +18,15 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range"]
-const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead", "fire_on", "fire_off",
+## 총기만 / 근접 무기만 있어야 하는 weapon 필드
+const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed"]
+const MELEE_KEYS := ["arc_deg"]
+const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_vision", "enemy_hearing",
+	"enemy_reaction", "enemy_spread", "enemy_bullet_speed"]
+const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
 const VISION_KEYS := ["range", "deg", "near_radius"]
-const TRIGGERS := ["auto", "release"]  # 연사형: 밀면 발사 / 단발형: 밀었다가 떼면 발사
+const TRIGGERS := ["auto", "semi"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 const BASE_PAGES := ["gear", "trader", "deploy"]  # 거점 시설이 여는 은신처 화면
 
@@ -52,7 +57,11 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			if it.category != "consumable" and int(it.max_stack) != 1:
 				e.append("items/%s: 장착 아이템은 max_stack 1" % id)
 		if it.category == "weapon" and it.has("weapon"):
-			_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
+			for k in (MELEE_KEYS if it.weapon.get("class") == "melee" else GUN_KEYS):
+				if not it.weapon.has(k):
+					e.append("items/%s: weapon.%s 없음" % [id, k])
+			if it.weapon.get("class") != "melee":
+				_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
 			if not it.weapon.get("trigger", "auto") in TRIGGERS:
 				e.append("items/%s: weapon.trigger는 %s 중 하나" % [id, TRIGGERS])
 
@@ -74,6 +83,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for id in db.enemies:
 		var en: Dictionary = db.enemies[id]
 		_ref(e, items, "enemies/%s: weapon" % id, en.get("weapon"), "weapon")
+		if items.has(en.get("weapon", "")) and items[en.weapon].get("weapon", {}).get("class") == "melee":
+			e.append("enemies/%s: 적 무기는 총기만 (근접 AI 없음)" % id)
 		if en.has("armor"):
 			_ref(e, items, "enemies/%s: armor" % id, en.armor, "armor")
 		if not db.loot_tables.has(en.get("drop_table")):
@@ -81,6 +92,15 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		if not resource_exists.call(str(en.get("skin", ""))):
 			e.append("enemies/%s: skin 파일 없음 '%s'" % [id, en.get("skin")])
 
+	var max_vision := 1.0  # 가장 어려운 난이도의 적 시야 배율로 시작 안전 거리를 검사한다
+	var diffs: Dictionary = db.get("difficulty", {})
+	if not diffs.has("normal"):
+		e.append("difficulty: 'normal' 없음")
+	for id in diffs:
+		for k in DIFFICULTY_KEYS:
+			if float(diffs[id].get(k, 0)) <= 0:
+				e.append("difficulty/%s: %s 없음 또는 0 이하" % [id, k])
+		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))
 	for id in db.maps:
 		var m: Dictionary = db.maps[id]
 		for t in m.get("crate_tables", []):
@@ -99,7 +119,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		if typeof(size) != TYPE_ARRAY or size.size() != 2 or size[0] < 24 or size[1] < 24:
 			e.append("maps/%s: size는 [가로, 세로] 24 이상" % id)
 		for en in m.get("enemies", []):
-			if db.enemies.has(en) and float(db.enemies[en].get("vision_range", 0)) >= float(m.get("spawn_safe_radius", 0)):
+			if db.enemies.has(en) and float(db.enemies[en].get("vision_range", 0)) * max_vision >= float(m.get("spawn_safe_radius", 0)):
 				e.append("maps/%s: spawn_safe_radius가 '%s'의 시야보다 작아 시작하자마자 발견됨" % [id, en])
 		if m.get("crate_tables", []).is_empty() or m.get("enemies", []).is_empty():
 			e.append("maps/%s: crate_tables/enemies 비어 있음" % id)
@@ -117,8 +137,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("rules: controls.%s 없음" % k)
 	if ctl.has_all(["move_dead", "walk_zone"]) and not (0.0 <= float(ctl.move_dead) and ctl.move_dead < ctl.walk_zone and ctl.walk_zone < 1.0):
 		e.append("rules: controls는 0 <= move_dead < walk_zone < 1")
-	if ctl.has_all(["aim_dead", "fire_off", "fire_on"]) and not (0.0 <= float(ctl.aim_dead) and ctl.aim_dead < ctl.fire_off and ctl.fire_off < ctl.fire_on and ctl.fire_on <= 1.0):
-		e.append("rules: controls는 0 <= aim_dead < fire_off < fire_on <= 1")
+	if ctl.has("aim_dead") and not (0.0 <= float(ctl.aim_dead) and ctl.aim_dead < 1.0):
+		e.append("rules: controls는 0 <= aim_dead < 1")
 	var vis: Dictionary = rules.get("vision", {})
 	for k in VISION_KEYS:
 		if not vis.has(k):

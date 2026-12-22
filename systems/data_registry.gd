@@ -11,6 +11,7 @@ const TABLES := {
 	"loot_tables": "loot_tables.json",
 	"enemies": "enemies.json",
 	"maps": "maps.json",
+	"difficulty": "difficulty.json",
 }
 const OBJECTS := {
 	"rules": "rules.json",

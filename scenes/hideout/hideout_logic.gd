@@ -73,9 +73,12 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 	if d.has("weapon"):
 		var w: Dictionary = d.weapon
 		lines.append("피해 %d · 관통 %d" % [w.damage, w.penetration])
-		lines.append("연사 %drpm · 탄창 %d발" % [w.rpm, w.mag_size])
-		lines.append("재장전 %.1f초 · 사거리 %dm" % [w.reload_sec, w.range])
-		lines.append("탄약: %s" % db.items[w.ammo].name)
+		if w["class"] == "melee":
+			lines.append("근접 · 초당 %.1f회 · 거리 %.1fm · 범위 %d°" % [float(w.rpm) / 60.0, float(w.range), int(w.arc_deg)])
+		else:
+			lines.append("%s %drpm · 탄창 %d발" % ["단발" if w.get("trigger") == "semi" else "연사", w.rpm, w.mag_size])
+			lines.append("재장전 %.1f초 · 사거리 %dm · 탄속 %dm/s" % [w.reload_sec, w.range, int(w.bullet_speed)])
+			lines.append("탄약: %s" % db.items[w.ammo].name)
 	if d.has("armor"):
 		lines.append("방어 등급 %d" % d.armor["class"])
 		lines.append("내구도 %d / %d" % [int(stack.get("dur", d.armor.durability)), int(d.armor.durability)])
@@ -99,7 +102,7 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 	if weapons.is_empty():
 		w.append("장착한 무기가 없습니다")
 	for def in weapons:
-		if Inventory.count(carried, def.weapon.ammo) == 0:
+		if def.weapon["class"] != "melee" and Inventory.count(carried, def.weapon.ammo) == 0:
 			w.append("%s의 탄약(%s)을 배낭이나 주머니에 넣으세요" % [def.name, db.items[def.weapon.ammo].name])
 	if profile.equipment.get("bag") == null:
 		w.append("배낭이 없어 전리품을 담을 수 없습니다")
