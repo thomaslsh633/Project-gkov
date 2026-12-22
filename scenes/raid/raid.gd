@@ -8,6 +8,8 @@ signal finished(outcome: String, loadout: Dictionary)
 const RaidSim = preload("res://core/raid_sim.gd")
 const BlockCharacter = preload("res://scenes/actors/block_character.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
+const DataRegistry = preload("res://systems/data_registry.gd")
+const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 
 const WALL_HEIGHT := 2.0
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
@@ -16,6 +18,9 @@ const FOG_MASK_PX := Vector2i(256, 256)  # 시야 mask 해상도 (지도 전체)
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
+const SHAKE_SEC := 0.12   # 피격 화면 흔들림
+const SHAKE_M := 0.12
+const BUZZ_GAP := 0.1     # 연사 중 진동 간격
 
 var sim: RaidSim
 var hud: RaidHud
@@ -27,9 +32,10 @@ var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
-var _bullets: Array = []         # 총알 메시 (sim.bullets 순서대로 재사용)
-var _bullet_mesh := BoxMesh.new()
-var _bullet_mat: StandardMaterial3D
+var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
+var _opts := {}                  # 설정: vibration, screen_shake, damage_numbers, fx_low
+var _shake_t := 0.0
+var _buzz_t := 0.0
 
 
 ## 보이는 영역을 플레이어 중심 삼각형 부채로 그린다. 경계가 벽에 붙어 점이 겹쳐도 다각형 분할이 실패하지 않는다.
@@ -45,10 +51,14 @@ class FogFan extends Node2D:
 var _state := {}         # 마지막 sim.hud()
 
 
-func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, difficulty := "normal") -> void:
-	sim = RaidSim.new(db, map_id, loadout, seed, {}, difficulty)
+## settings: 전역 설정 사전 (difficulty, vibration, screen_shake, damage_numbers, fx_low). 빠진 키는 기본값
+func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}) -> void:
+	_opts = settings
+	sim = RaidSim.new(db, map_id, loadout, seed, {}, settings.get("difficulty", "normal"))
 	hud = RaidHud.new()
 	hud.db = db
+	hud.vibration = settings.get("vibration", true)
+	hud.damage_numbers = settings.get("damage_numbers", true)
 	add_child(hud)
 	hud.bag_requested.connect(_show_window)
 	hud.transfer_requested.connect(func(from: String, index: int): sim.transfer(from, index); _after_transfer())
@@ -74,9 +84,23 @@ func _physics_process(dt: float) -> void:
 	sim.tick(dt, _input)
 	_state = sim.hud()
 	hud.show_state(_state, sim.events)
+	_fx.consume(sim.events, sim)
+	_buzz_t -= dt
 	for e in sim.events:
-		if e.type == "opened":
-			_show_window()
+		match e.type:
+			"opened":
+				_show_window()
+			"enemy_hit":
+				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
+			"player_hit":
+				hud.fx.hurt(-e.dir)
+				if _opts.get("screen_shake", true):
+					_shake_t = SHAKE_SEC
+				_buzz(40)
+			"shot":
+				if e.by == -1 and _buzz_t <= 0.0:
+					_buzz(15)
+					_buzz_t = BUZZ_GAP
 	if sim.outcome != "":
 		finished.emit(sim.outcome, sim.loadout)
 
@@ -106,6 +130,9 @@ func _process(dt: float) -> void:
 	if aim.get("aiming", false):
 		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * LOOK_AHEAD
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
+	if _shake_t > 0.0:
+		_shake_t -= dt
+		_cam.position += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * SHAKE_M * _shake_t / SHAKE_SEC
 	if aim.is_empty() or not (aim.aiming or sim.player.trigger):
 		hud.show_aim({})
 	else:
@@ -131,7 +158,17 @@ func _process(dt: float) -> void:
 			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
 				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark})
 	hud.show_health_bars(bars)
-	_draw_bullets()
+	_fx.draw_bullets(sim.bullets, sim.can_see)
+	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
+	var view := get_viewport().get_visible_rect()
+	var away := PackedVector2Array()
+	for k in _enemies.size():
+		var e: Dictionary = sim.enemies[k]
+		if e.hp > 0.0 and e.state == "attack":
+			var p := _screen(e.pos)
+			if not view.has_point(p):
+				away.append(p)
+	hud.fx.set_attackers(away)
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
@@ -235,8 +272,10 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_add_mesh(fog_mesh, fog_mat, Vector3(L.size.x / 2.0, 0.03, L.size.y / 2.0))
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
-	_bullet_mesh.size = Vector3(0.06, 0.06, 0.5)  # 0.5m 길이: 탄속이 느껴지게
-	_bullet_mat = _mat(Color(1, 1, 1, 0.95), true)
+	_fx = RaidFx.new()
+	add_child(_fx)
+	_fx.setup(_opts.get("fx_low", false))
+	_fx.prewarm(sim.player.pos)
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)
 	for c in sim.crates:
@@ -245,10 +284,10 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_player = _character(db.rig, player_skin)
 	var skins := {}
 	for e in sim.enemies:
-		var path: String = db.enemies[e.id].skin
-		if not skins.has(path):
-			skins[path] = load(path)
-		_enemies.append(_character(db.rig, skins[path]))
+		var skin: String = db.enemies[e.id].skin
+		if not skins.has(skin):
+			skins[skin] = load(DataRegistry.SKIN_PATH % skin)
+		_enemies.append(_character(db.rig, skins[skin]))
 
 
 func _character(rig: Dictionary, skin: Texture2D) -> Node3D:
@@ -276,16 +315,7 @@ func _mat(color: Color, translucent := false) -> StandardMaterial3D:
 	return m
 
 
-## 날아가는 총알: 짧고 밝은 막대. 시야 밖의 총알은 그리지 않는다 (보이는 곳에 들어오면 나타남)
-func _draw_bullets() -> void:
-	while _bullets.size() < sim.bullets.size():
-		_bullets.append(_add_mesh(_bullet_mesh, _bullet_mat, Vector3.ZERO))
-	for i in _bullets.size():
-		var on := i < sim.bullets.size()
-		if on:
-			var b: Dictionary = sim.bullets[i]
-			on = b.by == -1 or sim.can_see(b.pos)
-			if on:
-				_bullets[i].position = Vector3(b.pos.x, AIM_HEIGHT, b.pos.y)
-				_bullets[i].basis = Basis.looking_at(Vector3(b.dir.x, 0, b.dir.y))
-		_bullets[i].visible = on
+## 진동 (설정에서 끌 수 있다)
+func _buzz(ms: int) -> void:
+	if _opts.get("vibration", true):
+		Input.vibrate_handheld(ms)

@@ -12,7 +12,7 @@ const Raid = preload("res://scenes/raid/raid.gd")
 const Base = preload("res://scenes/base/base.gd")
 const LoadingScreen = preload("res://scenes/ui/loading_screen.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
-const PLAYER_SKIN := "res://skins/player.png"
+const PLAYER_SKIN := "player"
 const OLD_SAVE := "user://save.json"  # 슬롯 이전의 세이브: 1번 슬롯으로 옮긴다
 
 var _db: Dictionary
@@ -34,7 +34,7 @@ func _ready() -> void:
 			push_error(err)
 		return
 	_db = loaded.db
-	_skin = load(PLAYER_SKIN)
+	_skin = load(DataRegistry.SKIN_PATH % PLAYER_SKIN)
 	if FileAccess.file_exists(OLD_SAVE) and not FileAccess.file_exists(GameState.slot_path(1)):
 		DirAccess.rename_absolute(OLD_SAVE, GameState.slot_path(1))
 	Game.load_settings(_db, "user://settings.json")
@@ -93,7 +93,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		_hideout.hide()
 		_base.queue_free()
 		add_child(raid)
-		raid.start(_db, map_id, loadout, _skin, randi(), Game.settings.difficulty))
+		raid.start(_db, map_id, loadout, _skin, randi(), Game.settings))
 	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
 		var stats := {
 			"map": _db.maps[map_id].name,

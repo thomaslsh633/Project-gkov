@@ -22,6 +22,7 @@ const Stick = TouchControls.Stick
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Loadout = preload("res://core/loadout.gd")
+const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
 const WINDOW_W := 380.0  # 가방·전리품 창 너비 (칸 5개)
 
@@ -130,6 +131,9 @@ class HealthBars extends Control:
 
 
 var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는다
+var vibration := true    # 설정: 진동
+var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
+var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
 var paused := false
 var window_open := false
 
@@ -237,6 +241,11 @@ func _ready() -> void:
 	_bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_bars)
 	_bars.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fx = FxOverlay.new()
+	fx.numbers = damage_numbers
+	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(fx)
+	fx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# 오른쪽 위, 정보 패널 옆: 일시정지·가방
 	_button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu)
@@ -402,7 +411,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.heal.enabled = s.can_heal
 	_pads.interact.enabled = s.can_interact
 	_pads.roll.enabled = s.can_roll
-	if s.armed and not _was_armed:
+	if s.armed and not _was_armed and vibration:
 		Input.vibrate_handheld(20)  # 사격 버튼을 누른 순간 짧게
 	_was_armed = s.armed
 	for p in _pads.values():
@@ -434,6 +443,7 @@ func show_aim(a: Dictionary) -> void:
 
 func show_health_bars(items: Array) -> void:
 	_bars.visible = not window_open and not paused
+	fx.visible = _bars.visible
 	_bars.items = items
 	_bars.queue_redraw()
 

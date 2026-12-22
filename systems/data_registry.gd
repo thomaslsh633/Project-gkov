@@ -13,6 +13,8 @@ const TABLES := {
 	"maps": "maps.json",
 	"difficulty": "difficulty.json",
 }
+## 스킨 id -> 파일. 데이터에는 id만 두고 경로는 여기 한 곳에서 만든다.
+const SKIN_PATH := "res://skins/%s.png"
 const OBJECTS := {
 	"rules": "rules.json",
 	"rig": "character_rig.json",
@@ -39,7 +41,7 @@ static func load_db(dir: String) -> Dictionary:
 		var obj = _read(dir.path_join(OBJECTS[key]), TYPE_DICTIONARY, errors)
 		db[key] = obj if obj != null else {}
 	if errors.is_empty():
-		errors = DataValidator.validate(db, func(path: String) -> bool: return ResourceLoader.exists(path))
+		errors = DataValidator.validate(db, func(skin: String) -> bool: return ResourceLoader.exists(SKIN_PATH % skin))
 	if errors.is_empty():
 		_freeze(db)
 	return {"db": db, "errors": errors}

@@ -15,8 +15,10 @@ const SaveStore = preload("res://systems/save_store.gd")
 var db: Dictionary = {}
 var profile: Dictionary = {}
 var save_path := ""
-## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다
-var settings := {"difficulty": "normal"}
+## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다.
+## 키·기본값·형식은 여기 한 곳. 저장 파일에 없거나 형식이 다른 키는 기본값을 쓴다.
+const SETTINGS_DEFAULT := {"difficulty": "normal", "vibration": true, "screen_shake": true, "damage_numbers": true, "fx_low": false}
+var settings := SETTINGS_DEFAULT.duplicate()
 var settings_path := ""
 ## 부팅 중 생긴 안내 문구 (세이브 정리, 비정상 종료 정산, 기본 키트 지급)
 var notices := PackedStringArray()
@@ -85,14 +87,27 @@ func load_settings(p_db: Dictionary, path: String) -> void:
 	settings_path = path
 	var found := SaveStore.candidates(path)
 	var data = JSON.parse_string(found[0]) if not found.is_empty() else null
-	if typeof(data) == TYPE_DICTIONARY and db.difficulty.has(str(data.get("difficulty", ""))):
-		settings.difficulty = str(data.difficulty)
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	for key in SETTINGS_DEFAULT:
+		if typeof(data.get(key)) == typeof(SETTINGS_DEFAULT[key]):
+			settings[key] = data[key]
+	if not db.difficulty.has(settings.difficulty):
+		settings.difficulty = SETTINGS_DEFAULT.difficulty
 
 
 func set_difficulty(id: String) -> bool:
 	if not db.difficulty.has(id):
 		return false
 	settings.difficulty = id
+	return SaveStore.write_atomic(settings_path, JSON.stringify(settings))
+
+
+## 켜고 끄는 설정 (진동·화면 흔들림·데미지 숫자·효과 낮게). 없는 키나 형식이 다르면 거부
+func set_option(key: String, on: bool) -> bool:
+	if key == "difficulty" or typeof(SETTINGS_DEFAULT.get(key)) != TYPE_BOOL:
+		return false
+	settings[key] = on
 	return SaveStore.write_atomic(settings_path, JSON.stringify(settings))
 
 

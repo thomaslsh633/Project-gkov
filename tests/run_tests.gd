@@ -22,6 +22,8 @@ const BaseLayout = preload("res://core/base_layout.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
+const RaidFx = preload("res://scenes/raid/raid_fx.gd")
+const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -49,6 +51,7 @@ func _initialize() -> void:
 		test_grid()
 		test_map_gen()
 		test_raid_sim()
+		test_architecture()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -487,6 +490,7 @@ func test_raid_sim() -> void:
 	_test_drag()
 	_test_base_layout()
 	_test_difficulty()
+	_test_fx()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -743,7 +747,7 @@ func _test_difficulty() -> void:
 	var dmg := {}
 	for d in ["easy", "hard"]:
 		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(12, 12), d)
-		s._hit_player(db.items.pistol_p12.weapon)
+		s._hit_player(db.items.pistol_p12.weapon, Vector2.RIGHT)
 		dmg[d] = float(db.rules.player.hp) - s.player.hp
 	check(dmg.easy < dmg.hard, "쉬움: 받는 피해 감소")
 	# 난이도는 세이브 슬롯과 상관없는 전역 설정
@@ -777,3 +781,119 @@ func _test_difficulty() -> void:
 	db3.items.smg_v9.weapon.erase("bullet_speed")
 	var errs := "\n".join(DataValidator.validate(db3, func(_p): return true))
 	check("melee_pipe: weapon.arc_deg 없음" in errs and "smg_v9: weapon.bullet_speed 없음" in errs, "근접·총기 필수 필드 검사")
+
+
+## 연출: 시뮬레이션 사건의 연출용 필드, 연출 설정, 화면 위 표시, 3D 연출 풀
+func _test_fx() -> void:
+	var tick := func(sim, n: int, input := {}) -> Array:
+		var evs := []
+		for i in n:
+			sim.tick(1.0 / 30.0, input if i == 0 else {})
+			evs.append_array(sim.events)
+		return evs
+	var w: Dictionary = db.items.pistol_p12.weapon
+	# 몸에 맞으면 impact(body) + enemy_hit{at, damage}
+	var LT := _room_layout(30, 10)
+	LT.enemies = [{"cell": Vector2i(10, 5), "id": "rifleman"}]
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, LT)
+	sim.player.pos = Vector2(6.5, 5.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.player.focus = 1.0
+	var evs: Array = tick.call(sim, 6, {"fire": true})
+	var shot := evs.filter(func(e): return e.type == "shot" and e.by == -1)
+	var hit := evs.filter(func(e): return e.type == "enemy_hit")
+	var body := evs.filter(func(e): return e.type == "impact" and e.surface == "body")
+	check(shot.size() == 1 and hit.size() == 1 and hit[0].damage > 0.0 and body.size() == 1 \
+		and body[0].at.distance_to(hit[0].at) <= RaidSim.ENEMY_RADIUS + 0.01 and body[0].dir == shot[0].dir, "연출 사건: 몸 명중")
+	# 벽에 맞으면 wall, 사거리 끝에서 떨어지면 ground
+	var wall = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(30, 10))
+	wall.player.pos = Vector2(6.5, 5.5)
+	wall.player.facing = Vector2.LEFT
+	evs = tick.call(wall, 10, {"fire": true})
+	check(evs.any(func(e): return e.type == "impact" and e.surface == "wall" and absf(e.at.x - 1.0) < 0.05), "연출 사건: 벽 명중")
+	var far = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(30, 10))
+	far.player.pos = Vector2(6.5, 5.5)
+	far.player.facing = Vector2.RIGHT
+	evs = tick.call(far, 20, {"fire": true})
+	var ground := evs.filter(func(e): return e.type == "impact" and e.surface == "ground")
+	check(ground.size() == 1 and absf(ground[0].at.x - (6.5 + float(w.range))) < 0.1, "연출 사건: 사거리 끝은 바닥")
+	far._hit_player(w, Vector2.LEFT)
+	check(far.events.back().type == "player_hit" and far.events.back().dir == Vector2.LEFT, "연출 사건: 맞은 방향")
+
+	# 연출 설정: 빠진 키·형식이 다른 값은 기본값, 켜고 끄기는 정해진 키만
+	var path := "user://test_settings_fx.json"
+	GameState.delete_slot(path)
+	SaveStore.write_atomic(path, JSON.stringify({"difficulty": "hard", "vibration": "yes", "screen_shake": false}))
+	var g := GameState.new()
+	g.load_settings(db, path)
+	check(g.settings.difficulty == "hard" and g.settings.vibration == true and g.settings.screen_shake == false and g.settings.fx_low == false, "설정: 형식이 다른 값·빠진 키는 기본값")
+	check(g.set_option("fx_low", true) and not g.set_option("difficulty", true) and not g.set_option("nothing", true), "설정: 켜고 끄기 검사")
+	var g2 := GameState.new()
+	g2.load_settings(db, path)
+	check(g2.settings.fx_low == true and g2.settings.difficulty == "hard", "설정: 저장·불러오기")
+	g.free()
+	g2.free()
+	GameState.delete_slot(path)
+
+	# 화면 위 표시: 가장자리 화살표 위치, 개수 제한, 시간이 지나면 사라짐, 숫자 끄기
+	var view := Rect2(0, 0, 1280, 720)
+	var c := Vector2(640, 360)
+	check(FxOverlay.edge_point(view, c, Vector2(3000, 360), 36).is_equal_approx(Vector2(1244, 360)) \
+		and FxOverlay.edge_point(view, c, Vector2(640, -900), 36).is_equal_approx(Vector2(640, 36)), "화면 밖 화살표: 가장자리 점")
+	var ov := FxOverlay.new()
+	for i in 20:
+		ov.hit(Vector2(100, 100), 22.0, i == 19)
+	check(ov._nums.size() == FxOverlay.MAX_NUMS and ov._marks.size() == 20, "데미지 숫자 개수 제한")
+	ov._process(0.2)
+	check(ov._marks.size() == 1 and ov._marks[0].kill and ov._nums.size() == FxOverlay.MAX_NUMS, "히트마커는 짧게, 처치 표시는 조금 더")
+	ov._process(0.5)
+	check(ov._nums.is_empty() and ov._marks.is_empty(), "연출은 시간이 지나면 사라짐")
+	ov.numbers = false
+	ov.hit(Vector2.ZERO, 5.0, false)
+	check(ov._nums.is_empty(), "설정: 데미지 숫자 끄기")
+	ov.free()
+
+	# 3D 연출: 효과 낮게, 자국 링버퍼, 시야 밖 적 총알 숨김, sim 난수를 건드리지 않음
+	var fx := RaidFx.new()
+	fx.setup(true)
+	check(fx._splats.size() == RaidFx.SPLATS_LOW and fx._light == null and fx._bursts[0].amount == 4, "효과 낮게: 자국 16개, 라이트 없음, 입자 절반")
+	var fsim = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(12, 12))
+	var rng_state: int = fsim.rng.state
+	for i in RaidFx.SPLATS_LOW + 5:
+		fx.consume([{"type": "player_hit", "damage": 1.0, "dir": Vector2.RIGHT}, {"type": "shot", "from": Vector2(3, 3), "dir": Vector2.RIGHT, "by": -1}], fsim)
+	check(fx._splats.filter(func(s): return s.visible).size() == RaidFx.SPLATS_LOW, "바닥 자국은 링버퍼: 개수가 늘지 않음")
+	check(fsim.rng.state == rng_state, "연출은 시뮬레이션 난수를 쓰지 않음")
+	var bl := [{"pos": Vector2(3, 3), "dir": Vector2.RIGHT, "speed": 40.0, "left": 10.0, "w": w, "by": -1},
+		{"pos": Vector2(5, 5), "dir": Vector2.LEFT, "speed": 40.0, "left": 10.0, "w": w, "by": 0}]
+	fx.draw_bullets(bl, func(_p): return false)
+	check(fx._tracers.multimesh.visible_instance_count == 1, "시야 밖 적 총알은 그리지 않음")
+	fx.draw_bullets(bl, func(_p): return true)
+	check(fx._tracers.multimesh.visible_instance_count == 2, "보이는 적 총알은 그림")
+	fx._flash(Vector2(3, 3), Vector2.RIGHT, true)
+	fx._process(0.2)  # 느린 프레임: 시간이 지나도 이번 프레임은 그린다
+	var shown: bool = fx._flashes.any(func(f): return f.visible)
+	fx._process(0.016)
+	check(shown and not fx._flashes.any(func(f): return f.visible), "총구 화염은 느린 프레임에도 한 번은 보이고 다음 프레임에 꺼짐")
+	fx.free()
+
+
+## 아키텍처 규칙(기획서 5.2)을 소스에서 직접 확인: 의존 방향, 순수 core, 데이터에 경로 없음, 오토로드는 조립 지점만
+func test_architecture() -> void:
+	var bad := []
+	for f in DirAccess.get_files_at("res://core"):
+		if f.ends_with(".gd"):
+			var src := FileAccess.get_file_as_string("res://core/" + f)
+			for token in ["res://scenes", "res://systems", "Game.", "get_tree(", "FileAccess", "extends Node"]:
+				if token in src:
+					bad.append("core/%s: %s" % [f, token])
+	for f in DirAccess.get_files_at("res://systems"):
+		if f.ends_with(".gd") and "res://scenes" in FileAccess.get_file_as_string("res://systems/" + f):
+			bad.append("systems/%s: res://scenes" % f)
+	for d in DirAccess.get_directories_at("res://scenes"):
+		for f in DirAccess.get_files_at("res://scenes/" + d):
+			if f.ends_with(".gd") and "Game." in FileAccess.get_file_as_string("res://scenes/%s/%s" % [d, f]):
+				bad.append("scenes/%s/%s: Game 오토로드 직접 사용" % [d, f])
+	for f in DirAccess.get_files_at("res://data"):
+		if f.ends_with(".json") and "res://" in FileAccess.get_file_as_string("res://data/" + f):
+			bad.append("data/%s: 경로" % f)
+	check(bad.is_empty(), "아키텍처 규칙: %s" % ", ".join(bad))

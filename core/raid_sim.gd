@@ -6,6 +6,8 @@
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발. 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap, ...}
+##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"}
+##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
 
@@ -570,16 +572,18 @@ func _update_bullets(dt: float) -> void:
 		var step := minf(float(b.speed) * dt, float(b.left))
 		var t := _trace(b.pos, b.dir, step, b.by)
 		if t.hit == -1:
-			_hit_player(b.w)
+			_hit_player(b.w, b.dir)
 		elif t.hit >= 0:
 			_hit_enemy(t.hit, b.w)
 		if t.hit != -2 or t.dist < step - 0.001:
-			events.append({"type": "impact", "at": b.pos + b.dir * t.dist})
+			events.append({"type": "impact", "at": b.pos + b.dir * t.dist, "dir": b.dir, "surface": "wall" if t.hit == -2 else "body"})
 			continue
 		b.pos += b.dir * step
 		b.left -= step
 		if b.left > 0.01:
 			flying.append(b)
+		else:  # 사거리 끝: 바닥에 떨어진다
+			events.append({"type": "impact", "at": b.pos, "dir": b.dir, "surface": "ground"})
 	bullets = flying
 
 
@@ -615,7 +619,7 @@ func _trace(from: Vector2, dir: Vector2, max_range: float, shooter: int) -> Dict
 	return {"dist": end, "hit": hit}
 
 
-func _hit_player(w: Dictionary) -> void:
+func _hit_player(w: Dictionary, dir: Vector2) -> void:
 	var slot := "helmet" if rng.randf() < float(rules.headshot_chance) else "armor"
 	var armor_stack = loadout.equipment.get(slot)
 	var armor = db.items[armor_stack.id].armor if armor_stack != null else null
@@ -625,7 +629,7 @@ func _hit_player(w: Dictionary) -> void:
 	player.hp -= r.damage * float(diff.enemy_damage)
 	player.extract_t = 0.0
 	player.heal_left = 0.0  # 피격되면 치료가 끊긴다
-	events.append({"type": "player_hit", "damage": r.damage})
+	events.append({"type": "player_hit", "damage": r.damage, "dir": dir})
 
 
 func _hit_enemy(index: int, w: Dictionary) -> void:
@@ -639,7 +643,7 @@ func _hit_enemy(index: int, w: Dictionary) -> void:
 		e.state = "search"
 		e.last_known = player.pos
 		_path_to(e, player.pos)
-	events.append({"type": "enemy_hit", "index": index})
+	events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage})
 	if e.hp <= 0.0:
 		crates.append({"pos": e.pos, "table": def.drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true, "enemy": index})
 		events.append({"type": "enemy_died", "index": index})

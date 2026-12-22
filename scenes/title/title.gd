@@ -81,7 +81,9 @@ func _button(text: String, font: int, height: float, on_press: Callable) -> Butt
 	return b
 
 
-# ---------- 설정: 난이도 ----------
+# ---------- 설정: 난이도, 연출 ----------
+
+const OPTIONS := [["vibration", "진동"], ["screen_shake", "화면 흔들림"], ["damage_numbers", "데미지 숫자"], ["fx_low", "효과 낮게 (저사양)"]]
 
 func _settings() -> void:
 	var box := _modal("설정")
@@ -91,7 +93,7 @@ func _settings() -> void:
 	box.add_child(row)
 	var desc := Style.label("", 16)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.custom_minimum_size = Vector2(0, 150)
+	desc.custom_minimum_size = Vector2(0, 110)
 	var group := ButtonGroup.new()
 	for id in db.difficulty:
 		var b := Button.new()
@@ -107,6 +109,21 @@ func _settings() -> void:
 	desc.text = _difficulty_text(game.settings.difficulty)
 	box.add_child(desc)
 	box.add_child(Style.label("난이도는 다음 출격부터 적용됩니다.", 14, Style.DIM))
+	box.add_child(Style.label("연출", 16, Style.DIM))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	for o in OPTIONS:
+		var key: String = o[0]
+		var t := CheckButton.new()
+		t.text = o[1]
+		t.button_pressed = game.settings[key]
+		t.custom_minimum_size = Vector2(300, 56)
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t.toggled.connect(func(on: bool): game.set_option(key, on))
+		grid.add_child(t)
 	_close_button(box, "확인")
 
 

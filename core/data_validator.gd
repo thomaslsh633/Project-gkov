@@ -31,7 +31,7 @@ const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 const BASE_PAGES := ["gear", "trader", "deploy", "title"]  # 거점 시설이 여는 은신처 화면 (title = 시작 화면으로)
 
 
-## resource_exists: 경로 -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
+## resource_exists: 스킨 id -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
 static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringArray:
 	var e := PackedStringArray()
 	var items: Dictionary = db.items
