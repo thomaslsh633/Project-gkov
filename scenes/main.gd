@@ -12,6 +12,9 @@ const Raid = preload("res://scenes/raid/raid.gd")
 const Base = preload("res://scenes/base/base.gd")
 const LoadingScreen = preload("res://scenes/ui/loading_screen.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
+const RangeLayout = preload("res://core/range_layout.gd")
+const Quests = preload("res://core/quests.gd")
+const Facilities = preload("res://core/facilities.gd")
 const PLAYER_SKIN := "player"
 const OLD_SAVE := "user://save.json"  # 슬롯 이전의 세이브: 1번 슬롯으로 옮긴다
 
@@ -38,6 +41,7 @@ func _ready() -> void:
 	if FileAccess.file_exists(OLD_SAVE) and not FileAccess.file_exists(GameState.slot_path(1)):
 		DirAccess.rename_absolute(OLD_SAVE, GameState.slot_path(1))
 	Game.load_settings(_db, "user://settings.json")
+	Game.profile_changed.connect(_update_badges)
 	_show_title()
 
 
@@ -83,8 +87,37 @@ func _enter_base() -> void:
 		if page == "title":
 			_back_to_title()
 			return
+		if page == "range":
+			_start_range()
+			return
 		_base.active = false
 		_hideout.open_page(page))
+	_update_badges()
+
+
+## 거점 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드
+func _update_badges(_p = null) -> void:
+	if not is_instance_valid(_base):
+		return
+	var ready := Quests.ready_count(Game.profile, _db)
+	_base.set_badge("quests", "보상 %d" % ready if ready > 0 else "")
+	var can: int = _db.facilities.keys().filter(func(id):
+		var next = Facilities.next_level(Game.profile, _db, id)
+		return next != null and Facilities.can_afford(Game.profile, next)).size()
+	_base.set_badge("facilities", "가능 %d" % can if can > 0 else "")
+
+
+## 사격장: 지금 장비의 사본으로 표적을 쏴 본다. 공짜 탄, 저장·정산 없음.
+func _start_range() -> void:
+	var raid := Raid.new()
+	await _loading("사격장", func():
+		_base.queue_free()
+		add_child(raid)
+		raid.start(_db, "range", RangeLayout.practice_loadout(Game.profile, _db), _skin, randi(), Game.settings, RangeLayout.build(_db.range)))
+	raid.finished.connect(func(_outcome: String, _loadout: Dictionary):
+		await _loading("거점으로", func():
+			raid.queue_free()
+			_enter_base()))
 
 
 func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> void:
@@ -100,7 +133,11 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 			"time_sec": float(_db.maps[map_id].time_limit_sec) - maxf(0.0, raid.sim.time_left),
 			"kills": raid.sim.enemies.filter(func(e): return e.hp <= 0.0).size(),
 		}
-		var r := Game.finish_raid(outcome, final_loadout)
+		var kills := {}
+		for e in raid.sim.enemies:
+			if e.hp <= 0.0:
+				kills[e.id] = kills.get(e.id, 0) + 1
+		var r := Game.finish_raid(outcome, final_loadout, {"map": map_id, "kills": kills})
 		await _loading("귀환 중", func():
 			raid.queue_free()
 			_enter_base())

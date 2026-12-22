@@ -4,6 +4,7 @@
 extends RefCounted
 
 const Inventory = preload("res://core/inventory.gd")
+const Facilities = preload("res://core/facilities.gd")
 
 const CONTAINERS := ["stash", "backpack", "pouch"]
 const MELEE_SLOT := "melee"
@@ -20,9 +21,9 @@ static func fits(db: Dictionary, slot: String, id: String) -> bool:
 static func capacity(profile: Dictionary, db: Dictionary, container: String) -> int:
 	match container:
 		"stash":
-			return int(db.rules.stash_slots)
+			return Facilities.rule(profile, db, "stash_slots")
 		"pouch":
-			return int(db.rules.safe_pouch_slots)
+			return Facilities.rule(profile, db, "safe_pouch_slots")
 		"backpack":
 			var bag = profile.equipment.get("bag")
 			return 0 if bag == null else int(db.items[bag.id].bag.slots)

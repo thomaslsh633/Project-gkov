@@ -7,6 +7,8 @@ const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Shop = preload("res://core/shop.gd")
 const Combat = preload("res://core/combat.gd")
+const Quests = preload("res://core/quests.gd")
+const Facilities = preload("res://core/facilities.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
@@ -215,3 +217,74 @@ static func _carried(profile: Dictionary, with_pouch: bool) -> Array:
 
 static func _act(label: String, method: String, args: Array) -> Dictionary:
 	return {"label": label, "method": method, "args": args}
+
+
+# ---------- 의뢰·시설 ----------
+
+const QUEST_STATUS := {"ready": "완료 · 보상 받기", "active": "진행 중", "available": "받을 수 있음", "claimed": "끝남"}
+const EFFECT_NAMES := {"stash_slots": "창고 %d칸", "safe_pouch_slots": "안전 주머니 %d칸"}
+
+
+## 보이는 의뢰 (선행이 안 끝난 것은 숨김), 완료 -> 진행 중 -> 받을 수 있음 -> 끝남 순
+static func quest_list(profile: Dictionary, db: Dictionary) -> Array:
+	var order: Array = QUEST_STATUS.keys()
+	var ids: Array = db.quests.keys().filter(func(id): return Quests.status(profile, db, id) != "locked")
+	ids.sort_custom(func(a, b): return order.find(Quests.status(profile, db, a)) < order.find(Quests.status(profile, db, b)))
+	return ids
+
+
+static func quest_goal(profile: Dictionary, db: Dictionary, id: String) -> String:
+	var g: Dictionary = db.quests[id].goal
+	var n := "%d / %d" % [Quests.progress(profile, db, id), int(g.qty)]
+	match g.type:
+		"collect":
+			return "%s 모으기  %s (창고에 있는 수)" % [db.items[g.id].name, n]
+		"kill":
+			return "%s 처치  %s" % [db.enemies[g.id].name, n]
+	return "%s에서 생환  %s" % [db.maps[g.id].name, n]
+
+
+static func quest_reward(db: Dictionary, id: String) -> String:
+	var r: Dictionary = db.quests[id].reward
+	var parts := PackedStringArray()
+	if int(r.get("credits", 0)) > 0:
+		parts.append("%d 크레딧" % int(r.credits))
+	for it in r.get("items", []):
+		parts.append("%s ×%d" % [db.items[it.id].name, int(it.qty)])
+	return " · ".join(parts)
+
+
+## 받을 수 있으면 수락, 완료면 보상 받기, 아니면 {}
+static func quest_action(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
+	match Quests.status(profile, db, id):
+		"available":
+			return _act("의뢰 수락", "accept_quest", [id])
+		"ready":
+			return _act("보상 받기", "claim_quest", [id])
+	return {}
+
+
+## 시설 카드: {title, lines, action(없으면 {}), can(지금 할 수 있는지)}
+static func facility_card(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
+	var f: Dictionary = db.facilities[id]
+	var lv := Facilities.level(profile, id)
+	var lines := PackedStringArray()
+	if lv > 0:
+		lines.append("지금: " + _effects(f.levels[lv - 1].effect))
+	var next = Facilities.next_level(profile, db, id)
+	if next == null:
+		return {"title": "%s  Lv %d (최고)" % [f.name, lv], "lines": lines, "action": {}, "can": false}
+	lines.append("다음: " + _effects(next.effect))
+	var cost := PackedStringArray(["%d 크레딧" % int(next.credits)])
+	for it in next.items:
+		cost.append("%s %d/%d" % [db.items[it.id].name, mini(Inventory.count(profile.stash, it.id), int(it.qty)), int(it.qty)])
+	lines.append("비용: " + " · ".join(cost) + "  (재료는 창고에서)")
+	return {"title": "%s  Lv %d / %d" % [f.name, lv, f.levels.size()], "lines": lines,
+		"action": _act("업그레이드", "upgrade_facility", [id]), "can": Facilities.can_afford(profile, next)}
+
+
+static func _effects(effect: Dictionary) -> String:
+	var out := PackedStringArray()
+	for k in effect:
+		out.append(EFFECT_NAMES.get(k, k + " %d") % int(effect[k]))
+	return ", ".join(out)

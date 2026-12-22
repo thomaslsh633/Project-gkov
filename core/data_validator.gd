@@ -31,7 +31,10 @@ const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 const VISION_KEYS := ["range", "deg", "near_radius"]
 const TRIGGERS := ["auto", "semi"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
-const BASE_PAGES := ["gear", "trader", "deploy", "title"]  # 거점 시설이 여는 은신처 화면 (title = 시작 화면으로)
+## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
+const BASE_PAGES := ["gear", "trader", "quests", "facilities", "deploy", "title", "range"]
+const QUEST_GOALS := ["collect", "kill", "extract"]
+const FACILITY_EFFECTS := ["stash_slots", "safe_pouch_slots"]
 
 
 ## resource_exists: 스킨 id -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
@@ -163,6 +166,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 
 	_validate_rig(e, db.rig)
 	_validate_base(e, db.get("base", {}))
+	_validate_quests(e, db)
+	_validate_facilities(e, db)
+	_validate_range(e, db)
 	return e
 
 
@@ -194,6 +200,55 @@ static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
 	var cut := BaseLayout.unreachable(BaseLayout.parse(base))
 	if not cut.is_empty():
 		e.append("base: 시작 위치에서 닿지 않는 시설 %s" % [cut])
+
+
+static func _validate_quests(e: PackedStringArray, db: Dictionary) -> void:
+	var quests: Dictionary = db.get("quests", {})
+	for id in quests:
+		var q: Dictionary = quests[id]
+		var goal = q.get("goal")
+		if typeof(goal) != TYPE_DICTIONARY or not goal.get("type") in QUEST_GOALS or int(goal.get("qty", 0)) < 1:
+			e.append("quests/%s: goal은 {type: %s, id, qty>=1}" % [id, QUEST_GOALS])
+			continue
+		var table: Dictionary = {"collect": db.items, "kill": db.enemies, "extract": db.maps}[goal.type]
+		if not table.has(str(goal.get("id", ""))):
+			e.append("quests/%s: goal.id '%s' 없음" % [id, goal.get("id")])
+		for it in q.get("reward", {}).get("items", []):
+			_ref(e, db.items, "quests/%s: reward" % id, it.get("id"))
+		if q.has("requires") and not quests.has(q.requires):
+			e.append("quests/%s: requires '%s' 없음" % [id, q.requires])
+
+
+static func _validate_facilities(e: PackedStringArray, db: Dictionary) -> void:
+	for id in db.get("facilities", {}):
+		var levels = db.facilities[id].get("levels", [])
+		if typeof(levels) != TYPE_ARRAY or levels.is_empty():
+			e.append("facilities/%s: levels 비어 있음" % id)
+			continue
+		for lv in levels:
+			if int(lv.get("credits", -1)) < 0 or typeof(lv.get("items")) != TYPE_ARRAY or typeof(lv.get("effect")) != TYPE_DICTIONARY:
+				e.append("facilities/%s: 레벨은 {credits, items, effect}" % id)
+				continue
+			for it in lv.items:
+				_ref(e, db.items, "facilities/%s: items" % id, it.get("id"))
+			for k in lv.effect:
+				if not k in FACILITY_EFFECTS:
+					e.append("facilities/%s: 효과 '%s'는 %s 중 하나" % [id, k, FACILITY_EFFECTS])
+
+
+static func _validate_range(e: PackedStringArray, db: Dictionary) -> void:
+	var r: Dictionary = db.get("range", {})
+	if r.is_empty():
+		return
+	var text := "".join(r.get("layout", []))
+	if text.count("P") != 1 or text.count("E") < 1 or text.count("T") < 1:
+		e.append("range: layout에 P 하나, E와 T 하나 이상")
+	var dummy: Dictionary = db.enemies.get(str(r.get("target", "")), {})
+	if dummy.get("behavior") != "dummy":
+		e.append("range: target은 behavior가 dummy인 적")
+	for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec"]:
+		if float(r.get(k, 0)) <= 0:
+			e.append("range: %s 없음 또는 0 이하" % k)
 
 
 static func _validate_rig(e: PackedStringArray, rig: Dictionary) -> void:

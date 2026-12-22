@@ -49,7 +49,7 @@ var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의
 func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p_layout := {}, difficulty := "normal") -> void:
 	db = p_db
 	diff = db.difficulty.get(difficulty, db.difficulty.normal)
-	map_def = db.maps[map_id]
+	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 사격장은 배치에 지도 정의가 딸려 온다
 	rules = db.rules
 	ctl = rules.controls
 	rng.seed = seed
@@ -143,7 +143,7 @@ func hud() -> Dictionary:
 	elif player.heal_left > 0.0:
 		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / float(db.items[player.heal_item].consumable.use_sec)}
 	elif player.extract_t > 0.0:
-		progress = {"label": "탈출 중", "ratio": player.extract_t / float(map_def.extract_hold_sec)}
+		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
 		"hp": player.hp, "hp_max": float(rules.player.hp),
 		"stamina": player.stamina, "stamina_max": float(rules.player.stamina),

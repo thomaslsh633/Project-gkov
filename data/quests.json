@@ -1,0 +1,22 @@
+[
+  { "id": "q_first_haul", "name": "첫 회수", "giver": "보급관",
+    "text": "봉쇄 구역에서 구리선을 모아 오게. 창고에 넣어 두면 내가 가져가지.",
+    "goal": { "type": "collect", "id": "copper_wire", "qty": 3 },
+    "reward": { "credits": 800, "items": [{ "id": "bandage", "qty": 3 }] } },
+  { "id": "q_factory_run", "name": "공장 왕복", "giver": "보급관",
+    "text": "폐공장 지구에 두 번 들어갔다가 살아서 나오게. 길을 익혀야 해.",
+    "goal": { "type": "extract", "id": "factory", "qty": 2 },
+    "reward": { "credits": 1200, "items": [{ "id": "mod_grip", "qty": 1 }] } },
+  { "id": "q_scrappers", "name": "약탈자 정리", "giver": "보급관", "requires": "q_first_haul",
+    "text": "약탈자들이 보급로를 막고 있네. 다섯 명만 처리해 주게.",
+    "goal": { "type": "kill", "id": "scrapper", "qty": 5 },
+    "reward": { "credits": 1500, "items": [{ "id": "ammo_9mm_hp", "qty": 60 }] } },
+  { "id": "q_circuits", "name": "회로 기판", "giver": "보급관", "requires": "q_scrappers",
+    "text": "통신기를 고치려면 회로 기판이 필요해. 두 장 구해 오게.",
+    "goal": { "type": "collect", "id": "circuit_board", "qty": 2 },
+    "reward": { "credits": 2400, "items": [{ "id": "ammo_9mm_ap", "qty": 60 }] } },
+  { "id": "q_guards", "name": "무장 경비", "giver": "보급관", "requires": "q_factory_run",
+    "text": "공장 안쪽의 무장 경비 셋을 무력화하게. 조용히 끝내는 게 좋을 거야.",
+    "goal": { "type": "kill", "id": "rifleman", "qty": 3 },
+    "reward": { "credits": 3200, "items": [{ "id": "mod_silencer", "qty": 1 }] } }
+]

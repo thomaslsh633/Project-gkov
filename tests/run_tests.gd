@@ -25,6 +25,10 @@ const SaveStore = preload("res://systems/save_store.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
+const Quests = preload("res://core/quests.gd")
+const Facilities = preload("res://core/facilities.gd")
+const RangeLayout = preload("res://core/range_layout.gd")
+const EnemyAI = preload("res://core/enemy_ai.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -496,6 +500,7 @@ func test_raid_sim() -> void:
 	_test_base_ui_013()
 	_test_ammo_014()
 	_test_combat_014b()
+	_test_base_015()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1193,3 +1198,87 @@ func test_architecture() -> void:
 		if f.ends_with(".json") and "res://" in FileAccess.get_file_as_string("res://data/" + f):
 			bad.append("data/%s: 경로" % f)
 	check(bad.is_empty(), "아키텍처 규칙: %s" % ", ".join(bad))
+
+
+func _test_base_015() -> void:
+	# 시설: 재료는 창고에서, 효과는 규칙 값을 덮는다
+	var p := SaveCodec.new_profile(db)
+	check(Loadout.capacity(p, db, "stash") == 60 and Facilities.level(p, "storage") == 0, "창고 기본 60칸")
+	p.credits = 3000
+	check(not Facilities.upgrade(p, db, "storage").ok, "재료 없으면 시설 업그레이드 불가")
+	check(not HideoutLogic.facility_card(p, db, "storage").can, "시설 카드: 재료 부족 표시")
+	p.stash.append(Inventory.new_stack(db.items, "copper_wire", 5))
+	var r := Facilities.upgrade(p, db, "storage")
+	check(r.ok and r.profile.credits == 500 and Inventory.count(r.profile.stash, "copper_wire") == 2, "업그레이드: 크레딧·재료 소모")
+	check(Loadout.capacity(r.profile, db, "stash") == 90 and Loadout.capacity(r.profile, db, "pouch") == 2, "창고 90칸, 다른 시설 효과는 그대로")
+	var maxed: Dictionary = r.profile.duplicate(true)
+	maxed.facilities.storage = 3
+	check(Facilities.upgrade(maxed, db, "storage").reason == "최고 레벨" and Loadout.capacity(maxed, db, "stash") == 160, "최고 레벨 160칸")
+	var odd := {"facilities": {"storage": 9, "gone": 1}, "quests": {"q_first_haul": {"state": "active", "progress": 99}, "nope": {"state": "active"}, "q_factory_run": {"state": "x"}}}
+	var clean: Dictionary = SaveCodec.decode(JSON.stringify(odd), db).profile
+	check(clean.facilities == {"storage": 3} and clean.quests == {"q_first_haul": {"state": "active", "progress": 3}}, "세이브 정리: 시설 레벨·의뢰 범위")
+
+	# 의뢰: 수락 -> 진행 -> 보상, 선행 의뢰
+	var q := SaveCodec.new_profile(db)
+	check(Quests.status(q, db, "q_first_haul") == "available" and Quests.status(q, db, "q_scrappers") == "locked", "선행 의뢰가 안 끝나면 잠김")
+	check(not "q_scrappers" in HideoutLogic.quest_list(q, db), "잠긴 의뢰는 목록에 안 보임")
+	check(not Quests.claim(q, db, "q_first_haul").ok, "받지 않은 의뢰는 수령 불가")
+	check(HideoutLogic.quest_action(q, db, "q_first_haul").label == "의뢰 수락", "수락 버튼")
+	q = Quests.accept(q, db, "q_first_haul").profile
+	check(not Quests.accept(q, db, "q_first_haul").ok and Quests.status(q, db, "q_first_haul") == "active", "중복 수락 불가")
+	q.stash.append(Inventory.new_stack(db.items, "copper_wire", 4))
+	check(Quests.status(q, db, "q_first_haul") == "ready" and Quests.ready_count(q, db) == 1, "수집 목표: 창고에 있으면 완료")
+	check(HideoutLogic.quest_goal(q, db, "q_first_haul").contains("3 / 3") and HideoutLogic.quest_action(q, db, "q_first_haul").label == "보상 받기", "목표 표시·보상 버튼")
+	var credits := int(q.credits)
+	r = Quests.claim(q, db, "q_first_haul")
+	check(r.ok and Inventory.count(r.profile.stash, "copper_wire") == 1 and Inventory.count(r.profile.stash, "bandage") == 3 + Inventory.count(q.stash, "bandage")
+			and r.profile.credits == credits + 800, "보상: 제출물 빠지고 크레딧·물건 들어옴")
+	q = r.profile
+	check(Quests.status(q, db, "q_first_haul") == "claimed" and Quests.status(q, db, "q_scrappers") == "available", "끝내면 다음 의뢰가 열림")
+	q = Quests.accept(Quests.accept(q, db, "q_scrappers").profile, db, "q_factory_run").profile
+	q = Quests.on_raid(q, db, {"outcome": "died", "map": "factory", "kills": {"scrapper": 2, "rifleman": 1}}).profile
+	check(Quests.progress(q, db, "q_scrappers") == 2 and Quests.progress(q, db, "q_factory_run") == 0, "처치는 죽어도 쌓이고, 생환은 탈출만")
+	q = Quests.on_raid(q, db, {"outcome": "extracted", "map": "factory", "kills": {"scrapper": 9}}).profile
+	check(Quests.progress(q, db, "q_scrappers") == 5 and Quests.progress(q, db, "q_factory_run") == 1, "진행도는 목표 수에서 멈춤")
+	q = Quests.on_raid(q, db, {"outcome": "extracted", "map": "factory", "kills": {}}).profile
+	var full: Dictionary = q.duplicate(true)
+	full.stash.clear()
+	for i in Loadout.capacity(full, db, "stash"):
+		full.stash.append(Inventory.new_stack(db.items, "pistol_p12", 1))
+	check(Quests.claim(full, db, "q_scrappers").reason == "창고 공간 부족", "창고가 차면 보상 보류")
+	r = Quests.claim_all(q, db)
+	check(r.ok and r.claimed == 2 and Quests.ready_count(r.profile, db) == 0, "모두 수령")
+	check(SaveCodec.decode(SaveCodec.encode(r.profile), db).profile.quests == r.profile.quests, "의뢰 저장 왕복")
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.accept_quest("q_factory_run")
+	g.deploy("factory")
+	g.finish_raid("extracted", {"equipment": g.profile.equipment, "backpack": [], "pouch": []}, {"map": "factory", "kills": {}})
+	check(Quests.progress(g.profile, db, "q_factory_run") == 1, "정산과 함께 의뢰 진행 저장")
+	g.free()
+	DirAccess.remove_absolute(SAVE)
+
+	# 사격장: 움직이지 않는 표적, 공짜 탄, 원래 프로필은 그대로
+	var rp := SaveCodec.new_profile(db)
+	rp.equipment.primary = Inventory.new_stack(db.items, "smg_v9", 1)
+	var before := rp.duplicate(true)
+	var lo := RangeLayout.practice_loadout(rp, db)
+	check(rp == before and Inventory.count(lo.backpack, "ammo_9mm") == 2 * int(db.items.ammo_9mm.max_stack), "사격장 공짜 탄, 프로필은 안 바뀜")
+	var lay := RangeLayout.build(db.range)
+	check(lay.enemies.size() == 5 and lay.extracts.size() == 1, "사격장 배치: 표적 5, 출구 1")
+	var sim = RaidSim.new(db, "range", lo, 1, lay)
+	var t0: Vector2 = sim.enemies[0].pos
+	sim.enemies[0].state = "search"
+	for i in 60:
+		sim.tick(1.0 / 30.0, {"fire": true, "aim": (t0 - sim.player.pos).normalized()})
+	check(sim.enemies[0].pos == t0 and sim.enemies[0].state == "patrol" and sim.player.hp == float(db.rules.player.hp), "표적은 움직이지도 쏘지도 경계하지도 않음")
+	check(sim.enemies.any(func(e): return e.hp < e.hp_max) and sim.outcome == "", "표적이 맞음")
+	check(db.base.stations.values().map(func(s): return s.page).has("range"), "거점에 사격장 정류장")
+
+	# 검증기: 새 데이터의 잘못된 참조
+	var bad: Dictionary = db.duplicate(true)
+	bad.quests.q_first_haul.goal.id = "nothing"
+	bad.facilities.storage.levels[0].effect = {"speed": 2}
+	bad.range.target = "scrapper"
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	check("q_first_haul: goal.id 'nothing'" in errs and "효과 'speed'" in errs and "range: target" in errs, "의뢰·시설·사격장 데이터 검사")

@@ -5,5 +5,8 @@
   { "id": "rifleman", "name": "무장 경비", "hp": 110, "move_speed": 3.4, "behavior": "ranged",
     "weapon": "rifle_r5", "vision_range": 17, "vision_deg": 80, "hearing_range": 14,
     "armor": "vest_light",
-    "skin": "enemy_rifleman", "drop_table": "crate_rare" }
+    "skin": "enemy_rifleman", "drop_table": "crate_rare" },
+  { "id": "target_dummy", "name": "표적", "hp": 100000, "move_speed": 0, "behavior": "dummy",
+    "weapon": "pistol_p12", "vision_range": 0, "vision_deg": 0, "hearing_range": 0,
+    "skin": "enemy_scrapper", "drop_table": "crate_common" }
 ]

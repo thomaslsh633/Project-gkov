@@ -11,6 +11,8 @@ const Shop = preload("res://core/shop.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
 const SaveCodec = preload("res://core/save_codec.gd")
 const SaveStore = preload("res://systems/save_store.gd")
+const Quests = preload("res://core/quests.gd")
+const Facilities = preload("res://core/facilities.gd")
 
 var db: Dictionary = {}
 var profile: Dictionary = {}
@@ -68,6 +70,22 @@ func detach(slot: String, mod_slot: String, to: String) -> Dictionary:
 
 func repair(src: String, key) -> Dictionary:
 	return _apply(Shop.repair(profile, db, src, key))
+
+
+func accept_quest(id: String) -> Dictionary:
+	return _apply(Quests.accept(profile, db, id))
+
+
+func claim_quest(id: String) -> Dictionary:
+	return _apply(Quests.claim(profile, db, id))
+
+
+func claim_all_quests() -> Dictionary:
+	return _apply(Quests.claim_all(profile, db))
+
+
+func upgrade_facility(id: String) -> Dictionary:
+	return _apply(Facilities.upgrade(profile, db, id))
 
 
 func sort(container: String, order: Array) -> Dictionary:
@@ -139,8 +157,12 @@ func deploy(map_id: String) -> Dictionary:
 	return r
 
 
-func finish_raid(outcome: String, loadout: Dictionary) -> Dictionary:
-	var r := _apply(RaidRules.settle(profile, outcome, loadout))
+## report: {map, kills: {적 id: 수}} -> 의뢰 진행도 (정산과 같은 저장 한 번에 반영)
+func finish_raid(outcome: String, loadout: Dictionary, report := {}) -> Dictionary:
+	var settled := RaidRules.settle(profile, outcome, loadout)
+	if settled.ok:
+		settled = Quests.on_raid(settled.profile, db, report.merged({"outcome": outcome}))
+	var r := _apply(settled)
 	var starter := Loadout.ensure_starter(profile, db)
 	if r.ok and starter.granted:
 		_apply(starter)

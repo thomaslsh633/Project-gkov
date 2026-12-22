@@ -1,0 +1,13 @@
+[
+  { "id": "storage", "name": "창고 확장",
+    "levels": [
+      { "credits": 2500, "items": [{ "id": "copper_wire", "qty": 3 }], "effect": { "stash_slots": 90 } },
+      { "credits": 7000, "items": [{ "id": "battery_cell", "qty": 3 }, { "id": "fuel_can", "qty": 1 }], "effect": { "stash_slots": 120 } },
+      { "credits": 16000, "items": [{ "id": "circuit_board", "qty": 4 }, { "id": "fuel_can", "qty": 2 }], "effect": { "stash_slots": 160 } }
+    ] },
+  { "id": "pouch", "name": "안전 주머니 확장",
+    "levels": [
+      { "credits": 4000, "items": [{ "id": "circuit_board", "qty": 2 }], "effect": { "safe_pouch_slots": 3 } },
+      { "credits": 12000, "items": [{ "id": "gold_watch", "qty": 1 }, { "id": "battery_cell", "qty": 2 }], "effect": { "safe_pouch_slots": 4 } }
+    ] }
+]

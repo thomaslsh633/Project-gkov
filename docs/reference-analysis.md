@@ -485,7 +485,7 @@ func _draw_bullets() -> void:
 | ✓ 0.12 인벤토리 | 근접 전용 칸(장착 규칙·세이브 자동 이동·레이드 교체 순서), 알아서 고르는 치료 버튼, 무게 표시 보강 | `rules.json`, `core/loadout.gd`, `core/raid_sim.gd`, `save_codec.gd`, `raid_hud.gd`, `hideout_logic.gd` |
 | ✓ 0.13 거점 UI | `TwoPane`, 위 탭, 액션 바, 칸 크기, 카테고리 칩, 정리·전체 보관, 길게 눌러 상세, 상인 상세 | `scenes/hideout/*`, `scenes/ui/item_cell.gd`, `ui_style.gd`, `core/inventory.gd`(정렬) |
 | ✓ 0.14 전투 콘텐츠 | ✓ 적 AI 분리(`core/enemy_ai.gd`), ✓ 탄종(구경·자동 선택), ✓ 산탄, ✓ 부착물 3종(손잡이·소음기·확장 탄창), ✓ 무기 내구도·수리(장비 탭), ✓ 출혈 / 보류: 점사(쓸 무기가 없음) | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
-| 0.15 거점 콘텐츠 | 퀘스트, 시설 업그레이드, 사격장, 배지 | `data/quests.json`(새), `data/facilities.json`(새), `base.json`, `base.gd`, `hideout.gd` |
+| ✓ 0.15 거점 콘텐츠 | ✓ 의뢰 5개(수집·처치·생환, 선행 의뢰, 모두 수령), ✓ 시설 2종(창고 60→160, 안전 주머니 2→4), ✓ 사격장(표적 5, 공짜 탄, 정산 없음), ✓ 이름표 배지 / 보류: 작업대(수리·부착은 장비 탭에 이미 있음), 경험치·레벨 | `data/quests.json`·`facilities.json`·`range.json`(새), `core/quests.gd`·`facilities.gd`·`range_layout.gd`(새), `base.json`, `base.gd`, `hideout.gd`, `main.gd` |
 
 각 단계마다 헤드리스 테스트를 추가하고, APK를 만들어 실기기에서 확인합니다.
 

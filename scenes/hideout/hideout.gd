@@ -16,8 +16,9 @@ const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Shop = preload("res://core/shop.gd")
+const Quests = preload("res://core/quests.gd")
 
-const PAGES := [["gear", "장비"], ["trader", "상인"], ["deploy", "출격"]]
+const PAGES := [["gear", "장비"], ["trader", "상인"], ["quests", "의뢰"], ["facilities", "시설"], ["deploy", "출격"]]
 const GAP := 6        # 칸 사이
 const SEP := 12       # 열 사이
 const PAD := 16       # 패널 안쪽 여백 (좌우 합)
@@ -33,6 +34,7 @@ var sel := {}
 var filter_index := 0
 var map_id := ""
 var trader_id := ""
+var quest_id := ""  # 의뢰 탭에서 고른 의뢰
 
 var _credits: Label
 var _weight: Label
@@ -92,7 +94,7 @@ func _build_frame(skin: Texture2D) -> void:
 		b.text = p[1]
 		b.toggle_mode = true
 		b.button_group = group
-		b.custom_minimum_size = Vector2(120, 60)
+		b.custom_minimum_size = Vector2(104, 60)
 		b.pressed.connect(func(): _open(p[0]))
 		top.add_child(b)
 		_tabs[p[0]] = b
@@ -172,6 +174,10 @@ func refresh() -> void:
 			_gear_page(profile)
 		"trader":
 			_trader_page(profile)
+		"quests":
+			_quests_page(profile)
+		"facilities":
+			_facilities_page(profile)
 		"deploy":
 			_deploy_page(profile)
 	_fill_bar(profile)
@@ -227,6 +233,79 @@ func _trader_page(profile: Dictionary) -> void:
 		var price := Style.label(_num(int(db.items[entry.id].price)), 14, Style.ACCENT)
 		box.add_child(price)
 		box.add_child(Style.label("품절" if left_n == 0 else "남음 %d" % left_n, 12, Style.DIM))
+
+
+## 의뢰: 왼쪽 목록(모두 수령) / 오른쪽 고른 의뢰의 내용·목표·보상·버튼
+func _quests_page(profile: Dictionary) -> void:
+	var half := (_inner_width() - SEP) / 2.0
+	var left := _column(int(half))
+	var ids := HideoutLogic.quest_list(profile, db)
+	if quest_id == "" or not quest_id in ids:
+		quest_id = ids[0] if not ids.is_empty() else ""
+	var ready := Quests.ready_count(profile, db)
+	var list := _section(left, "의뢰  %d개" % ids.size(), {"label": "모두 수령 (%d)" % ready, "method": "claim_all_quests", "args": []} if ready > 0 else {})
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 6)
+	_scroll(list).add_child(rows)
+	rows.size_flags_horizontal = SIZE_EXPAND_FILL
+	for id in ids:
+		var st := Quests.status(profile, db, id)
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_pressed = id == quest_id
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(0, 72)
+		b.text = "%s\n%s" % [db.quests[id].name, HideoutLogic.QUEST_STATUS[st]]
+		if st == "claimed":
+			b.modulate.a = 0.45
+		b.pressed.connect(func(): quest_id = id; refresh())
+		rows.add_child(b)
+
+	var right := _column(0)
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
+	var box := _section(right, "의뢰 내용")
+	if quest_id == "":
+		box.add_child(Style.label("받을 수 있는 의뢰가 없습니다", 16, Style.DIM))
+		return
+	var q: Dictionary = db.quests[quest_id]
+	box.add_child(Style.label(q.name, 24, Style.ACCENT))
+	box.add_child(Style.label("의뢰인: " + q.get("giver", "—"), 15, Style.DIM))
+	var text := Style.label(q.text, 17)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(text)
+	box.add_child(Style.label("목표: " + HideoutLogic.quest_goal(profile, db, quest_id), 17))
+	box.add_child(Style.label("보상: " + HideoutLogic.quest_reward(db, quest_id), 17, Style.ACCENT))
+	var gap := Control.new()
+	gap.size_flags_vertical = SIZE_EXPAND_FILL
+	box.add_child(gap)
+	var a := HideoutLogic.quest_action(profile, db, quest_id)
+	if not a.is_empty():
+		var go := _button(a.label, _run.bind(a))
+		go.custom_minimum_size.y = 64
+		box.add_child(go)
+	else:
+		box.add_child(Style.label(HideoutLogic.QUEST_STATUS[Quests.status(profile, db, quest_id)], 16, Style.DIM))
+
+
+## 시설: 왼쪽 시설 카드(지금·다음 효과, 비용, 업그레이드) / 오른쪽 창고(재료 확인)
+func _facilities_page(profile: Dictionary) -> void:
+	var half := (_inner_width() - SEP) / 2.0
+	var left := _column(int(half))
+	for id in db.facilities:
+		var card := HideoutLogic.facility_card(profile, db, id)
+		var sec := _section(left, card.title)
+		sec.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
+		for line in card.lines:
+			var l := Style.label(line, 16)
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			sec.add_child(l)
+		if not card.action.is_empty():
+			var b := _button(card.action.label, _run.bind(card.action))
+			b.disabled = not card.can
+			sec.add_child(b)
+	var right := _column(0)
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
+	_stash_section(profile, right, half)
 
 
 func _deploy_page(profile: Dictionary) -> void:
@@ -300,7 +379,7 @@ func _fill_bar(profile: Dictionary) -> void:
 	for c in _bar.get_children():
 		_bar.remove_child(c)
 		c.queue_free()
-	_bar_panel.visible = page != "deploy"
+	_bar_panel.visible = page in ["gear", "trader", "facilities"]
 	var stack = _selected(profile)
 	if stack == null:
 		_bar.add_child(Style.label(HINT, 16, Style.DIM))

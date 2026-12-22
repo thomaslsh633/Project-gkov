@@ -52,11 +52,13 @@ var _state := {}         # 마지막 sim.hud()
 
 
 ## settings: 전역 설정 사전 (difficulty, vibration, screen_shake, damage_numbers, fx_low). 빠진 키는 기본값
-func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}) -> void:
+## layout을 주면 지도를 만들지 않고 그 배치를 쓴다 (사격장: 배치에 "map" 정의가 딸려 오고 결과는 정산하지 않는다)
+func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}, layout := {}) -> void:
 	_opts = settings
-	sim = RaidSim.new(db, map_id, loadout, seed, {}, settings.get("difficulty", "normal"))
+	sim = RaidSim.new(db, map_id, loadout, seed, layout, settings.get("difficulty", "normal"))
 	hud = RaidHud.new()
 	hud.db = db
+	hud.practice = layout.has("map")
 	hud.vibration = settings.get("vibration", true)
 	hud.damage_numbers = settings.get("damage_numbers", true)
 	add_child(hud)

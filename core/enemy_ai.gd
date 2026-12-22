@@ -13,6 +13,10 @@ const REPATH_SEC := 0.5
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
 static func update(sim, e: Dictionary, dt: float) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
+	if def.behavior == "dummy":  # 사격장 표적: 움직이지도 쏘지도 않고, 맞아도 경계하지 않으며 쏘는 사람을 바라본다
+		e.state = "patrol"
+		e.facing = (sim.player.pos - e.pos).normalized()
+		return false
 	var w: Dictionary = sim.db.items[def.weapon].weapon
 	var speed := float(def.move_speed)
 	e.fire_cd -= dt
@@ -99,7 +103,7 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing)):
+		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing)):
 			e.state = "search"
 			e.last_known = at
 			e.wait_t = SEARCH_WAIT

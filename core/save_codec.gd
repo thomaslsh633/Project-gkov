@@ -19,6 +19,8 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"equipment": equipment,
 		"raid": null,
 		"traders": {},
+		"quests": {},
+		"facilities": {},
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
 	}
 
@@ -67,6 +69,17 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 				if db.items.has(id):
 					bought[id] = maxi(0, int(t.bought[id]))
 			p.traders[tid] = {"period": int(t.get("period", 0)), "bought": bought}
+	var quests = data.get("quests", {})
+	if typeof(quests) == TYPE_DICTIONARY:
+		for id in quests:
+			var q = quests[id]
+			if db.quests.has(id) and typeof(q) == TYPE_DICTIONARY and q.get("state") in ["active", "claimed"]:
+				p.quests[id] = {"state": q.state, "progress": clampi(int(q.get("progress", 0)), 0, int(db.quests[id].goal.qty))}
+	var facilities = data.get("facilities", {})
+	if typeof(facilities) == TYPE_DICTIONARY:
+		for id in facilities:
+			if db.facilities.has(id):
+				p.facilities[id] = clampi(int(facilities[id]), 0, db.facilities[id].levels.size())
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

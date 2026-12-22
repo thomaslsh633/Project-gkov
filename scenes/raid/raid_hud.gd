@@ -155,6 +155,8 @@ var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
 var _hp: ProgressBar
 var _bleed: Label
+## 사격장: 일시정지 메뉴가 '나가기'(잃는 것 없음)가 된다
+var practice := false
 var _stamina: ProgressBar
 var _time: Label
 var _arrow: Label
@@ -412,7 +414,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
 	var v: Vector2 = s.extract_vec
 	_arrow.rotation = atan2(v.x, -v.y)  # 지도 +y = 화면 아래
-	_extract.text = " 탈출 %dm" % int(v.length())
+	_extract.text = (" 출구 %dm" if practice else " 탈출 %dm") % int(v.length())
 	_weapon.text = s.weapon
 	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]
 	_pads.fire.text = "공격" if s.melee else "사격"
@@ -578,6 +580,9 @@ func _window_grid(parent: Control, stacks: Array, capacity: int, src: String) ->
 func _open_menu() -> void:
 	_release_all()
 	paused = true
+	if practice:
+		_show_menu("사격장", [["계속하기", _close_menu], ["나가기", func(): abandon_requested.emit()]])
+		return
 	_show_menu("일시정지", [["계속하기", _close_menu], ["레이드 포기", _confirm_abandon]])
 
 

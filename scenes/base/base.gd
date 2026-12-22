@@ -2,7 +2,7 @@
 ## 배치는 data/base.json, 해석은 core/base_layout.gd. 은신처 화면을 직접 모르고 신호로만 알린다.
 extends Node3D
 
-signal station_opened(page: String)  # gear | trader | deploy | title(시작 화면으로)
+signal station_opened(page: String)  # data_validator.BASE_PAGES 중 하나 (title = 시작 화면으로, range = 사격장)
 
 const BaseLayout = preload("res://core/base_layout.gd")
 const Grid = preload("res://core/grid.gd")
@@ -28,6 +28,7 @@ var pos := Vector2.ZERO
 var facing := Vector2(0, 1)
 
 var _player: Node3D
+var _labels := {}  # page -> [Label3D, 이름]
 var _phase := 0.0
 var _cam: Camera3D
 var _hud: CanvasLayer
@@ -176,10 +177,19 @@ func _station(s: Dictionary) -> void:
 		"trader":  # 상인: 계산대
 			_add(_box(Vector3(0.95, 0.9, 0.95)), _mat(Color(0.5, 0.5, 0.5)), at + Vector3(0, 0.45, 0))
 			_add(_box(Vector3(0.5, 0.1, 0.35)), _mat(Color(0.75, 0.75, 0.75)), at + Vector3(0, 0.95, 0))
+		"quests":  # 의뢰 게시판: 세운 판과 종이
+			_add(_box(Vector3(1.0, 1.2, 0.08)), _mat(Color(0.4, 0.4, 0.42)), at + Vector3(0, 1.1, 0))
+			_add(_box(Vector3(0.3, 0.4, 0.02)), _mat(Color(0.9, 0.9, 0.9), true), at + Vector3(-0.2, 1.15, 0.05))
+			_add(_box(Vector3(0.3, 0.35, 0.02)), _mat(Color(0.8, 0.8, 0.8), true), at + Vector3(0.22, 1.05, 0.05))
+			_add(_box(Vector3(0.06, 0.6, 0.06)), _mat(Color(0.3, 0.3, 0.3)), at + Vector3(0, 0.3, 0))
+		"range":  # 사격장 입구: 표적판
+			_add(_box(Vector3(0.6, 0.6, 0.06)), _mat(Color(0.85, 0.85, 0.85)), at + Vector3(0, 1.2, 0))
+			_add(_box(Vector3(0.3, 0.3, 0.07)), _mat(Color(0.25, 0.25, 0.25)), at + Vector3(0, 1.2, 0))
+			_add(_box(Vector3(0.06, 0.9, 0.06)), _mat(Color(0.3, 0.3, 0.3)), at + Vector3(0, 0.45, 0))
 		"title":  # 메인 메뉴: 벽에 낸 문 (밝은 문틈)
 			_add(_box(Vector3(1.0, 1.9, 1.0)), _mat(Color(0.2, 0.2, 0.22)), at + Vector3(0, 0.95, 0))
 			_add(_box(Vector3(1.02, 1.6, 0.7)), _mat(Color(0.85, 0.85, 0.9), true), at + Vector3(0, 0.8, 0))
-		_:  # 출격 터미널: 기울어진 화면
+		_:  # 출격 터미널·시설 단말: 기울어진 화면
 			_add(_box(Vector3(0.7, 1.0, 0.5)), _mat(Color(0.35, 0.35, 0.37)), at + Vector3(0, 0.5, 0))
 			var screen := _add(_box(Vector3(0.6, 0.4, 0.05)), _mat(Color(0.9, 0.9, 0.95), true), at + Vector3(0, 1.15, 0.1))
 			screen.rotation.x = -0.5
@@ -200,6 +210,13 @@ func _station(s: Dictionary) -> void:
 	name.modulate = Color(1, 1, 1, 0.9)
 	name.position = at + Vector3(0, 2.2, 0)
 	add_child(name)
+	_labels[s.page] = [name, s.name]
+
+
+## 시설 이름표 옆 배지 (예: 받을 보상 수). text가 비면 이름만
+func set_badge(page: String, text: String) -> void:
+	if _labels.has(page):
+		_labels[page][0].text = _labels[page][1] + ("  · " + text if text != "" else "")
 
 
 func _box(size: Vector3) -> BoxMesh:
