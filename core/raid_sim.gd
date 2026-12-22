@@ -263,8 +263,8 @@ func _spread_mult() -> float:
 	return lerpf(float(ctl.move_spread_mult) if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
 
 
-## 조준 보정: 바라보는 방향 assist_deg 안의 가장 가까운 적. need_los가 false면 벽 뒤의 적도 찾는다.
-func _auto_target(max_range: float, need_los := true) -> int:
+## 조준 보정: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적
+func _auto_target(max_range: float) -> int:
 	var best := -1
 	var best_d := max_range
 	for i in enemies.size():
@@ -274,7 +274,7 @@ func _auto_target(max_range: float, need_los := true) -> int:
 		var to: Vector2 = e.pos - player.pos
 		var d := to.length()
 		if d < best_d and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ctl.assist_deg)) \
-				and (not need_los or Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos)):
+				and Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos):
 			best = i
 			best_d = d
 	return best
@@ -326,7 +326,7 @@ func abandon() -> void:
 
 
 ## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
-## {pos: 탄이 닿는 곳, enemy: 맞는 적(-1 없음), blocked: 겨눈 적이 벽에 가림, aiming,
+## {pos: 탄이 닿는 곳, enemy: 맞는 적(-1 없음), aiming,
 ##  spread_deg: 지금 탄퍼짐, left/right: 탄퍼짐 양쪽 경계선이 닿는 곳}
 func aim() -> Dictionary:
 	var w = _weapon_def(player.slot)
@@ -342,9 +342,10 @@ func aim() -> Dictionary:
 	var edges := []
 	for side in [-0.5, 0.5]:
 		var d := dir.rotated(deg_to_rad(spread * side))
-		edges.append(player.pos + d * Grid.ray(layout.walls, layout.size, player.pos, d, rng_m))
+		var reach := Grid.ray(layout.walls, layout.size, player.pos, d, rng_m)
+		edges.append(player.pos + d * (minf(reach, t.dist) if t.hit >= 0 else reach))  # 적에게 닿으면 거기서 끝난다
 	return {"pos": player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
-		"blocked": target < 0 and _auto_target(rng_m, false) >= 0, "aiming": player.aiming,
+		"aiming": player.aiming,
 		"spread_deg": spread, "left": edges[0], "right": edges[1]}
 
 

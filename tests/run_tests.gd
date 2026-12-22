@@ -451,6 +451,7 @@ func test_raid_sim() -> void:
 	aimer.player.facing = Vector2.RIGHT
 	var a1: Dictionary = aimer.aim()
 	check(a1.enemy == 0 and a1.pos.distance_to(aimer.enemies[0].pos) < 0.5, "조준점이 적 위")
+	check(a1.left.distance_to(aimer.player.pos) <= a1.pos.distance_to(aimer.player.pos) + 0.01, "사격각은 맞는 적에서 끝남")
 	aimer.player.facing = Vector2.DOWN
 	var a2: Dictionary = aimer.aim()
 	check(a2.enemy == -1 and absf(a2.pos.y - 15.0) < 0.05, "조준점이 벽에 닿는 곳")
@@ -547,7 +548,7 @@ func _test_controls() -> void:
 	roll.tick(1.0 / 30.0, {"roll": true, "move": Vector2.RIGHT})
 	check(roll.player.roll_left <= 0.0 and roll.player.pos.x - p1.x < 0.2, "스태미나가 모자라면 구르지 못함")
 
-	# 벽 뒤의 적을 겨누면 막힘 표시
+	# 벽 뒤의 적에게는 조준 보정이 붙지 않고 탄은 벽에서 멈춘다
 	var LB := _room_layout(24, 24)
 	for y in range(1, 6):
 		LB.walls[y * 24 + 5] = 1
@@ -555,7 +556,7 @@ func _test_controls() -> void:
 	var blk = RaidSim.new(db, "factory", _raid_loadout(), 1, LB)
 	blk.player.facing = Vector2.RIGHT
 	var ab: Dictionary = blk.aim()
-	check(ab.blocked and ab.enemy == -1 and ab.pos.x <= 5.01, "벽 뒤의 적을 겨누면 막힌 지점 표시")
+	check(ab.enemy == -1 and ab.pos.x <= 5.01, "벽 뒤의 적: 보정 없음, 탄은 벽에서 멈춤")
 
 	# 상호작용은 한 번 누르면 수색이 이어진다
 	var LC := _room_layout(16, 16)

@@ -14,7 +14,7 @@ const CAMERA_OFFSET := Vector3(0, 15, 10)
 const TRACER_SEC := 0.05
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
-const RING_HEIGHT := 0.9
+const HEAD_HEIGHT := 2.0  # 체력 막대 높이
 
 var sim: RaidSim
 var hud: RaidHud
@@ -80,21 +80,28 @@ func _process(dt: float) -> void:
 	if aim.get("aiming", false):
 		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * LOOK_AHEAD
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
-	if aim.is_empty():
+	if aim.is_empty() or not (aim.aiming or sim.player.trigger):
 		hud.show_aim({})
 	else:
 		hud.show_aim({
 			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
-			"end": _screen(aim.pos), "lines": aim.aiming or sim.player.trigger,
-			"state": "enemy" if aim.enemy >= 0 else ("blocked" if aim.blocked else ""),
-			"gap": 4.0 + aim.spread_deg * 1.5,
+			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0,
 		})
 	var i: int = _state.get("interact_index", -1)
 	if i >= 0 and i < sim.crates.size():
-		var c: Vector2 = sim.crates[i].pos
-		hud.show_ring(_cam.unproject_position(Vector3(c.x, RING_HEIGHT, c.y)), _state.search_ratio)
+		var c: Dictionary = sim.crates[i]
+		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
+		hud.show_ring(_cam.unproject_position(center), _state.search_ratio)
 	else:
 		hud.show_ring(null, -1.0)
+	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터
+	var bars := [{"pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	for k in _enemies.size():
+		var e: Dictionary = sim.enemies[k]
+		var max_hp := float(sim.db.enemies[e.id].hp)
+		if e.hp > 0.0 and e.hp < max_hp:
+			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": e.hp / max_hp})
+	hud.show_health_bars(bars)
 
 
 func _screen(p: Vector2) -> Vector2:
