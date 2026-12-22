@@ -65,14 +65,17 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 			if not crates.any(func(o): return o.cell == c):
 				crates.append({"cell": c, "table": map.crate_tables[rng.randi_range(0, map.crate_tables.size() - 1)]})
 
-	# 적: 출발점에서 멀리 떨어진 빈 칸
+	# 적: 넓이에 비례한 수만큼, 출발점에서 멀고 서로 enemy_spacing 이상 떨어진 빈 칸
+	# (몰려 있으면 한 번 교전에 총소리를 듣고 줄줄이 몰려온다)
 	var enemies := []
-	var count := rng.randi_range(int(map.enemy_count[0]), int(map.enemy_count[1]))
+	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1]))
+	var count := maxi(1, roundi(size.x * size.y * density / 1000.0))
 	for i in count * 30:
 		if enemies.size() >= count:
 			break
 		var c := Vector2i(rng.randi_range(1, size.x - 2), rng.randi_range(1, size.y - 2))
-		if Grid.is_wall(walls, size, c) or c.distance_to(spawn) < float(map.spawn_safe_radius):
+		if Grid.is_wall(walls, size, c) or c.distance_to(spawn) < float(map.spawn_safe_radius) \
+				or enemies.any(func(o): return o.cell.distance_to(c) < float(map.enemy_spacing)):
 			continue
 		enemies.append({"cell": c, "id": map.enemies[rng.randi_range(0, map.enemies.size() - 1)]})
 

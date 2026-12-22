@@ -10,13 +10,13 @@ const BlockCharacter = preload("res://scenes/actors/block_character.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 
 const WALL_HEIGHT := 2.0
-const CAMERA_OFFSET := Vector3(0, 22, 11)  # 더 높고 가파르게: 화면 위아래로도 넓게 보이게
-const CAMERA_FOV := 50.0
+const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
+const CAMERA_FOV := 48.0
 const FOG_MASK_PX := Vector2i(256, 256)  # 시야 mask 해상도 (지도 전체)
 const TRACER_SEC := 0.05
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
-const HEAD_HEIGHT := 2.0  # 체력 막대 높이
+const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
 
 var sim: RaidSim
 var hud: RaidHud
@@ -27,6 +27,7 @@ var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
+var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 
 
 ## 보이는 영역을 플레이어 중심 삼각형 부채로 그린다. 경계가 벽에 붙어 점이 겹쳐도 다각형 분할이 실패하지 않는다.
@@ -54,6 +55,12 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 			pass
 		_after_transfer())
 	hud.window_closed.connect(sim.close)
+	hud.move_requested.connect(func(from: String, index: int, to: String, to_index: int):
+		sim.move(from, index, to, to_index)
+		_after_transfer())
+	hud.drop_requested.connect(func(from: String, index: int):
+		sim.drop(from, index)
+		_after_transfer())
 	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
 	_build_world(db, player_skin)
 
@@ -85,11 +92,12 @@ func _process(dt: float) -> void:
 		elif _enemies[i].rotation.x == 0.0:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
 			_enemies[i].position.y = 0.2
-	while _crates.size() < sim.crates.size():  # 새로 생긴 시체
-		_crates.append(null)
+	while _crates.size() < sim.crates.size():  # 새로 생긴 시체(쓰러진 캐릭터가 대신 보임)나 버린 물건 더미
+		var c: Dictionary = sim.crates[_crates.size()]
+		_crates.append(null if c.body else _add_mesh(_pile_mesh, _mat(Color(0.7, 0.7, 0.7)), Vector3(c.pos.x, 0.1, c.pos.y)))
 	for i in _crates.size():
-		if _crates[i] != null and sim.crates[i].items != null and sim.crates[i].items.is_empty():
-			_crates[i].visible = false
+		if _crates[i] != null:
+			_crates[i].visible = sim.crates[i].items == null or not sim.crates[i].items.is_empty()
 	for i in _enemies.size():
 		_enemies[i].visible = sim.enemies[i].seen or sim.enemies[i].hp <= 0.0  # 시야 밖의 적은 그리지 않는다 (시체는 남김)
 	_update_fog()
@@ -222,6 +230,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	fog_mesh.size = Vector2(L.size)
 	_add_mesh(fog_mesh, fog_mat, Vector3(L.size.x / 2.0, 0.03, L.size.y / 2.0))
 
+	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)
 	for c in sim.crates:

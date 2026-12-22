@@ -37,7 +37,7 @@ var events: Array = []
 
 var player := {}
 var enemies: Array = []
-var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body}
+var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
 
 
@@ -353,6 +353,60 @@ func transfer(from: String, index: int) -> Dictionary:
 		return {"ok": true}
 	events.append({"type": "bag_full"})
 	return {"ok": false, "reason": "공간 부족"}
+
+
+## 끌어 놓기: from의 index 칸을 to의 to_index 자리로 옮긴다. 같은 곳이면 순서만 바꾼다.
+## 다른 칸으로 가면 같은 물건끼리 합쳐지고, 새 칸이 생기면 놓은 자리에 둔다.
+func move(from: String, index: int, to: String, to_index: int) -> Dictionary:
+	var src = _container(from)
+	var dst = _container(to)
+	if outcome != "" or src == null or dst == null:
+		return {"ok": false, "reason": "열린 상자 없음"}
+	if index < 0 or index >= src.size():
+		return {"ok": false, "reason": "잘못된 칸"}
+	var stack: Dictionary = src[index]
+	if from == to:
+		src.remove_at(index)
+		src.insert(clampi(to_index, 0, src.size()), stack)
+		return {"ok": true}
+	if to == "loot":
+		dst.insert(clampi(to_index, 0, dst.size()), stack)
+	else:
+		var added := Inventory.add(dst, Loadout.capacity(loadout, db, to), db.items, stack)
+		if not added.ok:
+			events.append({"type": "bag_full"})
+			return {"ok": false, "reason": "공간 부족"}
+		loadout[to] = added.stacks
+		if added.stacks.size() > dst.size():
+			loadout[to].insert(clampi(to_index, 0, loadout[to].size() - 1), loadout[to].pop_back())
+	src.remove_at(index)
+	if from == "loot":
+		events.append({"type": "loot", "id": stack.id, "name": db.items[stack.id].name, "qty": int(stack.qty)})
+	return {"ok": true}
+
+
+## 버리기: 가방 칸의 물건을 발밑 더미(없으면 새로 만든 더미)에 내려놓는다. 다시 주울 수 있다.
+func drop(from: String, index: int) -> Dictionary:
+	if outcome != "" or not from in ["backpack", "pouch"] or index < 0 or index >= loadout[from].size():
+		return {"ok": false, "reason": "버릴 수 없음"}
+	var stack: Dictionary = loadout[from][index]
+	loadout[from].remove_at(index)
+	var pile := -1
+	for i in crates.size():
+		if crates[i].get("pile", false) and crates[i].pos.distance_to(player.pos) < 0.6:
+			pile = i
+	if pile < 0:
+		crates.append({"pos": player.pos, "table": "", "items": [], "search_sec": 0.0, "body": false, "pile": true})
+		pile = crates.size() - 1
+	crates[pile].items.append(stack)
+	events.append({"type": "dropped", "index": pile})
+	return {"ok": true}
+
+
+func _container(name: String):
+	if name == "loot":
+		return crates[opened].items if opened >= 0 else null
+	return loadout[name] if name in ["backpack", "pouch"] else null
 
 
 func close() -> void:

@@ -11,6 +11,8 @@ signal transfer_requested(from: String, index: int)  # from: loot | backpack | p
 signal window_closed
 signal bag_requested
 signal take_all_requested
+signal move_requested(from: String, index: int, to: String, to_index: int)  # 끌어 놓기
+signal drop_requested(from: String, index: int)                           # 창 밖으로 끌어 버리기
 signal abandon_requested
 
 const Style = preload("res://scenes/ui/ui_style.gd")
@@ -98,15 +100,52 @@ class Ring extends Control:
 			draw_colored_polygon(pts, Color(1, 1, 1, 0.8))
 
 
-## 캐릭터 머리 위 체력 막대들. items: [{pos: 화면 좌표, ratio: 0~1}]
+## 가방·전리품 창의 칸: 누르면 빠른 이동, 끌어서 다른 칸에 놓으면 그 자리로 옮긴다
+class DragCell extends ItemCell:
+	var hud: CanvasLayer
+	var src := ""
+	var index := -1
+	var stack = null
+
+	func _get_drag_data(_at: Vector2) -> Variant:
+		if stack == null:
+			return null
+		var preview := ItemCell.new()
+		preview.setup(stack, hud.db, false)
+		preview.modulate.a = 0.8
+		set_drag_preview(preview)
+		return {"src": src, "index": index}
+
+	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
+		return data is Dictionary and data.has("src")
+
+	func _drop_data(_at: Vector2, data: Variant) -> void:
+		if data.src != src or data.index != index:
+			hud.move_requested.emit(data.src, data.index, src, index)
+
+
+## 창 바깥(게임 화면 쪽): 가방 칸을 여기에 놓으면 바닥에 버린다
+class DropZone extends Control:
+	var hud: CanvasLayer
+
+	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
+		return data is Dictionary and data.get("src") in ["backpack", "pouch"]
+
+	func _drop_data(_at: Vector2, data: Variant) -> void:
+		hud.drop_requested.emit(data.src, data.index)
+
+
+## 캐릭터 머리 위 체력 막대들. items: [{pos: 머리 꼭대기의 화면 좌표, ratio: 0~1}]
+## 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 class HealthBars extends Control:
-	const W := 44.0
-	const H := 5.0
+	const W := 40.0
+	const H := 4.0
+	const GAP := 14.0
 	var items: Array = []
 
 	func _draw() -> void:
 		for it in items:
-			var r := Rect2(it.pos - Vector2(W / 2.0, H), Vector2(W, H))
+			var r := Rect2(it.pos - Vector2(W / 2.0, H + GAP), Vector2(W, H))
 			draw_rect(r, Color(0, 0, 0, 0.55))
 			draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
 
@@ -483,8 +522,8 @@ func show_window(loadout: Dictionary, loot) -> void:
 	window_open = true
 	if _window:
 		_window.queue_free()
-	_window = Control.new()
-	_window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_window = DropZone.new()
+	_window.hud = self
 	_root.add_child(_window)
 	_window.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_set_controls_visible(false)
@@ -512,17 +551,15 @@ func show_window(loadout: Dictionary, loot) -> void:
 	for cont in ["backpack", "pouch"]:
 		var cap := Loadout.capacity(loadout, db, cont)
 		bag.add_child(Style.label("%s  %d/%d" % [HideoutLogic.CONTAINER_NAMES[cont], loadout[cont].size(), cap], 14, Style.DIM))
-		_window_grid(bag, loadout[cont], cap, cont, cont == "backpack")
-	bag.add_child(Style.label("배낭 칸을 누르면 %s, 주머니 칸을 누르면 배낭으로" % ("상자로" if loot != null else "주머니로"), 13, Style.DIM))
+		_window_grid(bag, loadout[cont], cap, cont)
+	bag.add_child(Style.label("누르면: 배낭 → %s, 주머니 → 배낭\n끌면: 원하는 칸으로 · 창 밖에 놓으면 바닥에 버림" % ("상자" if loot != null else "주머니"), 13, Style.DIM))
 
 	if loot == null:
 		return
 	var right := _window_panel(Vector2(view.x - m.right - WINDOW_W, m.top), Vector2(WINDOW_W, 0))
 	right.add_child(Style.label("전리품 (%d)" % loot.size(), 22))
-	if loot.is_empty():
-		right.add_child(Style.label("비어 있음", 16, Style.DIM))
-	else:
-		_window_grid(right, loot, 0, "loot", false)
+	_window_grid(right, loot, ceili((loot.size() + 1) / 5.0) * 5, "loot")  # 빈 칸을 남겨 끌어 놓을 자리를 둔다
+	if not loot.is_empty():
 		right.add_child(Style.label("누르면 배낭으로 (가득 차면 주머니로)", 13, Style.DIM))
 		var all := Button.new()
 		all.text = "모두 가져가기"
@@ -562,27 +599,23 @@ func _window_panel(pos: Vector2, size: Vector2) -> VBoxContainer:
 	return v
 
 
-## capacity만큼 빈 칸을 채운다 (0이면 채우지 않음). scroll이면 남는 높이를 채우고 넘치면 스크롤한다.
-func _window_grid(parent: Control, stacks: Array, capacity: int, src: String, scroll: bool) -> void:
+## capacity만큼 빈 칸을 채운다
+func _window_grid(parent: Control, stacks: Array, capacity: int, src: String) -> void:
+	# shortcut: 스크롤 없이 칸을 그대로 펼친다 (터치 스크롤과 끌어 놓기가 겹치지 않게). 큰 배낭(4줄 넘게)이 생기면 페이지 넘김을 붙인다
 	var holder: Control = parent
-	if scroll or capacity == 0:
-		var sc := ScrollContainer.new()
-		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		if scroll:
-			sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		else:  # 전리품: 3줄까지 보이고 넘치면 스크롤
-			sc.custom_minimum_size.y = mini(ceili(stacks.size() / 5.0), 3) * (Style.CELL_SIZE + 6)
-		parent.add_child(sc)
-		holder = sc
 	var grid := GridContainer.new()
 	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	holder.add_child(grid)
 	for i in maxi(stacks.size(), capacity):
-		var c := ItemCell.new()
+		var c := DragCell.new()
+		c.hud = self
+		c.src = src
+		c.index = mini(i, stacks.size())  # 빈 칸에 놓으면 맨 뒤로
+		c.stack = stacks[i] if i < stacks.size() else null
 		grid.add_child(c)
-		c.setup(stacks[i] if i < stacks.size() else null, db, false)
+		c.setup(c.stack, db, false)
 		c.pressed.connect(func(): transfer_requested.emit(src, i))
 
 

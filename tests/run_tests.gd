@@ -353,7 +353,13 @@ func test_map_gen() -> void:
 		var m := MapGen.generate(map, rng)
 		check(MapGen._all_reachable(m), "시드 %d: 모든 목표에 걸어서 도달" % seed)
 		check(not Grid.is_wall(m.walls, m.size, m.spawn) and m.extracts.size() == 2, "시드 %d: 출발점·탈출 지점" % seed)
-		check(m.enemies.size() >= int(map.enemy_count[0]) and m.crates.size() > 0, "시드 %d: 적 %d, 상자 %d" % [seed, m.enemies.size(), m.crates.size()])
+		var area: float = map.size[0] * map.size[1] / 1000.0
+		check(m.enemies.size() >= 1 and m.enemies.size() <= roundi(area * float(map.enemy_per_1000_cells[1])) and m.crates.size() > 0, "시드 %d: 적 %d, 상자 %d" % [seed, m.enemies.size(), m.crates.size()])
+		var apart := true
+		for i in m.enemies.size():
+			for j in range(i + 1, m.enemies.size()):
+				apart = apart and m.enemies[i].cell.distance_to(m.enemies[j].cell) >= float(map.enemy_spacing)
+		check(apart, "시드 %d: 적끼리 떨어져 있음" % seed)
 		check(m.enemies.all(func(e): return e.cell.distance_to(m.spawn) >= float(map.spawn_safe_radius)), "시드 %d: 적은 출발점에서 멀리" % seed)
 	var a := RandomNumberGenerator.new()
 	var b := RandomNumberGenerator.new()
@@ -462,6 +468,7 @@ func test_raid_sim() -> void:
 
 	_test_controls()
 	_test_vision()
+	_test_drag()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -571,11 +578,11 @@ func _test_controls() -> void:
 
 func _test_vision() -> void:
 	var vr: Dictionary = db.rules.vision
-	var L := _room_layout(40, 40)
-	for y in range(15, 25):
+	var L := _room_layout(40, 70)
+	for y in range(35, 45):
 		L.walls[y * 40 + 25] = 1  # 플레이어 오른쪽의 벽
 	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
-	sim.player.pos = Vector2(20.5, 20.5)
+	sim.player.pos = Vector2(20.5, 40.5)
 	sim.player.facing = Vector2.UP
 	var near := float(vr.near_radius)
 	check(sim.can_see(sim.player.pos + Vector2(0, -float(vr.range) + 0.5)), "시야각 안, 시야 거리 안은 보임")
@@ -610,9 +617,9 @@ func _test_vision() -> void:
 	check(same >= 15, "돌아도 뒤쪽 시야 경계점은 움직이지 않음")
 
 	# 시야 밖의 적은 seen = false
-	L.enemies = [{"cell": Vector2i(20, 35), "id": "scrapper"}]
+	L.enemies = [{"cell": Vector2i(20, 62), "id": "scrapper"}]
 	var hidden = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
-	hidden.player.pos = Vector2(20.5, 20.5)
+	hidden.player.pos = Vector2(20.5, 40.5)
 	hidden.enemies[0].facing = Vector2.DOWN
 	hidden.enemies[0].wait_t = 99.0
 	hidden.tick(1.0 / 30.0, {"aim": Vector2.UP * 0.5})
@@ -627,3 +634,27 @@ func _test_vision() -> void:
 	var kicked: float = k.aim().spread_deg
 	_run(k, 0.5)
 	check(kicked > calm * 1.5 and k.aim().spread_deg < kicked, "사격 반동으로 사격각이 커졌다 작아짐")
+
+
+func _test_drag() -> void:
+	var L := _room_layout(16, 16)
+	L.crates = [{"cell": Vector2i(3, 2), "table": "crate_common"}]
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	# 배낭: 9mm(0), 붕대(1). 순서 바꾸기
+	check(sim.move("backpack", 0, "backpack", 1).ok and sim.loadout.backpack[1].id == "ammo_9mm", "같은 칸 안에서 순서 바꾸기")
+	check(sim.move("backpack", 0, "pouch", 0).ok and sim.loadout.pouch[0].id == "bandage" and sim.loadout.backpack.size() == 1, "배낭 → 주머니로 끌기")
+	check(not sim.move("pouch", 0, "loot", 0).ok, "열린 상자 없이 전리품으로는 못 끎")
+	sim._open_crate(0)
+	sim.crates[0].items = [Inventory.new_stack(db.items, "bandage", 1)]
+	check(sim.move("loot", 0, "backpack", 0).ok and sim.loadout.backpack[0].id == "bandage" and sim.crates[0].items.is_empty(), "전리품 → 배낭 놓은 자리로")
+	check(sim.move("backpack", 0, "loot", 0).ok and sim.crates[0].items.size() == 1, "배낭 → 상자로 끌기")
+	# 버리기: 발밑 더미가 생기고 같은 자리에서 또 버리면 같은 더미에 쌓인다
+	sim.close()
+	var n: int = sim.crates.size()
+	check(sim.drop("backpack", 0).ok and sim.crates.size() == n + 1 and sim.crates[n].pile, "버리면 발밑에 더미")
+	check(sim.drop("pouch", 0).ok and sim.crates.size() == n + 1 and sim.crates[n].items.size() == 2, "같은 자리에 또 버리면 같은 더미")
+	check(not sim.drop("loot", 0).ok, "전리품 칸은 버리기 대상 아님")
+	check(sim._nearest_crate() == n, "버린 더미는 다시 주울 수 있음")
+	sim.tick(1.0 / 30.0, {})
+	sim.tick(1.0 / 30.0, {"interact": true})
+	check(sim.opened == n, "더미는 수색 없이 바로 열림")
