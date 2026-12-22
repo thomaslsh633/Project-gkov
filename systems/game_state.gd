@@ -58,6 +58,18 @@ func buy(trader_id: String, item_id: String, qty: int) -> Dictionary:
 	return _apply(Shop.buy(profile, db, trader_id, item_id, qty))
 
 
+func attach(from: String, index: int, slot: String) -> Dictionary:
+	return _apply(Loadout.attach(profile, db, from, index, slot))
+
+
+func detach(slot: String, mod_slot: String, to: String) -> Dictionary:
+	return _apply(Loadout.detach(profile, db, slot, mod_slot, to))
+
+
+func repair(src: String, key) -> Dictionary:
+	return _apply(Shop.repair(profile, db, src, key))
+
+
 func sort(container: String, order: Array) -> Dictionary:
 	return _apply(Loadout.sort(profile, db, container, order))
 

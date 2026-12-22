@@ -495,6 +495,7 @@ func test_raid_sim() -> void:
 	_test_inventory_012()
 	_test_base_ui_013()
 	_test_ammo_014()
+	_test_combat_014b()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1080,6 +1081,87 @@ func _test_ammo_014() -> void:
 	sim.tick(1.0 / 30.0, {"fire": true, "aim": Vector2.RIGHT})
 	var shots: Array = sim.events.filter(func(e): return e.type == "shot")
 	check(sim.bullets.size() == 8 and shots.size() == 1 and sim.player.mag.primary == 4, "산탄총: 한 번에 8알, 사격 사건은 하나, 탄은 1발")
+
+
+## 0.14 2차: 부착물, 무기 내구도·수리, 출혈
+func _test_combat_014b() -> void:
+	# 부착물: 장착한 총에만, 맞는 종류만, 같은 칸은 교체
+	var p := _profile_with(["mod_silencer", "mod_grip", "mod_extmag"])
+	p.credits = 10000
+	check(not Loadout.attach(p, db, "stash", 0, "primary").ok, "무기 없으면 부착 불가")
+	p.equipment.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
+	check(not Loadout.attach(p, db, "stash", 1, "primary").ok, "권총에 앞손잡이는 안 맞음")
+	var acts := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "gear", ""))
+	check("주무기에 부착" in acts, "맞는 부착물은 '주무기에 부착' 버튼: " + acts)
+	var r := Loadout.attach(p, db, "stash", 0, "primary")
+	check(r.ok and r.profile.equipment.primary.mods == {"muzzle": "mod_silencer"} and r.profile.stash.size() == 2, "소음기 부착")
+	p = Loadout.attach(r.profile, db, "stash", 1, "primary").profile  # 확장 탄창
+	check(p.equipment.primary.mods.size() == 2 and is_equal_approx(Loadout.carry_weight(p, db), 0.9 + 0.3 + 0.25), "부착물 무게도 소지 무게에")
+	var w := Combat.apply_mods(db.items.pistol_p12.weapon, p.equipment.primary.mods.values().map(func(m): return db.items[m].mod))
+	check(w.mag_size == 18 and is_equal_approx(w.reload_sec, 1.9) and w.noise == 5.0, "확장 탄창 ×1.5·재장전 +0.3, 소음기 소리 5m")
+	check(Shop.sell_value(db, p.equipment.primary) == int((350 + 1200 + 800) * 0.5), "판매가에 부착물 포함")
+	var back := SaveCodec.decode(SaveCodec.encode(p), db)
+	check(back.ok and back.profile == p, "부착물 저장 왕복")
+	var odd := {"equipment": {"primary": {"id": "pistol_p12", "qty": 1, "mods": {"muzzle": "mod_silencer", "grip": "mod_grip", "x": "gone"}}}}
+	var cleaned: Dictionary = SaveCodec.decode(JSON.stringify(odd), db).profile
+	check(cleaned.equipment.primary.mods == {"muzzle": "mod_silencer"} and cleaned.stash.size() == 1 and cleaned.stash[0].id == "mod_grip",
+			"맞지 않는 부착물은 떼어 창고로, 없는 것은 제거")
+	r = Loadout.detach(p, db, "primary", "muzzle", "stash")
+	check(r.ok and r.profile.equipment.primary.mods == {"mag": "mod_extmag"} and Inventory.count(r.profile.stash, "mod_silencer") == 1, "부착물 떼기")
+	var lo := _raid_loadout()
+	lo.equipment.primary = p.equipment.primary.duplicate(true)
+	var sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	check(sim.player.mag.primary == 18, "레이드에서 확장 탄창 반영")
+	sim.enemies = [_idle_enemy(Vector2(10.5, 2.5), Vector2.RIGHT)]  # 8m 뒤: 듣는 거리(12m) 안, 소음기 5m 밖
+	sim.tick(1.0 / 30.0, {"fire": true, "aim": Vector2.LEFT})
+	var plain = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16))
+	plain.enemies = [_idle_enemy(Vector2(10.5, 2.5), Vector2.RIGHT)]
+	plain.tick(1.0 / 30.0, {"fire": true, "aim": Vector2.LEFT})
+	check(sim.enemies[0].state == "patrol" and plain.enemies[0].state == "search", "소음기: 5m 밖의 적은 총소리를 못 들음 (소음기 없으면 들음)")
+
+	# 내구도: 쏠수록 닳고 퍼짐이 커짐, 수리비
+	check(Inventory.new_stack(db.items, "pistol_p12", 1).dur == 120.0, "총은 최대 내구도로 시작")
+	var before: float = sim.loadout.equipment.primary.dur
+	check(is_equal_approx(before, 120.0 - 0.25), "한 발마다 내구도 감소")
+	check(is_equal_approx(Combat.wear_spread(0.0, 120.0, db.rules), 2.0) and Combat.wear_spread(120.0, 120.0, db.rules) == 1.0, "닳으면 퍼짐 최대 2배")
+	var worn := _profile_with(["pistol_p12"])
+	worn.stash[0].dur = 60.0
+	check(Shop.repair_cost(db, worn.stash[0]) == 70 and "수리  (-70)" in _labels(HideoutLogic.actions({"src": "stash", "index": 0}, worn, db, "gear", "")), "수리비 = 닳은 비율 × 가격 × 0.4")
+	worn.credits = 69
+	check(Shop.repair(worn, db, "stash", 0).reason == "크레딧 부족", "돈 부족하면 수리 불가")
+	worn.credits = 100
+	r = Shop.repair(worn, db, "stash", 0)
+	check(r.ok and r.profile.stash[0].dur == 120.0 and r.profile.credits == 30 and not Shop.repair(r.profile, db, "stash", 0).ok, "수리")
+	var old_save := {"stash": [{"id": "pistol_p12", "qty": 1}]}
+	check(SaveCodec.decode(JSON.stringify(old_save), db).profile.stash[0].dur == 120.0, "옛 세이브의 총은 새것으로")
+
+	# 출혈: 피해마다 탄의 확률, 초당 피해, 출혈 멈춤 치료템만 고름
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16))
+	var bleeder := Combat.with_ammo(db.items.pistol_p12.weapon, {"caliber": "9mm", "bleed": 1.0})
+	sim._hit_player(bleeder, Vector2.RIGHT)
+	check(sim.player.bleeding and "bleed" in sim.events.map(func(e): return e.type) and sim.hud().bleeding, "출혈 시작 + 사건 + HUD")
+	var hp: float = sim.player.hp
+	_run(sim, 1.0)
+	check(absf(sim.player.hp - (hp - 1.5)) < 0.06, "출혈: 초당 1.5")
+	sim.player.hp = 100.0
+	check(sim._pick_heal() == "bandage", "체력이 가득해도 출혈이면 붕대")
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 2.1)
+	check(not sim.player.bleeding and Inventory.count(sim.loadout.backpack, "bandage") == 1, "붕대로 출혈 멈춤")
+	check(not sim._rolls_bleed(db.items.melee_pipe.weapon), "근접 무기는 출혈 없음(난수도 안 씀)")
+	var dying := _idle_enemy(Vector2(12, 12), Vector2.UP)
+	dying.hp = 1.0
+	dying.bleeding = true
+	sim.enemies = [dying]
+	var seen := _run(sim, 1.0)
+	check(sim.enemies[0].hp <= 0.0 and seen.count("enemy_died") == 1 and sim.crates.any(func(c): return c.get("enemy") == 0), "출혈로 죽은 적도 시체(수색 가능)")
+
+
+## 가만히 서 있는 약탈자 (facing 쪽만 봄)
+func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
+	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
+		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0,
+		"facing": facing, "moving": false, "seen": false}
 
 
 func _find_cell(node: Node, short: String) -> Button:

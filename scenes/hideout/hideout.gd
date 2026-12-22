@@ -24,6 +24,7 @@ const PAD := 16       # 패널 안쪽 여백 (좌우 합)
 const SCROLL_W := 14  # 세로 스크롤 막대 자리
 const BAR_H := 76     # 아래 동작 바 높이
 const HINT := "칸을 누르면 선택 · 두 번 누르면 빠른 이동 · 길게 누르면 상세"
+const BAR_ACTIONS := 4  # 동작 바에 보이는 버튼 수. 나머지는 상세 창에 있다
 
 var game: Node
 var db: Dictionary
@@ -309,9 +310,10 @@ func _fill_bar(profile: Dictionary) -> void:
 	info.clip_text = true
 	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_bar.add_child(info)
-	for a in HideoutLogic.actions(sel, profile, db, page, trader_id):
+	var acts := HideoutLogic.actions(sel, profile, db, page, trader_id)
+	for a in acts.slice(0, BAR_ACTIONS):
 		_bar.add_child(_button(a.label, _run.bind(a)))
-	_bar.add_child(_button("상세", func(): _open_detail(sel)))
+	_bar.add_child(_button("상세 · 더보기" if acts.size() > BAR_ACTIONS else "상세", func(): _open_detail(sel)))
 
 
 ## 길게 누르기 / 상세 버튼: 가운데 창에 전체 정보와 같은 동작 버튼

@@ -7,6 +7,7 @@ signal long_pressed
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
+const Inventory = preload("res://core/inventory.gd")
 const LONG_SEC := 0.5
 const SLOP := 14.0  # 이만큼 움직이면 스크롤·끌기로 보고 길게 누르기를 취소
 const DOUBLE_MS := 350
@@ -75,8 +76,10 @@ func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
 	_corner(HideoutLogic.short_name(def), 13, Style.TEXT, PRESET_TOP_LEFT)
 	if int(stack.qty) > 1:
 		_corner(str(stack.qty), 13, Style.ACCENT, PRESET_BOTTOM_RIGHT)
-	if stack.has("dur") and def.has("armor"):
-		var ratio := clampf(float(stack.dur) / float(def.armor.durability), 0.0, 1.0)
+	if not stack.get("mods", {}).is_empty():
+		_corner("+%d" % stack.mods.size(), 12, Style.DIM, PRESET_BOTTOM_LEFT)  # 부착물 수
+	if stack.has("dur") and Inventory.max_durability(def) > 0.0:
+		var ratio := clampf(float(stack.dur) / Inventory.max_durability(def), 0.0, 1.0)
 		var bar := ColorRect.new()
 		bar.color = Style.POSITIVE if ratio > 0.3 else Style.NEGATIVE
 		bar.mouse_filter = MOUSE_FILTER_IGNORE

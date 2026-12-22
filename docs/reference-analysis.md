@@ -484,7 +484,7 @@ func _draw_bullets() -> void:
 | ✓ 0.11 타격 피드백 | 이벤트 필드 추가, 총구 위치(보이는 위치만), 예광 MultiMesh, 파편·자국, 히트마커·데미지 숫자·피격 방향·화면 밖 화살표, 진동·흔들림·숫자·효과 낮게 설정, 예열 | `core/raid_sim.gd`, `scenes/raid/raid_fx.gd`(새), `raid.gd`, `raid_hud.gd`, `data/rules.json`(fx), `data_validator.gd`, `game_state.gd`, `loading_screen.gd` |
 | ✓ 0.12 인벤토리 | 근접 전용 칸(장착 규칙·세이브 자동 이동·레이드 교체 순서), 알아서 고르는 치료 버튼, 무게 표시 보강 | `rules.json`, `core/loadout.gd`, `core/raid_sim.gd`, `save_codec.gd`, `raid_hud.gd`, `hideout_logic.gd` |
 | ✓ 0.13 거점 UI | `TwoPane`, 위 탭, 액션 바, 칸 크기, 카테고리 칩, 정리·전체 보관, 길게 눌러 상세, 상인 상세 | `scenes/hideout/*`, `scenes/ui/item_cell.gd`, `ui_style.gd`, `core/inventory.gd`(정렬) |
-| 0.14 전투 콘텐츠 | ✓ 적 AI 분리(`core/enemy_ai.gd`), ✓ 탄종(구경·자동 선택), ✓ 산탄 / **남음:** 점사, 부착물, 무기 내구도·수리, 출혈 | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
+| ✓ 0.14 전투 콘텐츠 | ✓ 적 AI 분리(`core/enemy_ai.gd`), ✓ 탄종(구경·자동 선택), ✓ 산탄, ✓ 부착물 3종(손잡이·소음기·확장 탄창), ✓ 무기 내구도·수리(장비 탭), ✓ 출혈 / 보류: 점사(쓸 무기가 없음) | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
 | 0.15 거점 콘텐츠 | 퀘스트, 시설 업그레이드, 사격장, 배지 | `data/quests.json`(새), `data/facilities.json`(새), `base.json`, `base.gd`, `hideout.gd` |
 
 각 단계마다 헤드리스 테스트를 추가하고, APK를 만들어 실기기에서 확인합니다.

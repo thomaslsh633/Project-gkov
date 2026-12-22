@@ -154,6 +154,7 @@ var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
 var _hp: ProgressBar
+var _bleed: Label
 var _stamina: ProgressBar
 var _time: Label
 var _arrow: Label
@@ -186,6 +187,9 @@ func _ready() -> void:
 	var vitals := _panel(Vector2(m.left, m.top), 260)
 	_hp = _bar(vitals, "체력")
 	_stamina = _bar(vitals, "스태미나")
+	_bleed = Style.label("⚠ 출혈 · 치료 버튼으로 멈춤", 15)
+	_bleed.visible = false
+	vitals.add_child(_bleed)
 
 	# 가운데 위: 남은 시간, 탈출 방향
 	var mid := VBoxContainer.new()
@@ -401,6 +405,7 @@ func _key_edge(key: Key) -> bool:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
+	_bleed.visible = s.bleeding
 	_stamina.max_value = s.stamina_max
 	_stamina.value = s.stamina
 	var t := maxi(0, int(ceil(s.time_left)))

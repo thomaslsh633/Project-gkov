@@ -3,7 +3,7 @@
 extends RefCounted
 
 const BaseLayout = preload("res://core/base_layout.gd")
-const CATEGORIES := ["weapon", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
+const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
 const BLOCKS := {
 	"weapon": ["weapon", ["class", "damage", "penetration", "rpm", "range"]],
@@ -11,16 +11,18 @@ const BLOCKS := {
 	"armor": ["armor", ["class", "durability"]],
 	"bag": ["bag", ["slots"]],
 	"consumable": ["consumable", ["heal", "use_sec"]],
-	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult
+	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult, bleed
+	"mod": ["mod", ["slot", "fits"]],  # 선택: spread_mult, mag_mult, reload_add, speed_mult, noise
 }
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
+	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
 	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
-const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed"]
+const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability"]
 const MELEE_KEYS := ["arc_deg"]
 const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_vision", "enemy_hearing",
 	"enemy_reaction", "enemy_spread", "enemy_bullet_speed"]

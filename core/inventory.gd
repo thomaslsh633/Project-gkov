@@ -1,22 +1,33 @@
 ## 칸·무게 기반 컨테이너 연산.
 ## 순수 함수만 둔다: 입력 배열을 바꾸지 않고 새 배열을 담은 결과를 반환한다.
-## 스택 형식: { "id": String, "qty": int, "dur"(선택): float }
+## 스택 형식: { "id": String, "qty": int, "dur"(선택): float, "mods"(선택, 총): {부착 칸: 부착물 id} }
 extends RefCounted
 
 
-## 정의에 맞는 새 스택. 방어구는 최대 내구도로 시작한다.
+## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로 시작한다.
 static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
 	var s := {"id": id, "qty": qty}
-	var def: Dictionary = defs[id]
-	if def.has("armor"):
-		s.dur = float(def.armor.durability)
+	var max_dur := max_durability(defs[id])
+	if max_dur > 0.0:
+		s.dur = max_dur
 	return s
+
+
+## 내구도가 있는 아이템의 최대 내구도 (없으면 0)
+static func max_durability(def: Dictionary) -> float:
+	if def.has("armor"):
+		return float(def.armor.durability)
+	if def.has("weapon") and def.weapon.has("durability"):
+		return float(def.weapon.durability)
+	return 0.0
 
 
 static func weight(stacks: Array, defs: Dictionary) -> float:
 	var total := 0.0
 	for s in stacks:
 		total += float(defs[s.id].weight) * int(s.qty)
+		for m in s.get("mods", {}).values():
+			total += float(defs[m].weight)
 	return total
 
 

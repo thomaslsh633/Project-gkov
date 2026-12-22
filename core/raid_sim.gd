@@ -42,6 +42,7 @@ var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 �
 var opened := -1         # 전리품 창에 열린 상자 번호
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
 var diff: Dictionary     # 난이도 배율 (data/difficulty.json)
+var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의 (출격 동안 고정)
 
 
 ## layout을 주면 지도 생성을 건너뛴다 (테스트용 고정 지도)
@@ -64,13 +65,21 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			if Grid.is_wall(layout.walls, layout.size, Vector2i(x, y)):
 				astar.set_point_solid(Vector2i(x, y))
 
+	for slot in WEAPON_SLOTS:
+		var st = loadout.equipment.get(slot)
+		if st != null:
+			var d: Dictionary = db.items[st.id].duplicate()
+			if d.weapon.has("mag_size"):
+				d.weapon = Combat.apply_mods(d.weapon, st.get("mods", {}).values().map(func(m): return db.items[m].mod))
+			_defs[slot] = d
+
 	var pr: Dictionary = rules.player
 	player = {
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
-		"heal_left": 0.0, "heal_item": "", "search": -1, "search_t": 0.0, "extract_t": 0.0,
+		"heal_left": 0.0, "heal_item": "", "bleeding": false, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
 	for slot in WEAPON_SLOTS:
 		if loadout.equipment.get(slot) != null:
@@ -86,7 +95,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"id": e.id, "pos": _center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
-			"mag": int(db.items[def.weapon].weapon.mag_size),
+			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 		})
 	for c in layout.crates:
@@ -104,8 +113,14 @@ func tick(dt: float, input: Dictionary) -> void:
 	_update_player(dt, input)
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
+		if e.hp > 0.0 and e.bleeding:
+			e.hp -= float(rules.bleed_dps) * dt
+			if e.hp <= 0.0:
+				_kill_enemy(i)
+				continue
 		if e.hp > 0.0 and EnemyAI.update(self, e, dt):  # AI는 쏠지만 정하고, 총알은 여기서 만든다
-			_shoot(e.pos, e.facing, db.items[db.enemies[e.id].weapon].weapon,
+			var ew: Dictionary = db.items[db.enemies[e.id].weapon].weapon
+			_shoot(e.pos, e.facing, Combat.with_ammo(ew, db.items[ew.ammo].ammo) if ew.has("ammo") else ew,
 					float(rules.enemy_spread_mult) * float(diff.enemy_spread), i, float(diff.enemy_bullet_speed))
 	_update_bullets(dt)
 	for e in enemies:
@@ -145,6 +160,7 @@ func hud() -> Dictionary:
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"can_heal": _pick_heal() != "",
+		"bleeding": player.bleeding,
 		"heal_label": _heal_label(),
 		"extract_vec": _center(near_extract) - player.pos,
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
@@ -158,6 +174,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	var p := player
 	var pr: Dictionary = rules.player
 	p.fire_cd = maxf(0.0, p.fire_cd - dt)
+	if p.bleeding:
+		p.hp -= float(rules.bleed_dps) * dt
 	p.kick = maxf(0.0, p.kick - float(ctl.kick_decay) * dt)
 	p.stamina = minf(float(pr.stamina), p.stamina + float(pr.stamina_regen) * dt)
 	var move: Vector2 = input.get("move", Vector2.ZERO).limit_length(1.0)
@@ -225,6 +243,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		if p.heal_left <= 0.0:
 			_remove_carried(p.heal_item, 1)
 			p.hp = minf(float(pr.hp), p.hp + float(db.items[p.heal_item].consumable.heal))
+			if db.items[p.heal_item].consumable.get("stop_bleed", false):
+				p.bleeding = false
 			events.append({"type": "heal"})
 	elif input.get("heal", false) and _pick_heal() != "":
 		p.heal_item = _pick_heal()
@@ -259,10 +279,12 @@ func _update_player(dt: float, input: Dictionary) -> void:
 				_swing(ws)
 			else:
 				p.mag[p.slot] -= 1
+				var gun: Dictionary = loadout.equipment[p.slot]
+				gun.dur = maxf(0.0, float(gun.dur) - float(rules.weapon_wear_per_shot))  # 쏠수록 닳아 퍼짐이 커진다
 				_shoot(p.pos, p.facing, Combat.with_ammo(ws, db.items[p.ammo[p.slot]].ammo), _spread_mult(), -1)
 				p.focus = maxf(0.0, p.focus - float(ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
 				p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
-				EnemyAI.hear(self, p.pos)
+				EnemyAI.hear(self, p.pos, float(ws.get("noise", INF)))  # 소음기면 들리는 거리가 짧다
 
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다.
 	var interact: bool = input.get("interact", false)
@@ -288,7 +310,15 @@ func _update_player(dt: float, input: Dictionary) -> void:
 ## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
 func _spread_mult() -> float:
 	var base := lerpf(float(ctl.move_spread_mult) if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
-	return base * (1.0 + player.kick * float(ctl.kick_spread))
+	return base * (1.0 + player.kick * float(ctl.kick_spread)) * _wear_mult()
+
+
+## 지금 든 총이 닳은 만큼 퍼짐 배율
+func _wear_mult() -> float:
+	var st = loadout.equipment.get(player.slot) if player.slot != "" else null
+	if st == null or not st.has("dur"):
+		return 1.0
+	return Combat.wear_spread(float(st.dur), Inventory.max_durability(db.items[st.id]), rules)
 
 
 # ---------- 시야 ----------
@@ -546,6 +576,9 @@ func _hit_player(w: Dictionary, dir: Vector2) -> void:
 	player.extract_t = 0.0
 	player.heal_left = 0.0  # 피격되면 치료가 끊긴다
 	events.append({"type": "player_hit", "damage": r.damage, "dir": dir})
+	if not player.bleeding and _rolls_bleed(w):
+		player.bleeding = true
+		events.append({"type": "bleed"})
 
 
 func _hit_enemy(index: int, w: Dictionary) -> void:
@@ -561,8 +594,20 @@ func _hit_enemy(index: int, w: Dictionary) -> void:
 		EnemyAI.path_to(self, e, player.pos)
 	events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage})
 	if e.hp <= 0.0:
-		crates.append({"pos": e.pos, "table": def.drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true, "enemy": index})
-		events.append({"type": "enemy_died", "index": index})
+		_kill_enemy(index)
+	elif not e.bleeding and _rolls_bleed(w):
+		e.bleeding = true
+
+
+func _kill_enemy(index: int) -> void:
+	var e: Dictionary = enemies[index]
+	crates.append({"pos": e.pos, "table": db.enemies[e.id].drop_table, "items": null, "search_sec": float(map_def.body_search_sec), "body": true, "enemy": index})
+	events.append({"type": "enemy_died", "index": index})
+
+
+## 출혈 확률은 탄의 bleed. 0이면 난수를 쓰지 않는다 (근접 무기 등)
+func _rolls_bleed(w: Dictionary) -> bool:
+	return float(w.get("bleed", 0.0)) > 0.0 and rng.randf() < float(w.bleed)
 
 
 # ---------- 탈출·종료 ----------
@@ -600,8 +645,7 @@ func _reach(ws: Dictionary) -> float:
 
 
 func _weapon_def(slot: String):
-	var s = loadout.equipment.get(slot) if slot != "" else null
-	return db.items[s.id] if s != null else null
+	return _defs.get(slot)
 
 
 func _nearest_crate() -> int:
@@ -680,14 +724,17 @@ func _remove_carried(id: String, n: int) -> void:
 
 ## 치료 버튼이 쓸 물건: 모자란 체력을 채우는 것 중 가장 작은 것, 모두 모자라면 가장 큰 것. 체력이 가득하면 ""
 ## (퀵슬롯 없이 버튼 하나로 고르기: 모바일 조작 한계)
+## 피를 흘리면 출혈을 멈추는 물건만 고른다 (체력이 가득해도 버튼이 켜진다)
 func _pick_heal() -> String:
 	var need: float = float(rules.player.hp) - player.hp
-	if need <= 0.0:
+	if need <= 0.0 and not player.bleeding:
 		return ""
 	var best := ""
 	var best_heal := 0.0
 	for s in loadout.backpack + loadout.pouch:
 		if not db.items[s.id].has("consumable"):
+			continue
+		if player.bleeding and not db.items[s.id].consumable.get("stop_bleed", false):
 			continue
 		var h := float(db.items[s.id].consumable.heal)
 		var covers: bool = h >= need

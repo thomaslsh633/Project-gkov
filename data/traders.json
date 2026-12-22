@@ -2,6 +2,7 @@
   { "id": "quartermaster", "name": "보급관", "restock_raids": 2,
     "stock": [
       { "id": "melee_pipe", "qty": 2 }, { "id": "pistol_p12", "qty": 2 }, { "id": "smg_v9", "qty": 1 }, { "id": "rifle_r5", "qty": 1 }, { "id": "shotgun_s12", "qty": 1 },
+      { "id": "mod_grip", "qty": 1 }, { "id": "mod_silencer", "qty": 1 }, { "id": "mod_extmag", "qty": 1 },
       { "id": "ammo_9mm", "qty": 360 }, { "id": "ammo_9mm_ap", "qty": 120 }, { "id": "ammo_9mm_hp", "qty": 120 },
       { "id": "ammo_556", "qty": 270 }, { "id": "ammo_556_ap", "qty": 90 }, { "id": "ammo_12g", "qty": 80 },
       { "id": "helmet_light", "qty": 2 }, { "id": "vest_light", "qty": 2 }, { "id": "vest_plate", "qty": 1 },

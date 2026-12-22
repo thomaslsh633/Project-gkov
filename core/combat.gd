@@ -26,6 +26,7 @@ static func with_ammo(weapon: Dictionary, ammo: Dictionary) -> Dictionary:
 	w.penetration = int(weapon.penetration) + int(ammo.get("penetration", 0))
 	w.armor_mult = float(ammo.get("armor_mult", 1.0))
 	w.bullet_speed = float(weapon.bullet_speed) * float(ammo.get("speed_mult", 1.0))
+	w.bleed = float(ammo.get("bleed", 0.0))
 	return w
 
 
@@ -37,3 +38,23 @@ static func caliber(items: Dictionary, weapon: Dictionary) -> String:
 static func ammo_fits(items: Dictionary, weapon: Dictionary, ammo_id: String) -> bool:
 	var a: Dictionary = items.get(ammo_id, {})
 	return a.get("category") == "ammo" and weapon.has("ammo") and str(a.ammo.caliber) == caliber(items, weapon)
+
+
+## 부착물을 반영한 총 수치. mods: 부착물 아이템의 "mod" 블록 배열
+static func apply_mods(weapon: Dictionary, mods: Array) -> Dictionary:
+	var w := weapon.duplicate()
+	for m in mods:
+		w.spread_deg = float(w.spread_deg) * float(m.get("spread_mult", 1.0))
+		w.mag_size = int(round(float(w.mag_size) * float(m.get("mag_mult", 1.0))))
+		w.reload_sec = float(w.reload_sec) + float(m.get("reload_add", 0.0))
+		w.bullet_speed = float(w.bullet_speed) * float(m.get("speed_mult", 1.0))
+		if m.has("noise"):  # 총소리가 들리는 거리 (없으면 무제한)
+			w.noise = minf(float(w.get("noise", INF)), float(m.noise))
+	return w
+
+
+## 닳은 총의 퍼짐 배율: 새것 1.0 -> 내구도 0이면 1 + worn_spread_max
+static func wear_spread(dur: float, max_dur: float, rules: Dictionary) -> float:
+	if max_dur <= 0.0:
+		return 1.0
+	return 1.0 + (1.0 - clampf(dur / max_dur, 0.0, 1.0)) * float(rules.worn_spread_max)

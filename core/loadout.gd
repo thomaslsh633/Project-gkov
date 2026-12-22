@@ -77,6 +77,50 @@ static func unequip(profile: Dictionary, db: Dictionary, slot: String, to: Strin
 	return _check(profile, p, db)
 
 
+static func mod_fits(db: Dictionary, weapon_id: String, mod_id: String) -> bool:
+	var w = db.items[weapon_id].get("weapon")
+	var m = db.items[mod_id].get("mod")
+	return w != null and m != null and w["class"] in m.fits
+
+
+## 컨테이너의 부착물을 장착한 총(slot)에 단다. 같은 부착 칸에 있던 것은 그 컨테이너로 돌아간다.
+static func attach(profile: Dictionary, db: Dictionary, from: String, index: int, slot: String) -> Dictionary:
+	if not from in CONTAINERS or profile.equipment.get(slot) == null:
+		return _fail(profile, "무기를 먼저 장착하세요")
+	var p := profile.duplicate(true)
+	var taken := Inventory.take_at(p[from], index)
+	if not taken.ok:
+		return _fail(profile, taken.reason)
+	var gun: Dictionary = p.equipment[slot]
+	if not mod_fits(db, gun.id, taken.stack.id):
+		return _fail(profile, "이 무기에 맞지 않는 부착물")
+	p[from] = taken.stacks
+	var mods: Dictionary = gun.get("mods", {})
+	var mod_slot: String = db.items[taken.stack.id].mod.slot
+	var old = mods.get(mod_slot)
+	mods[mod_slot] = taken.stack.id
+	gun.mods = mods
+	if old != null:
+		p[from].append(Inventory.new_stack(db.items, old, 1))  # 방금 한 칸을 비웠으므로 항상 들어간다
+	return _check(profile, p, db)
+
+
+static func detach(profile: Dictionary, db: Dictionary, slot: String, mod_slot: String, to: String) -> Dictionary:
+	var gun = profile.equipment.get(slot)
+	if gun == null or not gun.get("mods", {}).has(mod_slot) or not to in CONTAINERS:
+		return _fail(profile, "부착물 없음")
+	var p := profile.duplicate(true)
+	var id: String = p.equipment[slot].mods[mod_slot]
+	p.equipment[slot].mods.erase(mod_slot)
+	if p.equipment[slot].mods.is_empty():
+		p.equipment[slot].erase("mods")
+	var added := Inventory.add(p[to], capacity(p, db, to), db.items, Inventory.new_stack(db.items, id, 1))
+	if not added.ok:
+		return _fail(profile, added.reason)
+	p[to] = added.stacks
+	return _check(profile, p, db)
+
+
 ## 컨테이너 정리 (합치기 + 카테고리 순)
 static func sort(profile: Dictionary, db: Dictionary, container: String, order: Array) -> Dictionary:
 	if not container in CONTAINERS:

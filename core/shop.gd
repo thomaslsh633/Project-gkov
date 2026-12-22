@@ -61,7 +61,39 @@ static func buy(profile: Dictionary, db: Dictionary, trader_id: String, item_id:
 
 
 static func sell_value(db: Dictionary, stack: Dictionary) -> int:
-	return int(floor(int(db.items[stack.id].price) * int(stack.qty) * float(db.rules.sell_price_mult)))
+	var price := int(db.items[stack.id].price) * int(stack.qty)
+	for m in stack.get("mods", {}).values():  # 달린 부착물도 함께 팔린다
+		price += int(db.items[m].price)
+	return int(floor(price * float(db.rules.sell_price_mult)))
+
+
+## 총 수리비: 닳은 비율 × 가격 × repair_price_mult (수리할 게 없으면 0)
+static func repair_cost(db: Dictionary, stack: Dictionary) -> int:
+	var def: Dictionary = db.items[stack.id]
+	if not def.has("weapon") or not stack.has("dur"):
+		return 0
+	var max_dur := Inventory.max_durability(def)
+	return int(ceil((max_dur - float(stack.dur)) / max_dur * float(def.price) * float(db.rules.repair_price_mult)))
+
+
+## src: "slot"(key = 장착 칸) 또는 컨테이너(key = 칸 번호)
+static func repair(profile: Dictionary, db: Dictionary, src: String, key) -> Dictionary:
+	var p := profile.duplicate(true)
+	var stack = null
+	if src == "slot":
+		stack = p.equipment.get(str(key))
+	elif src in Loadout.CONTAINERS and int(key) >= 0 and int(key) < p[src].size():
+		stack = p[src][int(key)]
+	if stack == null:
+		return {"ok": false, "profile": profile, "reason": "잘못된 칸"}
+	var cost := repair_cost(db, stack)
+	if cost <= 0:
+		return {"ok": false, "profile": profile, "reason": "수리할 필요 없음"}
+	if int(p.credits) < cost:
+		return {"ok": false, "profile": profile, "reason": "크레딧 부족"}
+	stack.dur = Inventory.max_durability(db.items[stack.id])
+	p.credits = int(p.credits) - cost
+	return {"ok": true, "profile": p}
 
 
 ## 창고의 index 스택을 통째로 판매.

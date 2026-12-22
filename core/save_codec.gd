@@ -40,12 +40,13 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 	var warnings := PackedStringArray()
 	var p := new_profile(db)  # 빠진 필드는 기본값으로 채워진다
 	p.credits = maxi(0, int(data.get("credits", p.credits)))
+	var loose := []  # 무기에서 떼어 낸, 더는 맞지 않는 부착물 -> 버리지 않고 창고로
 	for c in ["stash", "backpack", "pouch"]:
-		p[c] = _clean_stacks(data.get(c, []), db, warnings)
+		p[c] = _clean_stacks(data.get(c, []), db, warnings, loose)
 	var eq = data.get("equipment", {})
 	if typeof(eq) == TYPE_DICTIONARY:
 		for slot in eq:
-			var cleaned := _clean_stacks([eq[slot]] if eq[slot] != null else [], db, warnings)
+			var cleaned := _clean_stacks([eq[slot]] if eq[slot] != null else [], db, warnings, loose)
 			if cleaned.is_empty():
 				continue
 			var to := _slot_for(p.equipment, db, slot, cleaned[0].id)
@@ -54,6 +55,7 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 			else:
 				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
 				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
+	p.stash.append_array(loose)
 	var traders = data.get("traders", {})
 	if typeof(traders) == TYPE_DICTIONARY:
 		for tid in traders:
@@ -84,7 +86,7 @@ static func _slot_for(equipment: Dictionary, db: Dictionary, slot: String, id: S
 	return ""
 
 
-static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray) -> Array:
+static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray, loose: Array) -> Array:
 	var out := []
 	if typeof(raw) != TYPE_ARRAY:
 		return out
@@ -95,5 +97,19 @@ static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray) -> A
 		var stack := Inventory.new_stack(db.items, str(s.id), clampi(int(s.get("qty", 1)), 1, int(db.items[s.id].max_stack)))
 		if stack.has("dur"):
 			stack.dur = clampf(float(s.get("dur", stack.dur)), 0.0, stack.dur)
+		var mods = s.get("mods")
+		if typeof(mods) == TYPE_DICTIONARY:
+			var kept := {}
+			for mod_slot in mods:
+				var mid := str(mods[mod_slot])
+				if not db.items.has(mid):
+					warnings.append("알 수 없는 부착물 제거: %s" % mid)
+				elif db.items[mid].has("mod") and db.items[mid].mod.slot == mod_slot and Loadout.mod_fits(db, stack.id, mid):
+					kept[mod_slot] = mid
+				else:
+					loose.append(Inventory.new_stack(db.items, mid, 1))
+					warnings.append("맞지 않는 부착물을 떼어 창고로: %s" % mid)
+			if not kept.is_empty():
+				stack.mods = kept
 		out.append(stack)
 	return out
