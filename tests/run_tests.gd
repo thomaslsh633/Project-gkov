@@ -19,6 +19,9 @@ const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
+const Title = preload("res://scenes/title/title.gd")
+const ResultScreen = preload("res://scenes/ui/result_screen.gd")
+const SaveStore = preload("res://systems/save_store.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -318,9 +321,14 @@ func test_hideout_ui() -> void:
 	_find_button(h, "출격 개시").pressed.emit()
 	check(g.profile.raid != null and requested.size() == 1 and requested[0][1].equipment.bag != null, "UI 출격 -> 레이드 상태 저장 + 레이드 요청")
 	g.finish_raid("died", requested[0][1])
-	h.show_result("died", HideoutLogic.raid_summary(requested[0][2], g.profile, db))
 	check(g.profile.raid == null and g.profile.equipment.bag == null, "사망 정산")
-	check(_find_button(h, "확인") != null, "결과 화면 표시")
+	var res := ResultScreen.new()
+	root.add_child(res)
+	res.setup(db, "died", HideoutLogic.raid_summary(requested[0][2], g.profile, db), {"map": "폐공장 지구", "time_sec": 95.0, "kills": 2})
+	var closed := []
+	res.closed.connect(func(): closed.append(true))
+	_find_button(res, "거점으로").pressed.emit()
+	check(closed.size() == 1, "결과 화면: 거점으로")
 	h.free()
 	g.free()
 
@@ -513,10 +521,15 @@ func _test_controls() -> void:
 	var aim_only := Vector2.RIGHT * 0.5
 	check(_shots(_run(sim, 0.5, {"aim": Vector2.RIGHT})) == 0 and sim.player.aiming, "조준 스틱 끝까지 밀어도 쏘지 않음")
 	check(sim.player.facing == Vector2.RIGHT, "조준 스틱은 방향만 돌림")
-	# 단발(권총): 누르고 있어도 한 발, 다시 누르면 또 한 발
-	check(_shots(_run(sim, 0.5, {"fire": true})) == 1, "단발형: 누르고 있어도 한 발")
-	sim.tick(1.0 / 30.0, {})
-	check(_shots(_run(sim, 0.1, {"fire": true})) == 1, "단발형: 다시 누르면 또 한 발")
+	# 권총도 꾹 누르면 연사
+	check(_shots(_run(sim, 0.5, {"fire": true})) > 1, "권총: 꾹 누르면 연사")
+	# 단발 무기(trigger semi)를 데이터로 만들면: 누르고 있어도 한 발, 다시 누르면 또 한 발
+	var db_semi: Dictionary = db.duplicate(true)
+	db_semi.items.pistol_p12.weapon.trigger = "semi"
+	var one = RaidSim.new(db_semi, "factory", _raid_loadout(), 1, L)
+	check(_shots(_run(one, 0.5, {"fire": true})) == 1, "단발형: 누르고 있어도 한 발")
+	one.tick(1.0 / 30.0, {})
+	check(_shots(_run(one, 0.1, {"fire": true})) == 1, "단발형: 다시 누르면 또 한 발")
 	# 연사(기관단총): 누르는 동안 계속
 	var auto_lo := _raid_loadout()
 	auto_lo.equipment.primary = Inventory.new_stack(db.items, "smg_v9", 1)
@@ -529,11 +542,12 @@ func _test_controls() -> void:
 	var travel = RaidSim.new(db, "factory", _raid_loadout(), 1, LT)
 	travel.player.pos = Vector2(6.5, 5.5)
 	travel.player.facing = Vector2.RIGHT
+	travel.player.focus = 1.0  # 멈춰서 겨눈 상태: 탄퍼짐이 좁아 빗나가지 않게
 	var hp0: float = travel.enemies[0].hp
 	travel.tick(1.0 / 30.0, {"fire": true})
 	check(travel.bullets.size() == 1 and travel.enemies[0].hp == hp0, "쏜 순간에는 아직 날아가는 중")
 	_run(travel, 1.0)
-	check(travel.bullets.is_empty() and travel.enemies[0].hp < hp0, "날아가서 맞음")
+	check(travel.bullets.filter(func(b): return b.by == -1).is_empty() and travel.enemies[0].hp < hp0, "날아가서 맞음")
 	var dodge = RaidSim.new(db, "factory", _raid_loadout(), 1, LT)
 	dodge.player.pos = Vector2(6.5, 5.5)
 	dodge._shoot(Vector2(26.5, 5.5), Vector2.LEFT, db.items.rifle_r5.weapon, 0.0, 0)
@@ -732,11 +746,32 @@ func _test_difficulty() -> void:
 		s._hit_player(db.items.pistol_p12.weapon)
 		dmg[d] = float(db.rules.player.hp) - s.player.hp
 	check(dmg.easy < dmg.hard, "쉬움: 받는 피해 감소")
-	var p := SaveCodec.new_profile(db)
-	p.difficulty = "hard"
-	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.difficulty == "hard", "난이도 저장·불러오기")
-	p.difficulty = "nightmare"
-	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.difficulty == "normal", "모르는 난이도는 보통으로")
+	# 난이도는 세이브 슬롯과 상관없는 전역 설정
+	var path := "user://test_settings.json"
+	GameState.delete_slot(path)
+	var g := GameState.new()
+	g.load_settings(db, path)
+	check(g.settings.difficulty == "normal" and g.set_difficulty("hard") and not g.set_difficulty("nightmare"), "난이도 설정")
+	var g2 := GameState.new()
+	g2.load_settings(db, path)
+	check(g2.settings.difficulty == "hard", "난이도 설정 저장·불러오기")
+	g.free()
+	# 시작 화면: 빈 슬롯은 새 게임, 세이브가 있으면 계속하기·삭제
+	var slot := GameState.slot_path(3)
+	GameState.delete_slot(slot)
+	var t := Title.new()
+	root.add_child(t)
+	t.bind(g2, db, 3)
+	check(_find_button(t, "▶  새 게임") != null and _find_button(t, "세이브 삭제") == null, "시작 화면: 빈 슬롯")
+	var starts := []
+	t.start_requested.connect(func(s, fresh): starts.append([s, fresh]))
+	_find_button(t, "▶  새 게임").pressed.emit()
+	SaveStore.write_atomic(slot, SaveCodec.encode(SaveCodec.new_profile(db)))
+	t._build_menu()
+	check(starts == [[3, true]] and _find_button(t, "▶  계속하기") != null and _find_button(t, "세이브 삭제") != null, "시작 화면: 세이브 있는 슬롯")
+	GameState.delete_slot(slot)
+	t.free()
+	g2.free()
 	var db3: Dictionary = db.duplicate(true)
 	db3.items.melee_pipe.weapon.erase("arc_deg")
 	db3.items.smg_v9.weapon.erase("bullet_speed")

@@ -1,10 +1,10 @@
 [
   { "id": "pistol_p12", "name": "P-12 권총", "short": "P-12", "category": "weapon", "weight": 0.9, "price": 350, "max_stack": 1,
-    "weapon": { "class": "pistol", "damage": 22, "penetration": 2, "rpm": 360, "mag_size": 12, "reload_sec": 1.6, "spread_deg": 3.0, "range": 18, "ammo": "ammo_9mm", "bullet_speed": 26, "trigger": "semi" } },
+    "weapon": { "class": "pistol", "damage": 22, "penetration": 2, "rpm": 360, "mag_size": 12, "reload_sec": 1.6, "spread_deg": 3.0, "range": 18, "ammo": "ammo_9mm", "bullet_speed": 40 } },
   { "id": "smg_v9", "name": "V9 기관단총", "short": "V9", "category": "weapon", "weight": 2.6, "price": 1400, "max_stack": 1,
-    "weapon": { "class": "smg", "damage": 18, "penetration": 2, "rpm": 800, "mag_size": 30, "reload_sec": 2.2, "spread_deg": 5.0, "range": 20, "ammo": "ammo_9mm", "bullet_speed": 30 } },
+    "weapon": { "class": "smg", "damage": 18, "penetration": 2, "rpm": 800, "mag_size": 30, "reload_sec": 2.2, "spread_deg": 5.0, "range": 20, "ammo": "ammo_9mm", "bullet_speed": 46 } },
   { "id": "rifle_r5", "name": "R5 소총", "short": "R5", "category": "weapon", "weight": 3.4, "price": 3200, "max_stack": 1,
-    "weapon": { "class": "rifle", "damage": 34, "penetration": 4, "rpm": 600, "mag_size": 30, "reload_sec": 2.6, "spread_deg": 2.0, "range": 32, "ammo": "ammo_556", "bullet_speed": 40 } },
+    "weapon": { "class": "rifle", "damage": 34, "penetration": 4, "rpm": 600, "mag_size": 30, "reload_sec": 2.6, "spread_deg": 2.0, "range": 32, "ammo": "ammo_556", "bullet_speed": 60 } },
   { "id": "melee_pipe", "name": "쇠파이프", "short": "파이프", "category": "weapon", "weight": 1.2, "price": 150, "max_stack": 1,
     "weapon": { "class": "melee", "damage": 30, "penetration": 1, "rpm": 100, "range": 1.6, "arc_deg": 100 } },
 

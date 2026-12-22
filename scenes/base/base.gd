@@ -2,7 +2,7 @@
 ## 배치는 data/base.json, 해석은 core/base_layout.gd. 은신처 화면을 직접 모르고 신호로만 알린다.
 extends Node3D
 
-signal station_opened(page: String)  # gear | trader | deploy
+signal station_opened(page: String)  # gear | trader | deploy | title(시작 화면으로)
 
 const BaseLayout = preload("res://core/base_layout.gd")
 const Grid = preload("res://core/grid.gd")
@@ -176,6 +176,9 @@ func _station(s: Dictionary) -> void:
 		"trader":  # 상인: 계산대
 			_add(_box(Vector3(0.95, 0.9, 0.95)), _mat(Color(0.5, 0.5, 0.5)), at + Vector3(0, 0.45, 0))
 			_add(_box(Vector3(0.5, 0.1, 0.35)), _mat(Color(0.75, 0.75, 0.75)), at + Vector3(0, 0.95, 0))
+		"title":  # 메인 메뉴: 벽에 낸 문 (밝은 문틈)
+			_add(_box(Vector3(1.0, 1.9, 1.0)), _mat(Color(0.2, 0.2, 0.22)), at + Vector3(0, 0.95, 0))
+			_add(_box(Vector3(1.02, 1.6, 0.7)), _mat(Color(0.85, 0.85, 0.9), true), at + Vector3(0, 0.8, 0))
 		_:  # 출격 터미널: 기울어진 화면
 			_add(_box(Vector3(0.7, 1.0, 0.5)), _mat(Color(0.35, 0.35, 0.37)), at + Vector3(0, 0.5, 0))
 			var screen := _add(_box(Vector3(0.6, 0.4, 0.05)), _mat(Color(0.9, 0.9, 0.95), true), at + Vector3(0, 1.15, 0.1))

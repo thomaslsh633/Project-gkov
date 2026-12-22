@@ -1,0 +1,53 @@
+## 로딩창: 무거운 화면(거점·레이드)을 짓는 동안 덮는다. run()이 끝나면 스스로 사라진다.
+extends CanvasLayer
+
+const Style = preload("res://scenes/ui/ui_style.gd")
+const MIN_SEC := 0.6  # 너무 빨리 깜빡이지 않게 최소 표시 시간
+const TIPS := [
+	"걷기(스틱을 살짝)는 발소리가 나지 않습니다.",
+	"총알은 날아갑니다. 옆으로 비키거나 구르면 피할 수 있습니다.",
+	"안전 주머니에 넣은 물건은 죽어도 남습니다.",
+	"총소리를 들은 적은 소리 난 곳으로 찾아옵니다.",
+	"머리 위 ?는 의심, !는 발견, 돌아가는 화살표는 재장전 중입니다.",
+	"근접 무기는 소리가 작아 조용히 처리할 때 좋습니다.",
+]
+
+var _bar: ProgressBar
+
+
+func _init() -> void:
+	layer = 20
+
+
+## title을 띄우고 work를 실행한 뒤 닫는다. 호출 측은 await로 기다린다.
+func run(title: String, work: Callable) -> void:
+	var root := Control.new()
+	root.theme = Style.make_theme()
+	add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = Style.BG
+	root.add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	root.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	center.add_child(v)
+	v.add_child(Style.label(title, 30))
+	_bar = ProgressBar.new()
+	_bar.custom_minimum_size = Vector2(520, 8)
+	_bar.show_percentage = false
+	v.add_child(_bar)
+	v.add_child(Style.label(TIPS[randi() % TIPS.size()], 16, Style.DIM))
+	var started := Time.get_ticks_msec()
+	_bar.value = 20.0
+	await get_tree().process_frame  # 로딩창이 먼저 그려지게
+	await get_tree().process_frame
+	work.call()
+	_bar.value = 80.0
+	while Time.get_ticks_msec() - started < MIN_SEC * 1000.0:
+		await get_tree().process_frame
+		_bar.value = minf(100.0, _bar.value + 4.0)
+	queue_free()

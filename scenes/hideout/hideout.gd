@@ -30,7 +30,6 @@ var _tabs := {}
 var _body: HBoxContainer
 var _preview: CharacterPreview
 var _toast: PanelContainer
-var _overlay: Control
 
 
 func bind(p_game: Node, p_db: Dictionary, skin: Texture2D) -> void:
@@ -216,24 +215,6 @@ func _deploy_page(profile: Dictionary) -> void:
 		enemies.append(db.enemies[e].name)
 	maps.add_child(Style.label("출현: " + ", ".join(enemies), 14, Style.DIM))
 	maps.add_child(Style.label("탈출: 구역 안에서 %d초 버티기" % int(m.extract_hold_sec), 14, Style.DIM))
-	var diff := Style.section(left, "난이도")
-	var row := HBoxContainer.new()
-	diff.add_child(row)
-	for id in db.difficulty:
-		var d := Button.new()
-		d.toggle_mode = true
-		d.button_pressed = id == profile.difficulty
-		d.text = db.difficulty[id].name
-		d.custom_minimum_size = Vector2(0, 52)
-		d.size_flags_horizontal = SIZE_EXPAND_FILL
-		d.pressed.connect(func():
-			var r: Dictionary = game.set_difficulty(id)
-			if not r.ok:
-				toast(r.reason))
-		row.add_child(d)
-	var desc := Style.label(db.difficulty[profile.difficulty].desc, 14, Style.DIM)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	diff.add_child(desc)
 
 	var mid := _column(0)
 	mid.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -356,46 +337,6 @@ func _deploy() -> void:
 		toast(r.reason)
 		return
 	raid_requested.emit(map_id, r.loadout, before)
-
-
-func show_result(outcome: String, summary: Dictionary) -> void:
-	var ok := outcome == "extracted"
-	var box := _modal("생환" if ok else "사망 — 장비 손실", Style.POSITIVE if ok else Style.NEGATIVE)
-	for kind in [["gained", "획득", Style.POSITIVE, "+"], ["lost", "손실", Style.NEGATIVE, "-"]]:
-		if summary[kind[0]].is_empty():
-			continue
-		box.add_child(Style.label(kind[1], 16, Style.DIM))
-		for e in summary[kind[0]]:
-			box.add_child(Style.label("%s%s ×%d" % [kind[3], db.items[e[0]].name, e[1]], 17, kind[2]))
-	var delta: int = summary.delta_value
-	box.add_child(Style.label("가치 변화  %s%s 크레딧" % ["+" if delta >= 0 else "-", _num(absi(delta))], 20, Style.ACCENT))
-	var b := Button.new()
-	b.text = "확인"
-	b.custom_minimum_size = Vector2(0, 56)
-	b.pressed.connect(func(): _overlay.queue_free(); _overlay = null; refresh())
-	box.add_child(b)
-
-
-## 화면을 덮는 창. 반환값은 내용을 넣을 VBox.
-func _modal(title: String, color := Style.ACCENT) -> VBoxContainer:
-	if _overlay:
-		_overlay.queue_free()
-	_overlay = ColorRect.new()
-	_overlay.color = Color(0, 0, 0, 0.7)
-	add_child(_overlay)
-	_overlay.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var center := CenterContainer.new()
-	_overlay.add_child(center)
-	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(520, 0)
-	center.add_child(panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	panel.add_child(box)
-	box.add_child(Style.label(title, 26, color))
-	move_child(_toast, -1)
-	return box
 
 
 func toast(text: String, seconds := 2.5) -> void:

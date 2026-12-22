@@ -28,7 +28,7 @@ const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 const VISION_KEYS := ["range", "deg", "near_radius"]
 const TRIGGERS := ["auto", "semi"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
-const BASE_PAGES := ["gear", "trader", "deploy"]  # 거점 시설이 여는 은신처 화면
+const BASE_PAGES := ["gear", "trader", "deploy", "title"]  # 거점 시설이 여는 은신처 화면 (title = 시작 화면으로)
 
 
 ## resource_exists: 경로 -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)

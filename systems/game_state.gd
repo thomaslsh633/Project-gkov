@@ -15,6 +15,9 @@ const SaveStore = preload("res://systems/save_store.gd")
 var db: Dictionary = {}
 var profile: Dictionary = {}
 var save_path := ""
+## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다
+var settings := {"difficulty": "normal"}
+var settings_path := ""
 ## 부팅 중 생긴 안내 문구 (세이브 정리, 비정상 종료 정산, 기본 키트 지급)
 var notices := PackedStringArray()
 
@@ -57,12 +60,40 @@ func sell(index: int) -> Dictionary:
 	return _apply(Shop.sell(profile, db, index))
 
 
-func set_difficulty(id: String) -> Dictionary:
+# --- 세이브 슬롯·설정 (시작 화면) ---
+
+static func slot_path(slot: int) -> String:
+	return "user://save_%d.json" % slot
+
+
+## 슬롯을 읽기만 한다 (불러오지 않음). 없거나 읽을 수 없으면 빈 사전
+static func peek(path: String, p_db: Dictionary) -> Dictionary:
+	for text in SaveStore.candidates(path):
+		var r := SaveCodec.decode(text, p_db)
+		if r.ok:
+			return r.profile
+	return {}
+
+
+static func delete_slot(path: String) -> void:
+	for p in [path, path + ".bak", path + ".tmp"]:
+		DirAccess.remove_absolute(p)
+
+
+func load_settings(p_db: Dictionary, path: String) -> void:
+	db = p_db
+	settings_path = path
+	var found := SaveStore.candidates(path)
+	var data = JSON.parse_string(found[0]) if not found.is_empty() else null
+	if typeof(data) == TYPE_DICTIONARY and db.difficulty.has(str(data.get("difficulty", ""))):
+		settings.difficulty = str(data.difficulty)
+
+
+func set_difficulty(id: String) -> bool:
 	if not db.difficulty.has(id):
-		return {"ok": false, "reason": "알 수 없는 난이도"}
-	var p := profile.duplicate(true)
-	p.difficulty = id
-	return _apply({"ok": true, "profile": p})
+		return false
+	settings.difficulty = id
+	return SaveStore.write_atomic(settings_path, JSON.stringify(settings))
 
 
 ## 성공하면 결과에 loadout(레이드용 사본)이 담긴다. 이 시점에 이미 저장되어 장비가 위험 상태가 된다.
