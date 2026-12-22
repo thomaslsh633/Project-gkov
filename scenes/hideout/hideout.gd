@@ -1,5 +1,6 @@
 ## 은신처 화면: [장비] [상인] [출격] 탭.
-## 조작은 한 가지 방식뿐이다: 칸을 눌러 선택 -> 오른쪽 상세 패널의 버튼으로 실행.
+## 2단 틀: 왼쪽 = 내 것, 오른쪽 = 상대(장비 탭: 장착·배낭 | 창고, 상인 탭: 창고 | 상인 물건). 아래 = 선택한 물건의 동작 바.
+## 칸 누르기 = 선택, 두 번 누르기 = 빠른 이동, 길게 누르기 = 상세 창. 실행은 동작 바(또는 상세 창)의 버튼으로만 한다.
 ## game(GameState)과 db는 bind()로 주입받고, 프로필이 바뀌면 화면을 통째로 다시 그린다.
 extends Control
 
@@ -14,8 +15,15 @@ const CharacterPreview = preload("res://scenes/ui/character_preview.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
+const Shop = preload("res://core/shop.gd")
 
 const PAGES := [["gear", "장비"], ["trader", "상인"], ["deploy", "출격"]]
+const GAP := 6        # 칸 사이
+const SEP := 12       # 열 사이
+const PAD := 16       # 패널 안쪽 여백 (좌우 합)
+const SCROLL_W := 14  # 세로 스크롤 막대 자리
+const BAR_H := 76     # 아래 동작 바 높이
+const HINT := "칸을 누르면 선택 · 두 번 누르면 빠른 이동 · 길게 누르면 상세"
 
 var game: Node
 var db: Dictionary
@@ -26,10 +34,15 @@ var map_id := ""
 var trader_id := ""
 
 var _credits: Label
+var _weight: Label
 var _tabs := {}
 var _body: HBoxContainer
+var _bar_panel: PanelContainer
+var _bar: HBoxContainer
+var _detail: Control
 var _preview: CharacterPreview
 var _toast: PanelContainer
+var _margins := {}
 
 
 func bind(p_game: Node, p_db: Dictionary, skin: Texture2D) -> void:
@@ -57,11 +70,11 @@ func _build_frame(skin: Texture2D) -> void:
 	var margin := MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var m := Style.safe_margins(self)
+	_margins = Style.safe_margins(self)
 	for side in ["left", "top", "right", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, m[side])
+		margin.add_theme_constant_override("margin_" + side, _margins[side])
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 12)
+	root.add_theme_constant_override("separation", 10)
 	margin.add_child(root)
 
 	var top := HBoxContainer.new()
@@ -69,7 +82,7 @@ func _build_frame(skin: Texture2D) -> void:
 	root.add_child(top)
 	var back := Button.new()
 	back.text = "← 거점"
-	back.custom_minimum_size = Vector2(110, 52)
+	back.custom_minimum_size = Vector2(110, 60)
 	back.pressed.connect(func(): hide(); closed.emit())
 	top.add_child(back)
 	var group := ButtonGroup.new()
@@ -78,24 +91,36 @@ func _build_frame(skin: Texture2D) -> void:
 		b.text = p[1]
 		b.toggle_mode = true
 		b.button_group = group
-		b.custom_minimum_size = Vector2(120, 52)
+		b.custom_minimum_size = Vector2(120, 60)
 		b.pressed.connect(func(): _open(p[0]))
 		top.add_child(b)
 		_tabs[p[0]] = b
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = SIZE_EXPAND_FILL
 	top.add_child(spacer)
+	_weight = Style.label("", 17)
+	top.add_child(_weight)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 20
+	top.add_child(gap)
 	_credits = Style.label("", 22, Style.ACCENT)
 	top.add_child(_credits)
 
 	_body = HBoxContainer.new()
 	_body.size_flags_vertical = SIZE_EXPAND_FILL
-	_body.add_theme_constant_override("separation", 12)
+	_body.add_theme_constant_override("separation", SEP)
 	root.add_child(_body)
 
-	# 3D 미리보기는 한 번만 만들고 장비 탭으로 옮겨 다닌다 (매번 다시 만들지 않음)
+	_bar_panel = PanelContainer.new()
+	_bar_panel.custom_minimum_size.y = BAR_H
+	root.add_child(_bar_panel)
+	_bar = HBoxContainer.new()
+	_bar.add_theme_constant_override("separation", 8)
+	_bar_panel.add_child(_bar)
+
+	# 3D 미리보기는 한 번만 만들고 출격 탭에서만 붙인다 (매번 다시 만들지 않음)
 	_preview = CharacterPreview.new()
-	_preview.custom_minimum_size = Vector2(230, 250)
+	_preview.custom_minimum_size = Vector2(230, 280)
 	_preview.setup(db.rig, skin)
 
 	_toast = PanelContainer.new()
@@ -128,7 +153,11 @@ func _open(p: String) -> void:
 
 func refresh() -> void:
 	var profile: Dictionary = game.profile
+	_close_detail()
 	_credits.text = "크레딧 %s" % _num(int(profile.credits))
+	var weight := Loadout.carry_weight(profile, db)
+	var limit := float(db.rules.base_carry_weight)
+	_weight.text = ("⚠ 과적 · 느려짐   " if weight > limit else "") + "무게 %.1f / %.0fkg" % [weight, limit]
 	_tabs[page].button_pressed = true
 	if _preview.get_parent():
 		_preview.get_parent().remove_child(_preview)
@@ -144,61 +173,64 @@ func refresh() -> void:
 			_trader_page(profile)
 		"deploy":
 			_deploy_page(profile)
+	_fill_bar(profile)
 
 
 func _gear_page(profile: Dictionary) -> void:
-	var left := _column(230)
-	left.add_child(_preview)
-	var slots := Style.section(left, "장착")
-	var grid := GridContainer.new()
-	grid.columns = 3
-	slots.add_child(grid)
+	# 왼쪽: 장착 + 안전 주머니 | 배낭
+	var col_a := _column(3 * _step() - GAP + PAD)
+	var slots := _section(col_a, "장착")
+	slots.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
+	var grid := _new_grid(slots, 3)
 	for slot in db.rules.equipment_slots:
 		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 2)
 		grid.add_child(box)
 		_cell(box, profile.equipment[slot], {"src": "slot", "slot": slot})
-		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 12, Style.DIM))
-	var weight := Loadout.carry_weight(profile, db)
-	var limit := float(db.rules.base_carry_weight)
-	slots.add_child(Style.label(("⚠ 과적 · 느려짐  " if weight > limit else "") + "무게 %.1f / %.0fkg" % [weight, limit], 16, Style.NEGATIVE if weight > limit else Style.TEXT))
+		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 13, Style.DIM))
+	var pouch := _section(col_a, "안전 주머니 · 사망해도 보존")
+	_grid(pouch, profile.pouch, Loadout.capacity(profile, db, "pouch"), "pouch", 3)
 
-	var mid := _column(4 * Style.CELL_SIZE + 3 * 6 + 16)
-	var bag := Style.section(mid, "배낭  %d / %d칸" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack")])
-	if Loadout.capacity(profile, db, "backpack") == 0:
+	var cap := Loadout.capacity(profile, db, "backpack")
+	var col_b := _column(4 * _step() - GAP + PAD + SCROLL_W)
+	var bag := _section(col_b, "배낭  %d / %d칸" % [profile.backpack.size(), cap],
+			{"label": "전체 보관", "method": "store_all", "args": []} if not profile.backpack.is_empty() else {})
+	if cap == 0:
 		bag.add_child(Style.label("배낭을 장착하세요", 14, Style.DIM))
-	_grid(bag, profile.backpack, Loadout.capacity(profile, db, "backpack"), "backpack", 4)
-	var pouch := Style.section(mid, "안전 주머니 (사망해도 보존)")
-	pouch.size_flags_vertical = SIZE_SHRINK_END
-	pouch.get_parent().size_flags_vertical = SIZE_SHRINK_END
-	_grid(pouch, profile.pouch, Loadout.capacity(profile, db, "pouch"), "pouch", 4)
+	_grid(_scroll(bag), profile.backpack, cap, "backpack", 4)
 
-	_stash_column(profile)
-	_detail_column(profile)
+	# 오른쪽: 창고 (남은 너비에 맞춰 열 수를 정한다)
+	var right := _column(0)
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
+	_stash_section(profile, right, _inner_width() - col_a.custom_minimum_size.x - col_b.custom_minimum_size.x - 2 * SEP)
 
 
 func _trader_page(profile: Dictionary) -> void:
-	var col := _column(330)
+	var half := (_inner_width() - SEP) / 2.0
+	var left := _column(int(half))
+	_stash_section(profile, left, half)
+
+	var right := _column(0)
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	var trader: Dictionary = db.traders[trader_id]
-	var list := Style.section(col, "%s — 구매할 물건을 고르세요" % trader.name)
-	var scroll := _scroll(list)
-	var rows := VBoxContainer.new()
-	scroll.add_child(rows)
-	for id in trader.stock:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		rows.add_child(row)
-		_cell(row, Inventory.new_stack(db.items, id, 1), {"src": "trader", "id": id})
-		var info := VBoxContainer.new()
-		info.add_child(Style.label(db.items[id].name, 16))
-		info.add_child(Style.label("%s 크레딧" % _num(int(db.items[id].price)), 14, Style.ACCENT))
-		row.add_child(info)
-	_stash_column(profile)
-	_detail_column(profile)
+	var list := _section(right, "%s · 재고 갱신까지 출격 %d회" % [trader.name, Shop.restock_in(profile, db, trader_id)])
+	var grid := _new_grid(_scroll(list), _cols(half))
+	for entry in trader.stock:
+		var left_n := Shop.stock_left(profile, db, trader_id, entry.id)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 2)
+		grid.add_child(box)
+		_cell(box, Inventory.new_stack(db.items, entry.id, 1), {"src": "trader", "id": entry.id})
+		if left_n == 0:
+			box.modulate.a = 0.4
+		var price := Style.label(_num(int(db.items[entry.id].price)), 14, Style.ACCENT)
+		box.add_child(price)
+		box.add_child(Style.label("품절" if left_n == 0 else "남음 %d" % left_n, 12, Style.DIM))
 
 
 func _deploy_page(profile: Dictionary) -> void:
 	var left := _column(300)
-	var maps := Style.section(left, "작전 지역")
+	var maps := _section(left, "작전 지역")
 	for id in db.maps:
 		var md: Dictionary = db.maps[id]
 		var b := Button.new()
@@ -218,7 +250,7 @@ func _deploy_page(profile: Dictionary) -> void:
 
 	var mid := _column(0)
 	mid.size_flags_horizontal = SIZE_EXPAND_FILL
-	var check := Style.section(mid, "출격 점검")
+	var check := _section(mid, "출격 점검")
 	for slot in db.rules.equipment_slots:
 		var s = profile.equipment[slot]
 		check.add_child(Style.label("%s   %s" % [HideoutLogic.SLOT_NAMES.get(slot, slot), "—" if s == null else db.items[s.id].name], 17, Style.TEXT if s else Style.DIM))
@@ -238,13 +270,16 @@ func _deploy_page(profile: Dictionary) -> void:
 	go.pressed.connect(_deploy)
 	mid.add_child(go)
 
+	var right := _column(230)
+	right.add_child(_preview)
 
-# ---------- 공용 열 ----------
 
-func _stash_column(profile: Dictionary) -> void:
-	var col := _column(6 * Style.CELL_SIZE + 5 * 6 + 28)
-	col.size_flags_horizontal = SIZE_EXPAND_FILL
-	var stash := Style.section(col, "창고  %d / %d칸" % [profile.stash.size(), Loadout.capacity(profile, db, "stash")])
+# ---------- 공용 ----------
+
+## width: 이 창고 패널이 차지할 바깥 너비 -> 그 안에 들어가는 만큼 열을 만든다
+func _stash_section(profile: Dictionary, parent: Control, width: float) -> void:
+	var stash := _section(parent, "창고  %d / %d칸" % [profile.stash.size(), Loadout.capacity(profile, db, "stash")],
+			HideoutLogic.sort_action("stash"))
 	var chips := HBoxContainer.new()
 	stash.add_child(chips)
 	for i in HideoutLogic.FILTERS.size():
@@ -256,38 +291,104 @@ func _stash_column(profile: Dictionary) -> void:
 		b.add_theme_font_size_override("font_size", 15)
 		b.pressed.connect(func(): filter_index = i; refresh())
 		chips.add_child(b)
-	_grid(_scroll(stash), profile.stash, Loadout.capacity(profile, db, "stash"), "stash", 6, HideoutLogic.FILTERS[filter_index][1])
+	_grid(_scroll(stash), profile.stash, Loadout.capacity(profile, db, "stash"), "stash", _cols(width), HideoutLogic.FILTERS[filter_index][1])
 
 
-func _detail_column(profile: Dictionary) -> void:
-	var col := _column(230)
-	var box := Style.section(col, "상세")
-	var stack = Inventory.new_stack(db.items, sel.id, 1) if sel.get("src") == "trader" else HideoutLogic.selected_stack(sel, profile)
+## 아래 동작 바: 선택한 물건의 이름·요약 + 동작 버튼 + 상세
+func _fill_bar(profile: Dictionary) -> void:
+	for c in _bar.get_children():
+		_bar.remove_child(c)
+		c.queue_free()
+	_bar_panel.visible = page != "deploy"
+	var stack = _selected(profile)
 	if stack == null:
-		box.add_child(Style.label("아이템을 눌러 선택하세요", 15, Style.DIM))
+		_bar.add_child(Style.label(HINT, 16, Style.DIM))
 		return
-	var title := Style.label(db.items[stack.id].name, 22, Style.ACCENT)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(title)
-	for line in HideoutLogic.describe(stack, db):
-		box.add_child(Style.label(line, 15))
-	var gap := Control.new()
-	gap.size_flags_vertical = SIZE_EXPAND_FILL
-	box.add_child(gap)
+	var info := Style.label("%s   %s" % [db.items[stack.id].name, HideoutLogic.describe(stack, db)[0]], 17)
+	info.size_flags_horizontal = SIZE_EXPAND_FILL
+	info.clip_text = true
+	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_bar.add_child(info)
 	for a in HideoutLogic.actions(sel, profile, db, page, trader_id):
-		var b := Button.new()
-		b.text = a.label
-		b.custom_minimum_size = Vector2(0, 52)
-		b.pressed.connect(_run.bind(a))
-		box.add_child(b)
+		_bar.add_child(_button(a.label, _run.bind(a)))
+	_bar.add_child(_button("상세", func(): _open_detail(sel)))
+
+
+## 길게 누르기 / 상세 버튼: 가운데 창에 전체 정보와 같은 동작 버튼
+func _open_detail(cell_sel: Dictionary) -> void:
+	if sel != cell_sel:
+		sel = cell_sel
+		refresh()
+	var profile: Dictionary = game.profile
+	var stack = _selected(profile)
+	if stack == null:
+		return
+	_detail = Control.new()
+	add_child(_detail)
+	_detail.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	_detail.add_child(dim)
+	dim.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	dim.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.pressed:
+			_close_detail())
+	var center := CenterContainer.new()
+	center.mouse_filter = MOUSE_FILTER_IGNORE  # 창 바깥을 누르면 dim이 받아서 닫는다
+	_detail.add_child(center)
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", Style.box(Color(0.08, 0.08, 0.08, 0.97), Style.LINE, 1, 8))
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	v.custom_minimum_size.x = 460
+	panel.add_child(v)
+	v.add_child(Style.label(db.items[stack.id].name, 24, Style.ACCENT))
+	for line in HideoutLogic.describe(stack, db):
+		var l := Style.label(line, 16)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 8)
+	v.add_child(row)
+	for a in HideoutLogic.actions(sel, profile, db, page, trader_id):
+		row.add_child(_button(a.label, _run.bind(a)))
+	row.add_child(_button("닫기", _close_detail))
+	move_child(_toast, -1)
+
+
+func _close_detail() -> void:
+	if _detail:
+		_detail.queue_free()
+		_detail = null
+
+
+func _selected(profile: Dictionary):
+	return Inventory.new_stack(db.items, sel.id, 1) if sel.get("src") == "trader" else HideoutLogic.selected_stack(sel, profile)
+
+
+## 제목 줄에 버튼 하나(action)를 붙일 수 있는 패널. 반환값은 내용을 넣을 VBox.
+func _section(parent: Control, title: String, action := {}) -> VBoxContainer:
+	var v := Style.section(parent, title)
+	if action.is_empty():
+		return v
+	var head: Label = v.get_node("Title")
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	v.move_child(row, 0)
+	head.reparent(row)
+	head.size_flags_horizontal = SIZE_EXPAND_FILL
+	head.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var b := _button(action.label, _run.bind(action))
+	b.custom_minimum_size = Vector2(110, 48)
+	row.add_child(b)
+	return v
 
 
 func _grid(parent: Control, stacks: Array, capacity: int, src: String, columns: int, only := []) -> void:
-	var grid := GridContainer.new()
-	grid.columns = columns
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	parent.add_child(grid)
+	var grid := _new_grid(parent, columns)
 	for i in stacks.size():
 		if only.is_empty() or db.items[stacks[i].id].category in only:
 			_cell(grid, stacks[i], {"src": src, "index": i})
@@ -296,17 +397,40 @@ func _grid(parent: Control, stacks: Array, capacity: int, src: String, columns: 
 			_cell(grid, null, {})
 
 
+func _new_grid(parent: Control, columns: int) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", GAP)
+	grid.add_theme_constant_override("v_separation", GAP)
+	parent.add_child(grid)
+	return grid
+
+
 func _cell(parent: Control, stack, cell_sel: Dictionary, hint := "") -> void:
 	var c := ItemCell.new()
 	parent.add_child(c)
 	c.setup(stack, db, not cell_sel.is_empty() and cell_sel == sel, hint)
-	c.pressed.connect(func(): sel = {} if cell_sel == sel else cell_sel; refresh())
+	c.pressed.connect(func():
+		if not c.long_done:  # 길게 누른 뒤 손을 뗀 것은 선택으로 치지 않는다
+			sel = {} if cell_sel == sel else cell_sel
+			refresh())
+	if stack != null and not cell_sel.is_empty():
+		c.long_pressed.connect(func(): _open_detail(cell_sel))
+		c.double_tapped.connect(func(): _quick(cell_sel))
+
+
+func _button(text: String, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(96, 56)
+	b.pressed.connect(on_press)
+	return b
 
 
 func _column(width: int) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.custom_minimum_size.x = width
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", SEP)
 	_body.add_child(v)
 	return v
 
@@ -319,7 +443,29 @@ func _scroll(parent: Control) -> ScrollContainer:
 	return s
 
 
+static func _step() -> int:
+	return Style.CELL_SIZE + GAP
+
+
+## 바깥 너비 width인 패널에 들어가는 칸 열 수
+static func _cols(width: float) -> int:
+	return maxi(3, int((width - PAD - SCROLL_W + GAP) / _step()))
+
+
+func _inner_width() -> float:
+	# 트리 밖(헤드리스 테스트)에서는 기준 해상도 너비
+	var w: float = get_viewport_rect().size.x if is_inside_tree() else float(ProjectSettings.get_setting("display/window/size/viewport_width"))
+	return w - _margins.left - _margins.right
+
+
 # ---------- 동작 ----------
+
+## 두 번 누르기: 빠른 이동 (상인 물건은 실수로 사지 않게 아무것도 안 함)
+func _quick(cell_sel: Dictionary) -> void:
+	var a := HideoutLogic.quick_action(cell_sel, game.profile, db)
+	if not a.is_empty():
+		_run(a)
+
 
 func _run(action: Dictionary) -> void:
 	var r: Dictionary = game.callv(action.method, action.args)

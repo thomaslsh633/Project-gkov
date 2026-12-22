@@ -66,8 +66,13 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				e.append("items/%s: weapon.trigger는 %s 중 하나" % [id, TRIGGERS])
 
 	for id in db.traders:
-		for item_id in db.traders[id].get("stock", []):
-			_ref(e, items, "traders/%s: stock" % id, item_id)
+		if int(db.traders[id].get("restock_raids", 0)) < 1:
+			e.append("traders/%s: restock_raids는 1 이상" % id)
+		for entry in db.traders[id].get("stock", []):
+			if typeof(entry) != TYPE_DICTIONARY or int(entry.get("qty", 0)) < 1:
+				e.append("traders/%s: stock 항목은 {id, qty>=1}" % id)
+				continue
+			_ref(e, items, "traders/%s: stock" % id, entry.id)
 
 	for id in db.loot_tables:
 		var t: Dictionary = db.loot_tables[id]

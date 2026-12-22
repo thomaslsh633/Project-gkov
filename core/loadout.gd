@@ -77,6 +77,33 @@ static func unequip(profile: Dictionary, db: Dictionary, slot: String, to: Strin
 	return _check(profile, p, db)
 
 
+## 컨테이너 정리 (합치기 + 카테고리 순)
+static func sort(profile: Dictionary, db: Dictionary, container: String, order: Array) -> Dictionary:
+	if not container in CONTAINERS:
+		return _fail(profile, "잘못된 컨테이너")
+	var p := profile.duplicate(true)
+	p[container] = Inventory.sorted(p[container], db.items, order)
+	return _check(profile, p, db)
+
+
+## 전체 보관: 배낭의 스택을 창고로. 창고가 차면 들어가는 것만 옮긴다.
+static func store_all(profile: Dictionary, db: Dictionary) -> Dictionary:
+	if profile.backpack.is_empty():
+		return _fail(profile, "배낭이 비어 있습니다")
+	var p := profile.duplicate(true)
+	var left := []
+	for s in p.backpack:
+		var added := Inventory.add(p.stash, capacity(p, db, "stash"), db.items, s)
+		if added.ok:
+			p.stash = added.stacks
+		else:
+			left.append(s)
+	if left.size() == p.backpack.size():
+		return _fail(profile, "창고 공간 부족")
+	p.backpack = left
+	return _check(profile, p, db)
+
+
 static func carry_weight(profile: Dictionary, db: Dictionary) -> float:
 	var equipped: Array = profile.equipment.values().filter(func(s): return s != null)
 	return Inventory.weight(equipped, db.items) \

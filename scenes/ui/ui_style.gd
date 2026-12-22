@@ -12,7 +12,7 @@ const ACCENT := Color(1, 1, 1, 1)       # 선택·주요 수치
 const POSITIVE := Color(1, 1, 1, 0.92)  # 획득·준비 완료
 const NEGATIVE := Color(1, 1, 1, 0.92)  # 손실·경고 (문구의 ⚠로 구분)
 
-const CELL_SIZE := 64
+const CELL_SIZE := 76  # 1080p 폰에서 약 43dp (64는 약 37dp로 너무 작음)
 
 
 static func box(color: Color, border := Color.TRANSPARENT, width := 0, radius := 6) -> StyleBoxFlat:

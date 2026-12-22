@@ -18,6 +18,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"pouch": [],
 		"equipment": equipment,
 		"raid": null,
+		"traders": {},
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
 	}
 
@@ -53,6 +54,17 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 			else:
 				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
 				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
+	var traders = data.get("traders", {})
+	if typeof(traders) == TYPE_DICTIONARY:
+		for tid in traders:
+			var t = traders[tid]
+			if not db.traders.has(tid) or typeof(t) != TYPE_DICTIONARY or typeof(t.get("bought")) != TYPE_DICTIONARY:
+				continue
+			var bought := {}
+			for id in t.bought:
+				if db.items.has(id):
+					bought[id] = maxi(0, int(t.bought[id]))
+			p.traders[tid] = {"period": int(t.get("period", 0)), "bought": bought}
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

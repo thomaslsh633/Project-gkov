@@ -13,10 +13,11 @@ const CATEGORY_NAMES := {
 }
 const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
 const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니"}
+const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
-	["전체", []], ["무기", ["weapon", "ammo"]], ["장비", ["helmet", "armor", "bag"]],
-	["의약품", ["consumable"]], ["전리품", ["loot"]],
+	["전체", []], ["무기", ["weapon"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag"]],
+	["의료", ["consumable"]], ["전리품", ["loot"]],
 ]
 
 
@@ -37,9 +38,11 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	var src: String = sel.get("src", "")
 	if src == "trader":
 		var def: Dictionary = db.items[sel.id]
-		out.append(_act("구매 ×1  (-%d)" % int(def.price), "buy", [trader_id, sel.id, 1]))
-		if int(def.max_stack) > 1:
-			var n := int(def.max_stack)
+		var left := Shop.stock_left(profile, db, trader_id, sel.id)
+		if left >= 1:
+			out.append(_act("구매 ×1  (-%d)" % int(def.price), "buy", [trader_id, sel.id, 1]))
+		var n := mini(int(def.max_stack), left)  # 묶음: 한 스택 또는 남은 재고
+		if n > 1:
 			out.append(_act("구매 ×%d  (-%d)" % [n, int(def.price) * n], "buy", [trader_id, sel.id, n]))
 		return out
 	var stack = selected_stack(sel, profile)
@@ -59,8 +62,26 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [src, sel.index, slot]))
 	for to in ["backpack", "pouch", "stash"]:
 		if to != src and (to != "backpack" or Loadout.capacity(profile, db, "backpack") > 0):
-			out.append(_act("%s(으)로 이동" % CONTAINER_NAMES[to], "move", [src, sel.index, to]))
+			out.append(_act(MOVE_LABELS[to], "move", [src, sel.index, to]))
 	return out
+
+
+## 두 번 누르기 = 빠른 이동: 창고 -> 배낭, 배낭·주머니 -> 창고, 장착 칸 -> 창고. 할 게 없으면 {}
+static func quick_action(sel: Dictionary, profile: Dictionary, db: Dictionary) -> Dictionary:
+	match sel.get("src", ""):
+		"stash":
+			if Loadout.capacity(profile, db, "backpack") > 0:
+				return _act(MOVE_LABELS.backpack, "move", ["stash", sel.index, "backpack"])
+		"backpack", "pouch":
+			return _act(MOVE_LABELS.stash, "move", [sel.src, sel.index, "stash"])
+		"slot":
+			return _act("해제 → 창고", "unequip", [sel.slot, "stash"])
+	return {}
+
+
+## 정리 버튼: 카테고리 표시 순서대로
+static func sort_action(container: String) -> Dictionary:
+	return _act("정리", "sort", [container, CATEGORY_NAMES.keys()])
 
 
 ## 상세 정보 줄 목록

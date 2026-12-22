@@ -25,7 +25,8 @@ const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Loadout = preload("res://core/loadout.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
-const WINDOW_W := 380.0  # 가방·전리품 창 너비 (칸 5개)
+const WINDOW_COLS := 6  # 가방·전리품 창 한 줄 칸 수 (장착 칸 6개와 맞춤)
+const WINDOW_W := WINDOW_COLS * (Style.CELL_SIZE + 6) - 6 + 16.0  # 칸 + 간격 + 패널 여백
 
 
 ## 사격각: 탄퍼짐만큼 벌어진 반투명 부채꼴 하나. 멈춰 겨눌수록 좁아져 끝내 한 줄의 사격선이 된다.
@@ -506,7 +507,7 @@ func show_window(loadout: Dictionary, loot) -> void:
 		return
 	var right := _window_panel(Vector2(view.x - m.right - WINDOW_W, m.top), Vector2(WINDOW_W, 0))
 	right.add_child(Style.label("전리품 (%d)" % loot.size(), 22))
-	_window_grid(right, loot, ceili((loot.size() + 1) / 5.0) * 5, "loot")  # 빈 칸을 남겨 끌어 놓을 자리를 둔다
+	_window_grid(right, loot, ceili((loot.size() + 1) / float(WINDOW_COLS)) * WINDOW_COLS, "loot")  # 빈 칸을 남겨 끌어 놓을 자리를 둔다
 	if not loot.is_empty():
 		right.add_child(Style.label("누르면 배낭으로 (가득 차면 주머니로)", 13, Style.DIM))
 		var all := Button.new()
@@ -552,7 +553,7 @@ func _window_grid(parent: Control, stacks: Array, capacity: int, src: String) ->
 	# shortcut: 스크롤 없이 칸을 그대로 펼친다 (터치 스크롤과 끌어 놓기가 겹치지 않게). 큰 배낭(4줄 넘게)이 생기면 페이지 넘김을 붙인다
 	var holder: Control = parent
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = WINDOW_COLS
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	holder.add_child(grid)

@@ -79,3 +79,17 @@ static func take_at(stacks: Array, index: int) -> Dictionary:
 	var out := stacks.duplicate(true)
 	var stack: Dictionary = out.pop_at(index)
 	return {"ok": true, "stacks": out, "stack": stack}
+
+
+## 정리: 같은 아이템을 합치고(내구도 있는 것은 그대로), order의 카테고리 순 -> id 순으로 줄 세운다. 칸 수는 늘지 않는다.
+static func sorted(stacks: Array, defs: Dictionary, order: Array) -> Array:
+	var out := []
+	for s in stacks:
+		out = add(out, stacks.size(), defs, s).stacks  # 합치기만 하므로 원래 칸 수 안에 항상 들어간다
+	out.sort_custom(func(a, b):
+		var ca := order.find(defs[a.id].category)
+		var cb := order.find(defs[b.id].category)
+		if ca != cb:
+			return ca < cb
+		return a.id < b.id if a.id != b.id else int(a.qty) > int(b.qty))
+	return out

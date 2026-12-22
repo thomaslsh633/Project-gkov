@@ -58,6 +58,14 @@ func buy(trader_id: String, item_id: String, qty: int) -> Dictionary:
 	return _apply(Shop.buy(profile, db, trader_id, item_id, qty))
 
 
+func sort(container: String, order: Array) -> Dictionary:
+	return _apply(Loadout.sort(profile, db, container, order))
+
+
+func store_all() -> Dictionary:
+	return _apply(Loadout.store_all(profile, db))
+
+
 func sell(index: int) -> Dictionary:
 	return _apply(Shop.sell(profile, db, index))
 

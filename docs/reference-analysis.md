@@ -483,7 +483,7 @@ func _draw_bullets() -> void:
 |---|---|---|
 | ✓ 0.11 타격 피드백 | 이벤트 필드 추가, 총구 위치(보이는 위치만), 예광 MultiMesh, 파편·자국, 히트마커·데미지 숫자·피격 방향·화면 밖 화살표, 진동·흔들림·숫자·효과 낮게 설정, 예열 | `core/raid_sim.gd`, `scenes/raid/raid_fx.gd`(새), `raid.gd`, `raid_hud.gd`, `data/rules.json`(fx), `data_validator.gd`, `game_state.gd`, `loading_screen.gd` |
 | ✓ 0.12 인벤토리 | 근접 전용 칸(장착 규칙·세이브 자동 이동·레이드 교체 순서), 알아서 고르는 치료 버튼, 무게 표시 보강 | `rules.json`, `core/loadout.gd`, `core/raid_sim.gd`, `save_codec.gd`, `raid_hud.gd`, `hideout_logic.gd` |
-| 0.13 거점 UI | `TwoPane`, 위 탭, 액션 바, 칸 크기, 카테고리 칩, 정리·전체 보관, 길게 눌러 상세, 상인 상세 | `scenes/hideout/*`, `scenes/ui/item_cell.gd`, `ui_style.gd`, `core/inventory.gd`(정렬) |
+| ✓ 0.13 거점 UI | `TwoPane`, 위 탭, 액션 바, 칸 크기, 카테고리 칩, 정리·전체 보관, 길게 눌러 상세, 상인 상세 | `scenes/hideout/*`, `scenes/ui/item_cell.gd`, `ui_style.gd`, `core/inventory.gd`(정렬) |
 | 0.14 전투 콘텐츠 | 탄종, 산탄·점사, 부착물, 무기 내구도·수리, 출혈 | `items.json`, `core/combat.gd`, `core/raid_sim.gd`, `data_validator.gd`, 무기 상세 팝업 |
 | 0.15 거점 콘텐츠 | 퀘스트, 시설 업그레이드, 사격장, 배지 | `data/quests.json`(새), `data/facilities.json`(새), `base.json`, `base.gd`, `hideout.gd` |
 
@@ -497,8 +497,9 @@ func _draw_bullets() -> void:
 |---|---|---|
 | 월드 연출 색 | 월드에만 제한된 색 허용, UI는 무채색 | 0.11 (`raid_fx.gd` 팔레트) |
 | 허기·갈증 | 넣지 않음 | 2.2·7장 |
-| 상인 재고 갱신 | 레이드 횟수 기준 | 0.13에서 구현 |
-| 거점 화면 | 폰·태블릿 모두 2단 | 0.13에서 구현 |
+| 상인 재고 갱신 | 레이드 횟수 기준 (출격 2회마다) | ✓ 0.13 |
+| 거점 화면 | 폰·태블릿 모두 2단. 상인 탭은 왼쪽 창고(판매) / 오른쪽 상인 물건(구매). 3D 미리보기는 출격 탭으로 | ✓ 0.13 |
+| 묶음 구매 수량 | 슬라이더 대신 `×1`과 `×한 스택(또는 남은 재고)` 버튼 두 개 | ✓ 0.13 |
 | 무게 | 기준 초과 시 한 번에 감속(현행) | 5.3 |
 | 퀵슬롯 | 넣지 않음 (모바일 조작 한계). 버튼이 알아서 고름 | 5.4 |
 | 펫·UAV | 지금은 고려하지 않음 | — |

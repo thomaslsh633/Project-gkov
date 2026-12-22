@@ -1,12 +1,59 @@
 ## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대. 빈 칸도 같은 크기로 그린다.
+## 누르기(pressed) 외에 두 번 누르기(double_tapped)와 길게 누르기(long_pressed)를 알린다.
 extends Button
+
+signal double_tapped
+signal long_pressed
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
+const LONG_SEC := 0.5
+const SLOP := 14.0  # 이만큼 움직이면 스크롤·끌기로 보고 길게 누르기를 취소
+const DOUBLE_MS := 350
+
+## 첫 번째 누름 뒤 화면이 다시 그려져 칸이 새로 만들어져도 두 번 누르기를 알아보도록, 마지막 누름은 칸 밖에 둔다
+static var _last_ms := -100000
+static var _last_at := Vector2.INF
+
+## 길게 누르기가 이미 처리됐으면 true: 손을 뗄 때의 pressed는 무시해야 한다
+var long_done := false
+var _hold := -1.0
+var _down_at := Vector2.ZERO
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			long_done = false
+			_down_at = event.position
+			_hold = 0.0 if not disabled else -1.0
+			set_process(_hold >= 0.0)
+			var now := Time.get_ticks_msec()
+			var again: bool = now - _last_ms < DOUBLE_MS and event.global_position.distance_to(_last_at) < SLOP * 2.0
+			_last_ms = -100000 if again else now  # 세 번째 누름이 또 두 번 누르기가 되지 않게
+			_last_at = event.global_position
+			if (event.double_click or again) and not disabled:
+				double_tapped.emit()
+		else:
+			_hold = -1.0
+	elif event is InputEventMouseMotion and _hold >= 0.0 and event.position.distance_to(_down_at) > SLOP:
+		_hold = -1.0
+
+
+func _process(dt: float) -> void:
+	if _hold < 0.0:
+		set_process(false)
+		return
+	_hold += dt
+	if _hold >= LONG_SEC:
+		_hold = -1.0
+		long_done = true
+		long_pressed.emit()
 
 
 ## stack이 null이면 빈 칸. hint는 빈 슬롯에 흐리게 보일 글자(예: "주무기").
 func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
+	set_process(false)
 	custom_minimum_size = Vector2(Style.CELL_SIZE, Style.CELL_SIZE)
 	toggle_mode = true
 	button_pressed = selected

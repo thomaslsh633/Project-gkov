@@ -24,6 +24,7 @@ const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
+const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -187,7 +188,7 @@ func test_validator_catches_bad_refs() -> void:
 		"items": {"gun": {"name": "x", "category": "weapon", "weight": 1, "price": 1, "max_stack": 1,
 			"weapon": {"class": "pistol", "damage": 1, "penetration": 1, "rpm": 1, "mag_size": 1, "reload_sec": 1,
 				"spread_deg": 1, "range": 1, "ammo": "missing_ammo"}}},
-		"traders": {"t": {"stock": ["nope"]}},
+		"traders": {"t": {"restock_raids": 1, "stock": [{"id": "nope", "qty": 1}]}},
 		"loot_tables": {}, "enemies": {}, "maps": {},
 		"rules": {}, "rig": {"texture_size": 128, "meters_per_texel": 0.03, "parts": [
 			{"id": "head", "size": [16, 16, 16], "uv": [100, 0], "outer_uv": [64, 0]}]},
@@ -263,7 +264,7 @@ func test_hideout_logic() -> void:
 	var p := _profile_with(["pistol_p12", "bag_small"])
 	var gear := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "gear", "quartermaster"))
 	check("주무기 장착" in gear and "보조무기 장착" in gear and not "판매" in gear, "장비 탭: 무기는 두 슬롯 장착 가능, 판매 없음: " + gear)
-	check(not "배낭(으)로" in gear, "배낭 없으면 배낭 이동 버튼 없음")
+	check(not "배낭으로" in gear, "배낭 없으면 배낭 이동 버튼 없음")
 	var shop := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "trader", "quartermaster"))
 	check(shop == "판매  (+175)", "상인 탭: 창고 아이템은 판매만: " + shop)
 	var buy := _labels(HideoutLogic.actions({"src": "trader", "id": "ammo_9mm"}, p, db, "trader", "quartermaster"))
@@ -492,6 +493,7 @@ func test_raid_sim() -> void:
 	_test_difficulty()
 	_test_fx()
 	_test_inventory_012()
+	_test_base_ui_013()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -921,6 +923,131 @@ func _test_inventory_012() -> void:
 	check(sim._pick_heal() == "medkit", "붕대로 모자라면 구급 키트")
 	sim.player.hp = 10.0
 	check(sim._pick_heal() == "medkit", "모두 모자라면 가장 큰 것")
+
+
+## 0.13: 정리·전체 보관, 상인 재고(레이드 횟수로 갱신), 빠른 이동, 2단 화면의 누르기·두 번·길게
+func _test_base_ui_013() -> void:
+	var order: Array = HideoutLogic.CATEGORY_NAMES.keys()
+	var messy := [Inventory.new_stack(db.items, "copper_wire", 2), Inventory.new_stack(db.items, "vest_light", 1),
+		Inventory.new_stack(db.items, "ammo_9mm", 50), Inventory.new_stack(db.items, "copper_wire", 2), Inventory.new_stack(db.items, "ammo_9mm", 100),
+		Inventory.new_stack(db.items, "vest_light", 1)]
+	var tidy := Inventory.sorted(messy, db.items, order)
+	check(tidy.map(func(s): return [s.id, s.qty]) == [["ammo_9mm", 120], ["ammo_9mm", 30], ["vest_light", 1], ["vest_light", 1], ["copper_wire", 4]],
+			"정리: 합치기 + 카테고리 순, 내구도 아이템은 합치지 않음")
+	var p := _profile_with(["bag_small", "copper_wire", "copper_wire"])
+	p = Loadout.equip(p, db, "stash", 0, "bag").profile
+	check(Loadout.sort(p, db, "stash", order).profile.stash == [Inventory.new_stack(db.items, "copper_wire", 2)], "창고 정리")
+	p.backpack = [Inventory.new_stack(db.items, "gold_watch", 1), Inventory.new_stack(db.items, "copper_wire", 3)]
+	var r := Loadout.store_all(p, db)
+	check(r.ok and r.profile.backpack.is_empty() and Inventory.count(r.profile.stash, "copper_wire") == 5, "전체 보관: 배낭 -> 창고 (같은 물건은 합침)")
+	check(not Loadout.store_all(r.profile, db).ok, "빈 배낭은 전체 보관 불가")
+	var full := p.duplicate(true)
+	full.stash = []
+	for i in int(db.rules.stash_slots) - 1:
+		full.stash.append(Inventory.new_stack(db.items, "fuel_can", 1))
+	r = Loadout.store_all(full, db)
+	check(r.ok and r.profile.backpack.size() == 1 and r.profile.stash.size() == int(db.rules.stash_slots), "창고가 차면 들어가는 것만 옮김")
+
+	# 상인 재고: 출격 restock_raids회마다 다시 찬다
+	var t := "quartermaster"
+	var shop := SaveCodec.new_profile(db)
+	shop.credits = 100000
+	check(Shop.stock_left(shop, db, t, "smg_v9") == 1 and Shop.restock_in(shop, db, t) == 2, "처음 재고, 갱신까지 2회")
+	shop = Shop.buy(shop, db, t, "smg_v9", 1).profile
+	check(Shop.stock_left(shop, db, t, "smg_v9") == 0 and Shop.buy(shop, db, t, "smg_v9", 1).reason == "재고 부족", "품절이면 구매 불가")
+	var sold_out := _labels(HideoutLogic.actions({"src": "trader", "id": "smg_v9"}, shop, db, "trader", t))
+	check(sold_out == "", "품절이면 구매 버튼 없음")
+	shop = Shop.buy(shop, db, t, "ammo_9mm", 300).profile
+	check(_labels(HideoutLogic.actions({"src": "trader", "id": "ammo_9mm"}, shop, db, "trader", t)) == "구매 ×1  (-4) | 구매 ×60  (-240)", "묶음은 남은 재고까지만")
+	var back := SaveCodec.decode(SaveCodec.encode(shop), db)
+	check(back.ok and back.profile == shop, "상인 재고 상태도 저장 왕복")
+	shop.stats.raids = 1
+	check(Shop.stock_left(shop, db, t, "smg_v9") == 0 and Shop.restock_in(shop, db, t) == 1, "1회 출격: 아직 품절, 갱신까지 1회")
+	shop.stats.raids = 2
+	check(Shop.stock_left(shop, db, t, "smg_v9") == 1 and Shop.stock_left(shop, db, t, "ammo_9mm") == 360, "2회 출격: 재고 갱신")
+	var raw := {"traders": {"ghost": {"period": 0, "bought": {}}, t: {"period": 0, "bought": {"smg_v9": 1, "deleted_item": 3}}}}
+	var clean: Dictionary = SaveCodec.decode(JSON.stringify(raw), db).profile
+	check(clean.traders.keys() == [t] and clean.traders[t].bought == {"smg_v9": 1}, "없는 상인·아이템의 재고 기록은 버림")
+
+	# 빠른 이동 (두 번 누르기)
+	var q := _profile_with(["bag_small", "bandage"])
+	check(HideoutLogic.quick_action({"src": "stash", "index": 1}, q, db).is_empty(), "배낭이 없으면 창고 빠른 이동 없음")
+	q = Loadout.equip(q, db, "stash", 0, "bag").profile
+	check(HideoutLogic.quick_action({"src": "stash", "index": 0}, q, db).args == ["stash", 0, "backpack"], "창고 -> 배낭")
+	check(HideoutLogic.quick_action({"src": "slot", "slot": "bag"}, q, db).method == "unequip", "장착 칸 -> 창고")
+	check(HideoutLogic.quick_action({"src": "trader", "id": "bandage"}, q, db).is_empty(), "상인 물건은 두 번 눌러도 사지 않음")
+
+	# 실제 화면
+	for suffix in ["", ".bak"]:
+		DirAccess.remove_absolute(SAVE + suffix)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.equipment.bag = Inventory.new_stack(db.items, "bag_small", 1)
+	g.profile.stash = [Inventory.new_stack(db.items, "bandage", 2)]
+	g._commit(g.profile)
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.page = "gear"
+	h.refresh()
+	var cell := _find_cell(h, "붕대")
+	cell.double_tapped.emit()
+	check(g.profile.backpack.size() == 1 and g.profile.stash.is_empty(), "UI 두 번 누르기 -> 배낭으로")
+	_find_button(h, "전체 보관").pressed.emit()
+	check(g.profile.backpack.is_empty() and g.profile.stash.size() == 1, "UI 전체 보관")
+	cell = _find_cell(h, "붕대")
+	cell.long_done = true
+	cell.long_pressed.emit()
+	check(h._detail != null and h.sel == {"src": "stash", "index": 0} and _find_button(h._detail, "배낭으로") != null, "UI 길게 누르기 -> 상세 창 + 같은 동작 버튼")
+	_find_button(h._detail, "닫기").pressed.emit()
+	check(h._detail == null, "상세 창 닫기")
+	_find_cell(h, "붕대").long_done = true
+	_find_cell(h, "붕대").pressed.emit()
+	check(h.sel == {"src": "stash", "index": 0}, "길게 누른 뒤 손 떼기는 선택을 바꾸지 않음")
+	# 입력 이벤트로: 같은 자리 두 번 = 두 번 누르기, 0.5초 누르고 있기 = 길게, 움직이면 길게 취소
+	var probe := ItemCellScript.new()
+	h.add_child(probe)
+	probe.setup(Inventory.new_stack(db.items, "bandage", 1), db, false)
+	var got := []
+	probe.double_tapped.connect(func(): got.append("double"))
+	probe.long_pressed.connect(func(): got.append("long"))
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.global_position = Vector2(500, 300)
+	var up := down.duplicate()
+	up.pressed = false
+	for i in 2:
+		probe._gui_input(down)
+		probe._gui_input(up)
+	check(got == ["double"], "같은 자리 빠르게 두 번 = 두 번 누르기 한 번")
+	got.clear()
+	down.global_position = Vector2(900, 300)
+	probe._gui_input(down)
+	probe._process(0.3)
+	probe._process(0.3)
+	check(got == ["long"] and probe.long_done, "0.5초 누르고 있으면 길게 누르기")
+	got.clear()
+	down.global_position = Vector2(100, 600)
+	probe._gui_input(down)
+	var move := InputEventMouseMotion.new()
+	move.position = down.position + Vector2(30, 0)
+	probe._gui_input(move)
+	probe._process(0.6)
+	check(got.is_empty(), "누른 채 움직이면(스크롤) 길게 누르기 취소")
+	check(Hideout._cols(1248 - 620 - 24) >= 6 and Hideout._cols(300) == 3, "창고 열 수는 남은 너비에 맞춤")
+	h.free()
+	g.free()
+
+
+func _find_cell(node: Node, short: String) -> Button:
+	if node.get_script() == ItemCellScript and node.get_child_count() > 0 and node.get_child(0) is Label and node.get_child(0).text == short:
+		return node
+	for c in node.get_children():
+		var b := _find_cell(c, short)
+		if b:
+			return b
+	return null
 
 
 func test_architecture() -> void:
