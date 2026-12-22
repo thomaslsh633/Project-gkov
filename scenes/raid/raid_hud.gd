@@ -1,6 +1,7 @@
 ## 레이드 HUD: 정보 표시 + 터치 입력. 시뮬레이션을 모르고 값만 받아 그리며, read_input()으로 입력을 넘긴다.
 ## 멀티터치는 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
-## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준·사격(바깥 링 = 사격), 버튼 상호작용·재장전·치료·구르기.
+## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
+## 버튼 상호작용·재장전·치료·구르기.
 ## 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
 ## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기,
 ## R 재장전, H 치료, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
@@ -211,11 +212,13 @@ func _ready() -> void:
 	_bag = Style.label("", 15, Style.DIM)
 	gear.add_child(_bag)
 
-	# 오른쪽 가운데: 획득 알림
+	# 가운데 위, 시간 아래: 획득 알림 (오른쪽은 사격 버튼 자리)
 	_feed = VBoxContainer.new()
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_feed.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_root.add_child(_feed)
-	_feed.position = Vector2(view.x - m.right - 240, 200)
+	_feed.position = Vector2(view.x / 2.0 - 160, m.top + 86)
+	_feed.size = Vector2(320, 0)
 
 	# 가운데 아래: 진행 막대 (재장전·치료·수색·탈출)
 	var prog := VBoxContainer.new()
@@ -270,7 +273,7 @@ func _ready() -> void:
 	_pad("roll", "구르기", 40, at + Vector2(-150, -95))
 	_pad("heal", "치료", 40, at + Vector2(-30, -175))
 	_pad("interact", "상호작용", 44, at + Vector2(70, -175))  # 치료 오른쪽 옆
-	_pad("fire", "사격", 52, _stick.home + Vector2(40, -200))  # 이동 스틱 위: 누르는 동안 사격
+	_pad("fire", "사격", 52, at + Vector2(70, -175 - 44 - 52 - 14))  # 상호작용 바로 위: 누르는 동안 사격
 
 
 # ---------- 입력 ----------
@@ -618,6 +621,7 @@ func _overlay() -> Control:
 
 func _notify(text: String) -> void:
 	var l := Style.label(text, 16)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_feed.add_child(l)
 	get_tree().create_timer(2.5).timeout.connect(l.queue_free)
 
