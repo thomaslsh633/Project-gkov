@@ -6,6 +6,15 @@ extends RefCounted
 const Inventory = preload("res://core/inventory.gd")
 
 const CONTAINERS := ["stash", "backpack", "pouch"]
+const MELEE_SLOT := "melee"
+
+
+## 이 칸에 이 아이템을 장착할 수 있는지: 칸의 카테고리가 맞고, 근접 무기는 근접 칸에만, 총은 근접 칸 밖에만
+static func fits(db: Dictionary, slot: String, id: String) -> bool:
+	var def: Dictionary = db.items[id]
+	if db.rules.equipment_slots.get(slot) != def.category:
+		return false
+	return not def.has("weapon") or (slot == MELEE_SLOT) == (def.weapon["class"] == "melee")
 
 
 static func capacity(profile: Dictionary, db: Dictionary, container: String) -> int:
@@ -45,7 +54,7 @@ static func equip(profile: Dictionary, db: Dictionary, from: String, index: int,
 	if not taken.ok:
 		return _fail(profile, taken.reason)
 	var stack: Dictionary = taken.stack
-	if db.items[stack.id].category != db.rules.equipment_slots[slot]:
+	if not fits(db, slot, stack.id):
 		return _fail(profile, "이 슬롯에 장착할 수 없는 아이템")
 	p[from] = taken.stacks
 	var old = p.equipment.get(slot)

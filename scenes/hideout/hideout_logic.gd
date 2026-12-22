@@ -11,7 +11,7 @@ const CATEGORY_NAMES := {
 	"weapon": "무기", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
 	"bag": "배낭", "consumable": "의약품", "loot": "전리품",
 }
-const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
+const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
 const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
@@ -54,9 +54,8 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 		if sel.slot != "bag" and Loadout.capacity(profile, db, "backpack") > 0:
 			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
 		return out
-	var category: String = db.items[stack.id].category
 	for slot in db.rules.equipment_slots:
-		if db.rules.equipment_slots[slot] == category:
+		if Loadout.fits(db, slot, stack.id):
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [src, sel.index, slot]))
 	for to in ["backpack", "pouch", "stash"]:
 		if to != src and (to != "backpack" or Loadout.capacity(profile, db, "backpack") > 0):
@@ -96,7 +95,7 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 	var w := PackedStringArray()
 	var carried: Array = profile.backpack + profile.pouch
 	var weapons := []
-	for slot in ["primary", "secondary"]:
+	for slot in ["primary", "secondary", Loadout.MELEE_SLOT]:
 		if profile.equipment.get(slot) != null:
 			weapons.append(db.items[profile.equipment[slot].id])
 	if weapons.is_empty():

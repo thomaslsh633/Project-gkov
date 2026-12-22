@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Inventory = preload("res://core/inventory.gd")
+const Loadout = preload("res://core/loadout.gd")
 
 
 static func new_profile(db: Dictionary) -> Dictionary:
@@ -46,8 +47,9 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 			var cleaned := _clean_stacks([eq[slot]] if eq[slot] != null else [], db, warnings)
 			if cleaned.is_empty():
 				continue
-			if p.equipment.has(slot) and db.items[cleaned[0].id].category == db.rules.equipment_slots[slot]:
-				p.equipment[slot] = cleaned[0]
+			var to := _slot_for(p.equipment, db, slot, cleaned[0].id)
+			if to != "":
+				p.equipment[to] = cleaned[0]
 			else:
 				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
 				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
@@ -58,6 +60,16 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 		for k in p.stats:
 			p.stats[k] = int(stats.get(k, 0))
 	return {"ok": true, "profile": p, "warnings": warnings}
+
+
+## 원래 칸이 맞으면 그 칸, 아니면 맞는 빈 칸 (예: 근접 칸이 생기기 전 주무기 칸의 근접 무기 → 근접 칸). 없으면 ""
+static func _slot_for(equipment: Dictionary, db: Dictionary, slot: String, id: String) -> String:
+	if equipment.get(slot, 0) == null and Loadout.fits(db, slot, id):
+		return slot
+	for s in equipment:
+		if equipment[s] == null and Loadout.fits(db, s, id):
+			return s
+	return ""
 
 
 static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray) -> Array:

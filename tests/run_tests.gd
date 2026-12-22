@@ -491,6 +491,7 @@ func test_raid_sim() -> void:
 	_test_base_layout()
 	_test_difficulty()
 	_test_fx()
+	_test_inventory_012()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -878,6 +879,50 @@ func _test_fx() -> void:
 
 
 ## 아키텍처 규칙(기획서 5.2)을 소스에서 직접 확인: 의존 방향, 순수 core, 데이터에 경로 없음, 오토로드는 조립 지점만
+## 0.12: 근접 전용 칸, 세이브 자동 이동, 3칸 교체 순서, 알아서 고르는 치료 버튼
+func _test_inventory_012() -> void:
+	check(Loadout.fits(db, "melee", "melee_pipe") and not Loadout.fits(db, "primary", "melee_pipe"), "근접 무기는 근접 칸에만")
+	check(not Loadout.fits(db, "melee", "pistol_p12") and Loadout.fits(db, "secondary", "pistol_p12"), "총은 근접 칸에 못 넣음")
+	var p := _profile_with(["melee_pipe"])
+	check(not Loadout.equip(p, db, "stash", 0, "primary").ok and Loadout.equip(p, db, "stash", 0, "melee").ok, "장착도 같은 규칙")
+	var acts: Array = HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "gear", "")
+	check(acts.filter(func(a): return a.method == "equip").map(func(a): return a.args[2]) == ["melee"], "근접 무기는 '근접 장착'만 제안")
+	# 근접 칸이 생기기 전 세이브: 주무기 칸의 쇠파이프 -> 근접 칸, 근접 칸이 이미 차 있으면 창고로
+	var old := {"version": 1, "equipment": {"primary": {"id": "melee_pipe", "qty": 1}, "secondary": {"id": "pistol_p12", "qty": 1}}}
+	var r := SaveCodec.decode(JSON.stringify(old), db)
+	check(r.ok and r.profile.equipment.melee.id == "melee_pipe" and r.profile.equipment.primary == null \
+			and r.profile.equipment.secondary.id == "pistol_p12" and r.warnings.is_empty(), "옛 세이브: 근접 무기를 근접 칸으로")
+	old.equipment.melee = {"id": "melee_pipe", "qty": 1}
+	r = SaveCodec.decode(JSON.stringify(old), db)
+	check(r.ok and r.profile.stash.size() == 1 and r.profile.stash[0].id == "melee_pipe", "맞는 빈 칸이 없으면 버리지 않고 창고로")
+	# 레이드 교체: 주무기 -> 보조 -> 근접 -> 주무기, 빈 칸은 건너뜀
+	var lo := _raid_loadout()
+	lo.equipment.melee = Inventory.new_stack(db.items, "melee_pipe", 1)
+	var sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	var order := [sim.player.slot]
+	for i in 2:
+		sim.tick(1.0 / 30.0, {"swap": true})
+		order.append(sim.player.slot)
+	check(order == ["primary", "melee", "primary"], "교체는 장착한 칸만 순서대로")
+	lo.equipment.secondary = Inventory.new_stack(db.items, "smg_v9", 1)
+	sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	order = [sim.player.slot]
+	for i in 3:
+		sim.tick(1.0 / 30.0, {"swap": true})
+		order.append(sim.player.slot)
+	check(order == ["primary", "secondary", "melee", "primary"], "세 칸 교체 순서")
+	# 치료 버튼: 모자란 체력을 채우는 가장 작은 것, 모두 모자라면 가장 큰 것
+	lo.backpack.append(Inventory.new_stack(db.items, "medkit", 1))
+	sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	check(sim._pick_heal() == "" and not sim.hud().can_heal, "체력이 가득하면 치료 버튼 꺼짐")
+	sim.player.hp = 90.0
+	check(sim._pick_heal() == "bandage" and sim.hud().heal_label == "붕대 2", "조금 다치면 붕대, 버튼에 이름·개수")
+	sim.player.hp = 55.0
+	check(sim._pick_heal() == "medkit", "붕대로 모자라면 구급 키트")
+	sim.player.hp = 10.0
+	check(sim._pick_heal() == "medkit", "모두 모자라면 가장 큰 것")
+
+
 func test_architecture() -> void:
 	var bad := []
 	for f in DirAccess.get_files_at("res://core"):

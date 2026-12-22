@@ -160,7 +160,7 @@ func _gear_page(profile: Dictionary) -> void:
 		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 12, Style.DIM))
 	var weight := Loadout.carry_weight(profile, db)
 	var limit := float(db.rules.base_carry_weight)
-	slots.add_child(Style.label("무게 %.1f / %.0fkg" % [weight, limit], 16, Style.NEGATIVE if weight > limit else Style.TEXT))
+	slots.add_child(Style.label(("⚠ 과적 · 느려짐  " if weight > limit else "") + "무게 %.1f / %.0fkg" % [weight, limit], 16, Style.NEGATIVE if weight > limit else Style.TEXT))
 
 	var mid := _column(4 * Style.CELL_SIZE + 3 * 6 + 16)
 	var bag := Style.section(mid, "배낭  %d / %d칸" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack")])

@@ -29,6 +29,7 @@
   "equipment_slots": {
     "primary": "weapon",
     "secondary": "weapon",
+    "melee": "weapon",
     "helmet": "helmet",
     "armor": "armor",
     "bag": "bag"

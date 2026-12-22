@@ -22,6 +22,7 @@ const ENEMY_RADIUS := 0.35
 const SEARCH_WAIT := 3.0
 const REPATH_SEC := 0.5
 const STEP_SEC := 0.5    # 달리는 발소리 간격
+const WEAPON_SLOTS := ["primary", "secondary", "melee"]  # 교체 순서
 
 var db: Dictionary
 var map_def: Dictionary
@@ -72,7 +73,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"slot": "", "mag": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
-	for slot in ["primary", "secondary"]:
+	for slot in WEAPON_SLOTS:
 		if loadout.equipment.get(slot) != null:
 			var ws: Dictionary = _weapon_def(slot).weapon
 			player.mag[slot] = 0 if _melee(ws) else _take_ammo(ws.ammo, int(ws.mag_size))
@@ -140,7 +141,8 @@ func hud() -> Dictionary:
 		"interact_index": crate,
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
-		"can_heal": _first_consumable() != "",
+		"can_heal": _pick_heal() != "",
+		"heal_label": _heal_label(),
 		"extract_vec": _center(near_extract) - player.pos,
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
@@ -209,7 +211,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		p.focus = maxf(0.0, p.focus - 2.0 * dt / float(ctl.focus_sec))
 
 	if input.get("swap", false) and p.mag.size() > 1:
-		p.slot = "secondary" if p.slot == "primary" else "primary"
+		var held: Array = p.mag.keys()  # 장착한 무기 칸만, WEAPON_SLOTS 순서
+		p.slot = held[(held.find(p.slot) + 1) % held.size()]
 		p.reload_left = 0.0
 		events.append({"type": "swap"})
 		w = _weapon_def(p.slot)
@@ -220,8 +223,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 			_remove_carried(p.heal_item, 1)
 			p.hp = minf(float(pr.hp), p.hp + float(db.items[p.heal_item].consumable.heal))
 			events.append({"type": "heal"})
-	elif input.get("heal", false) and _first_consumable() != "":
-		p.heal_item = _first_consumable()
+	elif input.get("heal", false) and _pick_heal() != "":
+		p.heal_item = _pick_heal()
 		p.heal_left = float(db.items[p.heal_item].consumable.use_sec)
 
 	if w:
@@ -736,8 +739,29 @@ func _remove_carried(id: String, n: int) -> void:
 			left -= k
 
 
-func _first_consumable() -> String:
+## 치료 버튼이 쓸 물건: 모자란 체력을 채우는 것 중 가장 작은 것, 모두 모자라면 가장 큰 것. 체력이 가득하면 ""
+## (퀵슬롯 없이 버튼 하나로 고르기: 모바일 조작 한계)
+func _pick_heal() -> String:
+	var need: float = float(rules.player.hp) - player.hp
+	if need <= 0.0:
+		return ""
+	var best := ""
+	var best_heal := 0.0
 	for s in loadout.backpack + loadout.pouch:
-		if db.items[s.id].category == "consumable":
-			return s.id
-	return ""
+		if not db.items[s.id].has("consumable"):
+			continue
+		var h := float(db.items[s.id].consumable.heal)
+		var covers: bool = h >= need
+		var best_covers: bool = best_heal >= need
+		if best == "" or (covers and (not best_covers or h < best_heal)) or (not covers and not best_covers and h > best_heal):
+			best = s.id
+			best_heal = h
+	return best
+
+
+## 치료 버튼 글자: 고른 물건의 짧은 이름과 들고 있는 개수 (없으면 "")
+func _heal_label() -> String:
+	var id := _pick_heal()
+	if id == "":
+		return ""
+	return "%s %d" % [db.items[id].short, Inventory.count(loadout.backpack, id) + Inventory.count(loadout.pouch, id)]

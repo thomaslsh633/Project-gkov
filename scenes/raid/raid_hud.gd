@@ -412,6 +412,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.fire.text = "공격" if s.melee else "사격"
 	_bag.text = "배낭 " + s.bag
 	_pads.heal.enabled = s.can_heal
+	_pads.heal.text = s.heal_label if s.can_heal else "치료"
 	_pads.interact.enabled = s.can_interact
 	_pads.roll.enabled = s.can_roll
 	if s.armed and not _was_armed and vibration:
