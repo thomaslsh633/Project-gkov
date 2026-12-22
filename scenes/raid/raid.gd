@@ -24,6 +24,7 @@ var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러�
 var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
+var _fog: MeshInstance3D  # 시야 밖을 어둡게 덮는 바닥 메시 (매 프레임 다시 만든다)
 var _state := {}         # 마지막 sim.hud()
 
 
@@ -75,6 +76,9 @@ func _process(dt: float) -> void:
 	for i in _crates.size():
 		if _crates[i] != null and sim.crates[i].items != null and sim.crates[i].items.is_empty():
 			_crates[i].visible = false
+	for i in _enemies.size():
+		_enemies[i].visible = sim.enemies[i].seen or sim.enemies[i].hp <= 0.0  # 시야 밖의 적은 그리지 않는다 (시체는 남김)
+	_update_fog()
 	var aim := sim.aim()
 	var target := _player.position + CAMERA_OFFSET
 	if aim.get("aiming", false):
@@ -99,9 +103,28 @@ func _process(dt: float) -> void:
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
 		var max_hp := float(sim.db.enemies[e.id].hp)
-		if e.hp > 0.0 and e.hp < max_hp:
+		if e.seen and e.hp < max_hp:
 			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": e.hp / max_hp})
 	hud.show_health_bars(bars)
+
+
+## 시야 경계에서 바깥 큰 원까지를 띠 모양 사각형으로 채운다. 경계가 플레이어 기준 별 모양이라 구멍 없이 덮인다.
+func _update_fog() -> void:
+	const FAR := 80.0
+	const Y := 0.03
+	var pts := sim.vision_polygon()
+	var c: Vector2 = sim.player.pos
+	var m: ImmediateMesh = _fog.mesh
+	m.clear_surfaces()
+	m.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in pts.size():
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[(i + 1) % pts.size()]
+		var fa: Vector2 = c + (a - c).normalized() * FAR
+		var fb: Vector2 = c + (b - c).normalized() * FAR
+		for v in [a, b, fb, a, fb, fa]:
+			m.surface_add_vertex(Vector3(v.x, Y, v.y))
+	m.surface_end()
 
 
 func _screen(p: Vector2) -> Vector2:
@@ -173,6 +196,13 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	zone.height = 0.02
 	for c in L.extracts:
 		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5))
+
+	_fog = MeshInstance3D.new()
+	_fog.mesh = ImmediateMesh.new()
+	var fog_mat := _mat(Color(0, 0, 0, 0.6), true)
+	fog_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fog.material_override = fog_mat
+	add_child(_fog)
 
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)

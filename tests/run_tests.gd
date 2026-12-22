@@ -461,6 +461,7 @@ func test_raid_sim() -> void:
 	check(load("res://scenes/raid/raid.gd").can_instantiate(), "레이드 화면 스크립트 컴파일")
 
 	_test_controls()
+	_test_vision()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -566,3 +567,53 @@ func _test_controls() -> void:
 	var r0: float = tap.hud().search_ratio
 	var seen := _run(tap, float(db.maps.factory.crate_search_sec) + 0.1)
 	check(r0 >= 0.0 and "opened" in seen, "한 번 눌러 수색 시작 → 끝나면 창")
+
+
+func _test_vision() -> void:
+	var vr: Dictionary = db.rules.vision
+	var L := _room_layout(40, 40)
+	for y in range(15, 25):
+		L.walls[y * 40 + 25] = 1  # 플레이어 오른쪽의 벽
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(20.5, 20.5)
+	sim.player.facing = Vector2.UP
+	var near := float(vr.near_radius)
+	check(sim.can_see(sim.player.pos + Vector2(0, -float(vr.range) + 0.5)), "시야각 안, 시야 거리 안은 보임")
+	check(not sim.can_see(sim.player.pos + Vector2(0, -float(vr.range) - 0.5)), "시야 거리 밖은 안 보임")
+	check(not sim.can_see(sim.player.pos + Vector2(0, near + 1.0)), "등 뒤(시야각 밖)는 안 보임")
+	check(sim.can_see(sim.player.pos + Vector2(0, near - 0.5)), "등 뒤라도 가까운 원 안은 보임")
+	sim.player.facing = Vector2.RIGHT
+	check(not sim.can_see(sim.player.pos + Vector2(8, 0)), "벽 뒤는 안 보임")
+	check(sim.can_see(sim.player.pos + Vector2(3, 0)), "벽 앞은 보임")
+
+	var poly: PackedVector2Array = sim.vision_polygon(36)
+	var ahead := 0.0
+	var behind := 99.0
+	for p in poly:
+		var to: Vector2 = p - sim.player.pos
+		if absf(to.angle_to(Vector2.RIGHT)) < 0.05:
+			ahead = maxf(ahead, to.length())
+		if absf(to.angle_to(Vector2.LEFT)) < 0.1:
+			behind = minf(behind, to.length())
+	check(poly.size() == 40, "시야 경계 = 광선 수 + 시야각 모서리 4개")
+	check(absf(ahead - 4.5) < 0.05, "앞쪽 광선은 벽 면에서 멈춤")
+	check(absf(behind - near) < 0.05, "뒤쪽 광선은 가까운 원까지")
+
+	# 시야 밖의 적은 seen = false
+	L.enemies = [{"cell": Vector2i(20, 35), "id": "scrapper"}]
+	var hidden = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	hidden.player.pos = Vector2(20.5, 20.5)
+	hidden.enemies[0].facing = Vector2.DOWN
+	hidden.enemies[0].wait_t = 99.0
+	hidden.tick(1.0 / 30.0, {"aim": Vector2.UP * 0.5})
+	check(not hidden.enemies[0].seen, "등 뒤 멀리 있는 적은 안 보임")
+	hidden.tick(1.0 / 30.0, {"aim": Vector2.DOWN * 0.5})
+	check(hidden.enemies[0].seen, "돌아보면 보임")
+
+	# 쏠 때마다 탄퍼짐이 순간적으로 벌어졌다 돌아온다
+	var k = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(24, 24))
+	var calm: float = k.aim().spread_deg
+	k.tick(1.0 / 30.0, {"aim": Vector2.RIGHT})
+	var kicked: float = k.aim().spread_deg
+	_run(k, 0.5)
+	check(kicked > calm * 1.5 and k.aim().spread_deg < kicked, "사격 반동으로 사격각이 커졌다 작아짐")

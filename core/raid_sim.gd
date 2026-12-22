@@ -64,7 +64,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	player = {
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
-		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "focus": 0.0,
+		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
@@ -78,7 +78,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		var def: Dictionary = db.enemies[e.id]
 		enemies.append({
 			"id": e.id, "pos": _center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
-			"hp": float(def.hp), "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
+			"hp": float(def.hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size),
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
@@ -99,6 +99,8 @@ func tick(dt: float, input: Dictionary) -> void:
 	for i in enemies.size():
 		if enemies[i].hp > 0.0:
 			_update_enemy(i, dt)
+	for e in enemies:
+		e.seen = e.hp > 0.0 and can_see(e.pos)
 	_update_extract(dt)
 	if player.hp <= 0.0:
 		_end("died")
@@ -143,6 +145,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	var p := player
 	var pr: Dictionary = rules.player
 	p.fire_cd = maxf(0.0, p.fire_cd - dt)
+	p.kick = maxf(0.0, p.kick - float(ctl.kick_decay) * dt)
 	p.stamina = minf(float(pr.stamina), p.stamina + float(pr.stamina_regen) * dt)
 	var move: Vector2 = input.get("move", Vector2.ZERO).limit_length(1.0)
 
@@ -235,6 +238,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 			p.fire_cd = Combat.fire_interval(ws)
 			_shoot(p.pos, p.facing, ws, _spread_mult(), -1)
 			p.focus = maxf(0.0, p.focus - float(ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
+			p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
 			_noise(p.pos)
 
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다. 이미 수색한 곳은 바로 연다.
@@ -258,9 +262,44 @@ func _update_player(dt: float, input: Dictionary) -> void:
 			p.search_t = 0.0
 
 
-## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아진다
+## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
 func _spread_mult() -> float:
-	return lerpf(float(ctl.move_spread_mult) if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
+	var base := lerpf(float(ctl.move_spread_mult) if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
+	return base * (1.0 + player.kick * float(ctl.kick_spread))
+
+
+# ---------- 시야 ----------
+
+## 가까운 원(near_radius) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽 뒤는 보이지 않는다.
+func can_see(pos: Vector2) -> bool:
+	var vr: Dictionary = rules.vision
+	var to: Vector2 = pos - player.pos
+	var d: float = to.length()
+	if d > float(vr.range):
+		return false
+	if d > float(vr.near_radius) and absf(player.facing.angle_to(to)) > deg_to_rad(float(vr.deg)) / 2.0:
+		return false
+	return Grid.line_of_sight(layout.walls, layout.size, player.pos, pos)
+
+
+## 보이는 영역의 경계: 플레이어에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
+## 시야각 경계 양쪽에 광선을 하나씩 더 쏴서 부채꼴 모서리를 또렷하게 한다.
+func vision_polygon(rays := 180) -> PackedVector2Array:
+	var vr: Dictionary = rules.vision
+	var half := deg_to_rad(float(vr.deg)) / 2.0
+	var base: float = player.facing.angle()
+	var angles := []
+	for i in rays:
+		angles.append(base - PI + TAU * i / rays)
+	for edge in [-half, half]:
+		angles.append_array([base + edge - 0.001, base + edge + 0.001])
+	angles.sort()
+	var pts := PackedVector2Array()
+	for a in angles:
+		var d := Vector2.from_angle(a)
+		var reach := float(vr.range) if absf(angle_difference(base, a)) <= half else float(vr.near_radius)
+		pts.append(player.pos + d * Grid.ray(layout.walls, layout.size, player.pos, d, reach))
+	return pts
 
 
 ## 조준 보정: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적

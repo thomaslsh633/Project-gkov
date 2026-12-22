@@ -14,11 +14,12 @@ const BLOCKS := {
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range"]
 const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead", "fire_on", "fire_off",
-	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus"]
+	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
+const VISION_KEYS := ["range", "deg", "near_radius"]
 const TRIGGERS := ["auto", "release"]  # 연사형: 밀면 발사 / 단발형: 밀었다가 떼면 발사
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 
@@ -116,6 +117,12 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		e.append("rules: controls는 0 <= move_dead < walk_zone < 1")
 	if ctl.has_all(["aim_dead", "fire_off", "fire_on"]) and not (0.0 <= float(ctl.aim_dead) and ctl.aim_dead < ctl.fire_off and ctl.fire_off < ctl.fire_on and ctl.fire_on <= 1.0):
 		e.append("rules: controls는 0 <= aim_dead < fire_off < fire_on <= 1")
+	var vis: Dictionary = rules.get("vision", {})
+	for k in VISION_KEYS:
+		if not vis.has(k):
+			e.append("rules: vision.%s 없음" % k)
+	if vis.has_all(VISION_KEYS) and not (0.0 < float(vis.near_radius) and vis.near_radius < vis.range and 0.0 < float(vis.deg) and vis.deg <= 360):
+		e.append("rules: vision은 0 < near_radius < range, 0 < deg <= 360")
 	for entry in rules.get("starter_kit", []):
 		_ref(e, items, "rules: starter_kit", entry.get("id"))
 	for slot in rules.get("equipment_slots", {}):

@@ -63,7 +63,7 @@ class Pad extends Control:
 
 
 ## 사격각: 탄퍼짐만큼 벌어진 반투명 부채꼴 하나. 멈춰 겨눌수록 좁아져 끝내 한 줄의 사격선이 된다.
-## 맞는 적이 있으면 진해진다. 조준 중이 아니면 그리지 않는다.
+## 면은 아주 옅게, 테두리 선은 조금 진하게. 맞는 적이 있으면 진해진다. 조준 중이 아니면 그리지 않는다.
 class AimView extends Control:
 	const LINE_PX := 3.0  # 끝 폭이 이보다 좁으면 선으로 그린다
 	var origin := Vector2.ZERO
@@ -73,11 +73,12 @@ class AimView extends Control:
 	var on_enemy := false
 
 	func _draw() -> void:
-		var a := 0.32 if on_enemy else 0.18
+		var edge := Color(1, 1, 1, 0.6 if on_enemy else 0.42)
 		if left.distance_to(right) < LINE_PX:
-			draw_line(origin, end, Color(1, 1, 1, a * 2.2), 2.0, true)
-		else:
-			draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, a))
+			draw_line(origin, end, edge, 2.0, true)
+			return
+		draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.12 if on_enemy else 0.07))
+		draw_polyline(PackedVector2Array([origin, left, right, origin]), edge, 1.5, true)
 
 
 ## 상호작용 표시: 대상 한가운데 작은 흰 원. 수색이 진행되면 차오르고 끝나면 꽉 찬 원
@@ -278,7 +279,7 @@ func _ready() -> void:
 	_pad("reload", "재장전", 40, at + Vector2(-175, 40))
 	_pad("roll", "구르기", 40, at + Vector2(-150, -95))
 	_pad("heal", "치료", 40, at + Vector2(-30, -175))
-	_pad("interact", "상호작용", 44, at + Vector2(-265, -45))
+	_pad("interact", "상호작용", 44, at + Vector2(70, -175))  # 치료 오른쪽 옆
 
 
 # ---------- 입력 ----------
