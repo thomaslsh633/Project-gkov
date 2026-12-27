@@ -8,6 +8,12 @@ extends RefCounted
 const OUTCOMES := ["extracted", "died", "abandoned"]
 
 
+## 다음 출격의 시간·날씨: 지역의 conditions를 출격 횟수대로 돌아가며 쓴다 (저장할 것 없이 출격 전에 보여 줄 수 있다)
+static func condition(db: Dictionary, map_id: String, raids: int) -> Dictionary:
+	var cycle: Array = db.maps[map_id].conditions
+	return db.conditions[cycle[raids % cycle.size()]]
+
+
 static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dictionary:
 	if profile.raid != null:
 		return {"ok": false, "profile": profile, "reason": "이미 레이드 중"}

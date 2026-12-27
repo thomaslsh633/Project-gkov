@@ -9,6 +9,7 @@ const RADIUS := 0.35
 const SEARCH_WAIT := 3.0
 const REPATH_SEC := 0.5
 const NEAR_SENSE := 2.0  # 이 안은 등 뒤라도 알아챈다
+const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
@@ -21,6 +22,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	var w: Dictionary = sim.db.items[def.weapon].weapon
 	var speed := float(def.move_speed)
 	e.fire_cd -= dt
+	e.say_t -= dt
 	e.repath_t -= dt
 	e.moving = false
 	if e.reload_left > 0.0:
@@ -30,8 +32,10 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 
 	var to: Vector2 = sim.player.pos - e.pos
 	var dist := to.length()
-	var seen := sees(sim, e, sim.player.pos)
+	var seen := sees(sim, e, sim.player.pos, NEAR_SENSE, sim.hide_mult())
 	if seen:
+		if e.state != "attack":
+			_say(e, "spot")
 		e.state = "attack"
 		e.last_known = sim.player.pos
 		e.aim_t += dt
@@ -57,35 +61,37 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				follow(sim, e, speed, dt)
 		"attack":
 			if not seen:
-				e.state = "search"
-				e.wait_t = SEARCH_WAIT
-				path_to(sim, e, e.last_known)
+				_say(e, "lost")
+				_investigate(sim, e, e.last_known)
 				return false
 			e.facing = to / maxf(dist, 0.001)
 			var keep := 1.5 if def.behavior == "rush" else float(w.range) * 0.6
-			if dist > keep:
+			# 낮은 엄폐물 뒤의 나는 보여도 못 맞힌다: 쏘지 않고 맞힐 수 있는 자리로 돌아온다
+			var clear := Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos, Grid.OVER_COVER)
+			if dist > keep or not clear:
 				if e.repath_t <= 0.0:
 					path_to(sim, e, sim.player.pos)
 				follow(sim, e, speed, dt)
 				e.facing = to / maxf(dist, 0.001)
-			if dist <= float(w.range) and e.aim_t >= float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
+			if clear and dist <= float(w.range) and e.aim_t >= float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
 					and e.reload_left <= 0.0 and e.fire_cd <= 0.0:
 				e.fire_cd = Combat.fire_interval(w)
 				e.mag -= 1
 				if e.mag <= 0:
 					e.reload_left = float(w.reload_sec)
+					_say(e, "reload")
 				return true
 	return false
 
 
-## 적이 그 자리를 볼 수 있는지: 시야 거리·시야각·벽. near 안은 시야각을 따지지 않는다
-static func sees(sim, e: Dictionary, at: Vector2, near := NEAR_SENSE) -> bool:
+## 적이 그 자리를 볼 수 있는지: 시야 거리(× range_mult)·시야각·벽·연막. near 안은 시야각을 따지지 않는다
+static func sees(sim, e: Dictionary, at: Vector2, near := NEAR_SENSE, range_mult := 1.0) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
 	var to: Vector2 = at - e.pos
 	var dist := to.length()
-	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) \
+	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) * range_mult \
 			and (dist < near or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
-			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at)
+			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at) and not sim.smoke_between(e.pos, at)
 
 
 ## 레이저가 닿은 자리(at)를 본 순찰 중인 적은 빛이 온 쪽으로 찾으러 온다
@@ -96,10 +102,18 @@ static func notice(sim, at: Vector2) -> void:
 
 
 static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
+	if e.state == "patrol":
+		_say(e, "hear")
 	e.state = "search"
 	e.last_known = at
 	e.wait_t = SEARCH_WAIT
 	path_to(sim, e, at)
+
+
+## 외침: 문구는 enemies.json의 callouts[kind]에서 화면이 고른다
+static func _say(e: Dictionary, kind: String) -> void:
+	e.say = kind
+	e.say_t = SAY_SEC
 
 
 static func path_to(sim, e: Dictionary, goal: Vector2) -> void:
@@ -126,5 +140,5 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing)):
+		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
 			_investigate(sim, e, at)

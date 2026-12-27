@@ -17,6 +17,8 @@
       { "id": "bandage", "weight": 14, "qty": [1, 2] },
       { "id": "tourniquet", "weight": 6, "qty": [1, 1] },
       { "id": "kit_weapon", "weight": 3, "qty": [1, 1] },
+      { "id": "throw_smoke", "weight": 4, "qty": [1, 1] },
+      { "id": "throw_lure", "weight": 4, "qty": [1, 1] },
       { "id": "melee_wrench", "weight": 2, "qty": [1, 1] }
     ] },
   { "id": "crate_rare", "rolls": [2, 3],
@@ -43,8 +45,30 @@
       { "id": "mod_comp", "weight": 2, "qty": [1, 1] },
       { "id": "mod_stock", "weight": 2, "qty": [1, 1] },
       { "id": "mod_laser", "weight": 1, "qty": [1, 1] },
+      { "id": "mod_light", "weight": 2, "qty": [1, 1] },
+      { "id": "throw_frag", "weight": 7, "qty": [1, 2] },
+      { "id": "key_office", "weight": 4, "qty": [1, 1] },
       { "id": "pistol_r44", "weight": 2, "qty": [1, 1] },
       { "id": "smg_k45", "weight": 1, "qty": [1, 1] },
       { "id": "melee_axe", "weight": 2, "qty": [1, 1] }
+    ] },
+  { "id": "crate_vault", "rolls": [2, 2],
+    "entries": [
+      { "id": "gold_scrap", "weight": 12, "qty": [1, 2] },
+      { "id": "gold_watch", "weight": 14, "qty": [1, 1] },
+      { "id": "old_camera", "weight": 12, "qty": [1, 1] },
+      { "id": "circuit_board", "weight": 12, "qty": [2, 3] },
+      { "id": "medkit_large", "weight": 8, "qty": [1, 1] },
+      { "id": "ammo_762_ap", "weight": 8, "qty": [15, 30] },
+      { "id": "ammo_556_ap", "weight": 8, "qty": [20, 40] },
+      { "id": "throw_frag", "weight": 8, "qty": [2, 3] },
+      { "id": "kit_armor", "weight": 6, "qty": [1, 2] },
+      { "id": "mod_2x", "weight": 5, "qty": [1, 1] },
+      { "id": "mod_silencer", "weight": 5, "qty": [1, 1] },
+      { "id": "mod_laser", "weight": 4, "qty": [1, 1] },
+      { "id": "helmet_heavy", "weight": 3, "qty": [1, 1] },
+      { "id": "vest_heavy", "weight": 2, "qty": [1, 1] },
+      { "id": "rifle_m7", "weight": 2, "qty": [1, 1] },
+      { "id": "dmr_l10", "weight": 1, "qty": [1, 1] }
     ] }
 ]

@@ -17,6 +17,8 @@ const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Hideout = preload("res://scenes/hideout/hideout.gd")
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
+const TouchControls = preload("res://scenes/ui/touch_controls.gd")
+const Throwables = preload("res://core/throwables.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
 const Title = preload("res://scenes/title/title.gd")
@@ -502,6 +504,8 @@ func test_raid_sim() -> void:
 	_test_combat_014b()
 	_test_base_015()
 	_test_items_016()
+	_test_tiles_017()
+	_test_raid_017()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1167,7 +1171,7 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false}
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -1441,3 +1445,201 @@ func _test_items_016() -> void:
 	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
 	check("pistol_p12: 'desc' 없음" in errs and "mod_dot: mod.slot" in errs and "kit_weapon: tool.repair" in errs \
 			and "rifle_t3: 점사" in errs and "medkit_large: 장착" in errs, "새 아이템 데이터 검사")
+
+
+func _set_cell(L: Dictionary, x: int, y: int, kind: int) -> void:
+	L.walls[y * L.size.x + x] = kind
+
+
+## 0.17 지도 칸: 낮은 엄폐물, 잠긴 문, 풀숲
+func _test_tiles_017() -> void:
+	var L := _room_layout(24, 24)
+	for y in range(8, 13):
+		_set_cell(L, 12, y, Grid.COVER)
+	check(Grid.line_of_sight(L.walls, L.size, Vector2(6, 10.5), Vector2(18, 10.5)), "엄폐물 너머가 보임")
+	check(not Grid.line_of_sight(L.walls, L.size, Vector2(6, 10.5), Vector2(18, 10.5), Grid.OVER_COVER), "먼 엄폐물에는 총알이 막힘")
+	check(Grid.line_of_sight(L.walls, L.size, Vector2(11.5, 10.5), Vector2(18, 10.5), Grid.OVER_COVER), "바로 앞 엄폐물은 넘겨 쏨")
+	check(Grid.is_wall(L.walls, L.size, Vector2i(12, 10)), "엄폐물은 걸어서 못 지나감")
+
+	# 총알: 엄폐물 뒤에 붙은 나는 쏠 수 있고 맞지 않는다. 적은 돌아온다
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(11.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
+	sim.enemies[0].hp = 1000.0
+	check(sim.aim().enemy == 0, "엄폐물 너머 적을 겨눔")
+	sim._shoot(sim.enemies[0].pos, Vector2.LEFT, db.items.dmr_l10.weapon, 0.0, 0)
+	_run(sim, 0.5)
+	check(sim.player.hp == 100.0, "멀리서 쏜 총알은 내 앞 엄폐물에 막힘")
+	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
+	sim.enemies[0].id = "target_dummy"  # 움직이지 않는 표적
+	sim._shoot(sim.player.pos, Vector2.RIGHT, db.items.dmr_l10.weapon, 0.0, -1)
+	var seen := _run(sim, 0.5)
+	check("enemy_hit" in seen, "내 총알은 엄폐물을 넘어 여러 tick 뒤에도 맞음")
+	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
+	seen = _run(sim, 1.0)
+	check(sim.enemies[0].state == "attack" and not "shot" in seen and sim.enemies[0].pos.distance_to(Vector2(18.5, 10.5)) > 1.0, "적은 엄폐물에 대고 쏘지 않고 돌아서 옴")
+	_run(sim, 6.0)
+	check(sim.player.hp < 100.0 or sim.outcome == "died", "돌아온 적은 쏜다")
+
+	# 풀숲: 가만히 있으면 적의 시야 거리가 절반
+	L = _room_layout(30, 30)
+	_set_cell(L, 5, 10, Grid.GRASS)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(5.5, 10.5)
+	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]  # 11m (약탈자 시야 16m)
+	sim.tick(1.0 / 30.0, {})
+	check(sim.enemies[0].state == "patrol" and sim.hud().status.begins_with("풀숲"), "풀숲에 가만히 있으면 11m 앞 적도 못 봄")
+	sim.tick(1.0 / 30.0, {"move": Vector2(0.4, 0.0)})
+	check(sim.enemies[0].state == "attack" and sim.enemies[0].say == "spot" and sim.enemies[0].say_t > 0.0, "움직이면 들키고 '발견'을 외침")
+
+	# 잠긴 문: 열쇠가 없으면 알림, 있으면 한 번 쓰고 열린다
+	L = _room_layout(20, 20)
+	for y in 20:
+		_set_cell(L, 10, y, Grid.WALL)
+	_set_cell(L, 10, 10, Grid.DOOR)
+	L.doors = [{"cell": Vector2i(10, 10), "key": "key_office"}]
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(9.4, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	check(sim.hud().can_interact and sim.hud().door == 0 and not sim.can_see(Vector2(14.5, 10.5)), "문 앞: 상호작용 켜짐, 너머는 안 보임")
+	sim.tick(1.0 / 30.0, {"interact": true})
+	check(sim.events.any(func(e): return e.type == "locked" and e.name == "사무실 열쇠") and not sim.doors[0].open, "열쇠가 없으면 필요한 열쇠를 알림")
+	sim.tick(1.0 / 30.0, {"interact": true})
+	check(not sim.events.any(func(e): return e.type == "locked"), "누르고 있어도 알림은 한 번")
+	sim.tick(1.0 / 30.0, {})
+	sim.loadout.pouch = [Inventory.new_stack(db.items, "key_office", 1)]
+	sim.tick(1.0 / 30.0, {"interact": true})
+	check(sim.doors[0].open and sim.loadout.pouch.is_empty() and sim.can_see(Vector2(14.5, 10.5)) and not sim.astar.is_point_solid(Vector2i(10, 10)), "열쇠를 쓰면 열리고 너머가 보이며 길이 됨")
+	_run(sim, 1.0, {"move": Vector2.RIGHT})
+	check(sim.player.pos.x > 11.0, "열린 문으로 지나감")
+
+	# 생성 지도: 잠긴 방 하나, 열쇠 없이는 못 들어가고, 안에 좋은 상자 둘, 적 없음, 엄폐물·풀숲 있음
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		var good: Array = m.crates.filter(func(c): return c.table == "crate_vault")
+		check(m.doors.size() == 1 and good.size() == 2 and Grid.at(m.walls, m.size, m.doors[0].cell) == Grid.DOOR, "시드 %d: 잠긴 방" % seed)
+		var closed: Dictionary = m.duplicate(true)
+		closed.walls[m.doors[0].cell.y * m.size.x + m.doors[0].cell.x] = Grid.WALL
+		closed.crates = good
+		check(not MapGen._all_reachable(closed), "시드 %d: 문을 열어야만 들어감" % seed)
+		check(m.walls.count(Grid.COVER) >= 10 and m.walls.count(Grid.GRASS) >= 30, "시드 %d: 엄폐물 %d칸, 풀숲 %d칸" % [seed, m.walls.count(Grid.COVER), m.walls.count(Grid.GRASS)])
+
+
+## 0.17 투척물, 시간·날씨, 적 외침, 취소
+func _test_raid_017() -> void:
+	var L := _room_layout(30, 30)
+	var lo := _raid_loadout()
+	lo.backpack.append(Inventory.new_stack(db.items, "throw_frag", 2))
+	var sim = RaidSim.new(db, "factory", lo, 1, L)
+	sim.player.pos = Vector2(5.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	check(sim.hud().throw_label == "수류탄 2" and Throwables.spot(sim).pos.is_equal_approx(Vector2(14.5, 10.5)), "투척 버튼 이름·개수, 떨어질 자리 9m 앞")
+	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.RIGHT), _idle_enemy(Vector2(14.5, 13.5), Vector2.RIGHT), _idle_enemy(Vector2(16.5, 8.5), Vector2.RIGHT)]
+	for e in sim.enemies:
+		e.hp = 500.0
+		e.hp_max = 500.0
+	_set_cell(sim.layout, 15, 9, Grid.COVER)  # 세 번째 적과 폭발 사이
+	sim.tick(1.0 / 60.0, {"throw": true})
+	check(Inventory.count(sim.loadout.backpack, "throw_frag") == 1 and sim.throws.size() == 1, "던지면 하나 줄어듦")
+	var seen := _run(sim, 1.5)
+	var hurt: Array = sim.enemies.map(func(e): return 500.0 - e.hp)
+	check("explosion" in seen and hurt[0] > 100.0 and hurt[1] > 30.0 and hurt[1] < hurt[0] * 0.6 and hurt[2] == 0.0, "폭발: 가까울수록 아프고 엄폐물 뒤는 안전 %s" % [hurt])
+	check(sim.player.hp == 100.0, "9m 밖의 나는 안 다침")
+	Throwables.explode(sim, sim.player.pos + Vector2(1, 0), db.items.throw_frag["throw"])
+	check(sim.player.hp < 60.0, "내 수류탄에 나도 다침")
+
+	# 벽 앞에서는 벽 앞에 떨어진다
+	sim.player.pos = Vector2(25.0, 10.5)
+	check(Throwables.spot(sim).pos.x < 29.0 and Throwables.spot(sim).pos.x > 28.0, "벽 너머로는 못 던짐")
+
+	# 연막: 나도 적도 못 본다. 바로 앞은 보인다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(5.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.smokes = [{"pos": Vector2(9.5, 10.5), "r": 2.0, "left": 5.0}]
+	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.LEFT)]
+	check(not sim.can_see(Vector2(14.5, 10.5)) and sim.can_see(Vector2(7.0, 10.5)) and sim._auto_target(20.0) == -1, "연막 뒤는 안 보이고 조준 보정도 안 됨")
+	sim.tick(1.0 / 30.0, {})
+	check(sim.enemies[0].state == "patrol", "적도 연막 너머의 나를 못 봄")
+	var reach := 0.0
+	for p in sim.vision_polygon():
+		if absf(p.y - 10.5) < 0.05 and p.x > 6.0:
+			reach = maxf(reach, p.x)
+	check(absf(reach - 7.5) < 0.05, "보이는 영역도 연막 앞에서 끊김 (%.2f)" % reach)
+	_run(sim, 5.1)
+	check(sim.smokes.is_empty() and sim.enemies[0].state == "attack", "연막이 걷히면 다시 봄")
+
+	# 소음 유인기: 순찰 중인 적이 떨어진 자리로 온다
+	lo = _raid_loadout()
+	lo.backpack.append(Inventory.new_stack(db.items, "throw_lure", 1))
+	sim = RaidSim.new(db, "factory", lo, 1, L)
+	sim.player.pos = Vector2(3.5, 3.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.RIGHT)]
+	sim.tick(1.0 / 60.0, {"throw": true})
+	seen = _run(sim, 1.0)
+	check("beep" in seen and sim.enemies[0].state == "search" and sim.enemies[0].last_known.distance_to(Vector2(12.5, 3.5)) < 0.1 and sim.enemies[0].say == "hear", "유인기 소리를 듣고 찾아옴")
+	sim.enemies = []
+	seen = _run(sim, 9.0)
+	check(seen.count("beep") == 7 and sim.throws.is_empty(), "유인기는 8초 동안만 울림")
+
+	# 시간·날씨: 출격 횟수대로 차례로, 시야와 소리에 곱해진다
+	var names: Array = [0, 1, 2, 3, 4].map(func(n): return RaidRules.condition(db, "factory", n).id)
+	check(names == ["day", "rain", "night", "fog", "day"], "시간·날씨는 출격마다 차례로 %s" % [names])
+	var night: Dictionary = db.conditions.night
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, "normal", night)
+	sim.player.pos = Vector2(5.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
+	sim.tick(1.0 / 30.0, {})
+	check(sim.can_see(Vector2(18.5, 10.5)) and not sim.can_see(Vector2(20.5, 10.5)) and sim.enemies[0].state == "patrol", "밤: 내 시야 14m, 11m 앞 적도 나를 못 봄")
+	sim = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_light"}), 1, L, "normal", night)
+	sim.player.pos = Vector2(5.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
+	sim.tick(1.0 / 30.0, {})
+	check(sim.can_see(Vector2(24.5, 10.5)) and sim.enemies[0].state == "attack", "손전등: 멀리 보이지만 들킴")
+	for id in ["day", "rain"]:
+		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, "normal", db.conditions[id])
+		sim.enemies = [_idle_enemy(Vector2(12.5, 20.5), Vector2.DOWN)]
+		sim.player.pos = Vector2(12.5, 10.5)  # 10m (약탈자 청각 12m)
+		sim.tick(1.0 / 30.0, {"fire": true})
+		check(sim.enemies[0].state == ("search" if id == "day" else "patrol"), "%s: 10m 밖 총소리" % db.conditions[id].name)
+
+	# 취소 버튼: 치료와 재장전을 멈춘다 (약과 탄은 그대로)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.hp = 50.0
+	sim.tick(1.0 / 30.0, {"heal": true})
+	check(sim.hud().progress.get("cancel", false), "치료 중에는 취소할 수 있음")
+	sim.tick(1.0 / 30.0, {"cancel": true})
+	_run(sim, 2.5)
+	check(sim.player.hp == 50.0 and Inventory.count(sim.loadout.backpack, "bandage") == 2, "취소하면 회복도 소모도 없음")
+	sim.player.mag.primary = 3
+	sim.tick(1.0 / 30.0, {"reload": true})
+	sim.tick(1.0 / 30.0, {"cancel": true})
+	_run(sim, 2.0)
+	check(sim.player.mag.primary == 3 and sim.player.reload_left == 0.0, "재장전 취소")
+
+	var pad = TouchControls.Pad.new("투척", 40.0)  # 투척 버튼: 뗀 순간 한 번
+	pad.set_held(true)
+	check(pad.take_edge() and not pad.take_drop(), "누르는 동안은 던지지 않음")
+	pad.set_held(false)
+	check(pad.take_drop() and not pad.take_drop(), "떼면 한 번만 던짐")
+	pad.visible = false
+	check(not pad.hit(pad.size / 2.0), "숨은 버튼은 눌리지 않음")
+	pad.free()
+
+	var bad: Dictionary = db.duplicate(true)
+	bad.items.throw_smoke["throw"].erase("sec")
+	bad.items.throw_frag["throw"].kind = "nuke"
+	bad.conditions.fog.enemy_vision = 1.5
+	bad.maps.factory.conditions = ["snow"]
+	bad.maps.factory.vault.key = "gold_watch"
+	bad.enemies.scrapper.callouts.spot = []
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	for want in ["throw_smoke: throw.sec", "throw_frag: throw.kind", "conditions/fog: enemy_vision", "conditions 'snow'", "vault.key", "callouts.spot"]:
+		check(want in errs, "검증기: " + want)
+

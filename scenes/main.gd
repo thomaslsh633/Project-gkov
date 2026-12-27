@@ -12,6 +12,7 @@ const Raid = preload("res://scenes/raid/raid.gd")
 const Base = preload("res://scenes/base/base.gd")
 const LoadingScreen = preload("res://scenes/ui/loading_screen.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
 const RangeLayout = preload("res://core/range_layout.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
@@ -126,7 +127,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		_hideout.hide()
 		_base.queue_free()
 		add_child(raid)
-		raid.start(_db, map_id, loadout, _skin, randi(), Game.settings))
+		raid.start(_db, map_id, loadout, _skin, randi(), Game.settings, {}, RaidRules.condition(_db, map_id, int(Game.profile.stats.raids))))
 	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
 		var stats := {
 			"map": _db.maps[map_id].name,

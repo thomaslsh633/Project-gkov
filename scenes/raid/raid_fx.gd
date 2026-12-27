@@ -1,5 +1,5 @@
-## 레이드 3D 연출: 예광, 총구 화염, 맞은 자리 파편, 바닥 자국.
-## RaidSim의 bullets와 events를 읽어 그리기만 한다. 규칙을 모르고 sim을 바꾸지 않는다.
+## 레이드 3D 연출: 예광, 총구 화염, 맞은 자리 파편, 바닥 자국, 근접 궤적, 투척물, 폭발, 연막, 비와 폭풍.
+## RaidSim의 bullets·throws·smokes와 events를 읽어 그리기만 한다. 규칙을 모르고 sim을 바꾸지 않는다.
 ## 연출 난수는 자기 것(_rng)을 쓴다: sim.rng를 쓰면 같은 시드의 판이 달라진다.
 ## 색은 월드 연출에만 쓴다 (UI는 무채색 원칙 그대로). 노드는 모두 풀에서 재사용하고 매 프레임 만들지 않는다.
 extends Node3D
@@ -9,7 +9,10 @@ const TRACER_ENEMY := Color(1.0, 0.55, 0.3)    # 적 총알: 주황, 더 짧게
 const FLASH := Color(1.0, 0.85, 0.5)
 const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
-const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지
+const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
+const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
+const SMOKE := Color(0.75, 0.75, 0.73)
+const RAIN := Color(0.7, 0.76, 0.82)
 
 const HEIGHT := 1.2        # 총구·궤적 높이 (raid.gd AIM_HEIGHT와 같다)
 const MUZZLE := 0.75       # 몸 중심에서 총구 끝까지 (보이는 위치만. 총알은 몸 중심에서 나간다). 더 짧으면 팔·총에 가린다
@@ -21,6 +24,11 @@ const BURSTS := 12
 const SPLATS := 48
 const SPLATS_LOW := 16
 const SPLAT_Y := 0.015     # 시야 안개 판(0.03) 아래: 시야 밖에서는 같이 어두워진다
+const SWING_SEC := 0.12    # 근접 궤적이 보이는 시간
+const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
+const MAX_THROWS := 8
+const MAX_SMOKES := 4
+const PUFFS := 16          # 연막 하나를 이루는 블록 수
 const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려 셰이더를 미리 컴파일한다
 
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
@@ -36,6 +44,18 @@ var _next_burst := 0
 var _next_flash := 0
 var _next_splat := 0
 var _warm := 0
+var _swing: MeshInstance3D
+var _swing_t := 0.0
+var _swing_key := Vector2.ZERO  # 만들어 둔 궤적 메시의 (각도, 거리)
+var _pulses: Array[MeshInstance3D] = []
+var _pulse_t: Array[float] = []
+var _pulse_r: Array[float] = []
+var _next_pulse := 0
+var _throws: MultiMeshInstance3D
+var _smokes: MultiMeshInstance3D
+var _weather: CPUParticles3D
+var _storm := false
+var _clock := 0.0
 
 
 func setup(p_low: bool) -> void:
@@ -91,6 +111,33 @@ func setup(p_low: bool) -> void:
 		_light.visible = false
 		add_child(_light)
 
+	_swing = MeshInstance3D.new()
+	var swing_mat: StandardMaterial3D = glow.duplicate()
+	swing_mat.vertex_color_use_as_albedo = false
+	swing_mat.albedo_color = Color(0.22, 0.22, 0.22)
+	swing_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_swing.material_override = swing_mat
+	_swing.visible = false
+	add_child(_swing)
+	var disc := PlaneMesh.new()
+	disc.size = Vector2(2, 2)  # 반지름 1: 퍼지는 크기만큼 늘린다
+	for i in 4:
+		var p := MeshInstance3D.new()
+		p.mesh = disc
+		p.material_override = flash_mat
+		p.visible = false
+		add_child(p)
+		_pulses.append(p)
+		_pulse_t.append(0.0)
+		_pulse_r.append(1.0)
+	var solid := StandardMaterial3D.new()
+	solid.albedo_color = Color(0.9, 0.9, 0.9)
+	_throws = _cubes(0.2, MAX_THROWS, solid)
+	var puff := StandardMaterial3D.new()
+	puff.albedo_color = Color(SMOKE, 0.42)
+	puff.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smokes = _cubes(1.0, MAX_SMOKES * PUFFS, puff)
+
 	var chip_mat := StandardMaterial3D.new()  # 입자 색은 이미터의 color로 바꾼다
 	chip_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	chip_mat.vertex_color_use_as_albedo = true
@@ -129,6 +176,61 @@ func setup(p_low: bool) -> void:
 		_splats.append(s)
 
 
+func _cubes(edge: float, count: int, mat: Material) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * edge
+	mm.mesh = box
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.custom_aabb = AABB(Vector3(-500, -5, -500), Vector3(1000, 20, 1000))  # 매 프레임 움직이므로 화면 밖으로 잘못 잘리지 않게
+	add_child(mi)
+	return mi
+
+
+## 비: 레이드 내내 / 폭풍: 남은 시간이 거의 없을 때 옆으로 몰아치는 모래. 플레이어 위에서 떨어진다
+func setup_weather(rain: bool) -> void:
+	_weather = CPUParticles3D.new()
+	_weather.amount = 45 if low else 90
+	_weather.lifetime = 0.55
+	_weather.local_coords = false
+	_weather.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_weather.emission_box_extents = Vector3(17, 1, 12)
+	_weather.gravity = Vector3.ZERO
+	_weather.spread = 2.0
+	_weather.particle_flag_align_y = true
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.025, 0.8, 0.025)
+	_weather.mesh = streak
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	_weather.material_override = mat
+	_blow(Vector3(0.18, -1.0, 0.1), 21.0, Color(RAIN, 0.4))
+	_weather.emitting = rain
+	add_child(_weather)
+
+
+func _blow(dir: Vector3, speed: float, color: Color) -> void:
+	_weather.direction = dir
+	_weather.initial_velocity_min = speed
+	_weather.initial_velocity_max = speed * 1.15
+	_weather.color = color
+
+
+func follow_weather(at: Vector2, storm: bool) -> void:
+	_weather.position = Vector3(at.x - (6.0 if storm else 1.5), 9.0 if not storm else 4.0, at.y - 1.0)
+	if storm and not _storm:
+		_storm = true
+		_blow(Vector3(1.0, -0.35, 0.15), 30.0, Color(DUST, 0.55))
+		_weather.emitting = true
+
+
 ## 로딩창 뒤에서 모든 연출을 바닥 아래(보이지 않는 곳)에 한 번 그린다. 첫 발에서 끊기지 않게 한다.
 func prewarm(at: Vector2) -> void:
 	var under := Vector3(at.x, -1.0, at.y)
@@ -146,6 +248,11 @@ func prewarm(at: Vector2) -> void:
 	_bursts[0].restart()
 	_splats[0].position = under
 	_splats[0].visible = true
+	_pulse(at, 0.1)
+	_pulses[0].position = under
+	for m in [_throws, _smokes]:
+		m.multimesh.set_instance_transform(0, Transform3D(Basis(), under))
+		m.multimesh.visible_instance_count = 1
 
 
 ## 이번 tick의 사건을 연출로. can_see: 지도 좌표 -> bool (시야 밖의 적 연출은 그리지 않는다)
@@ -164,6 +271,19 @@ func consume(events: Array, sim) -> void:
 				_splat(sim.enemies[e.index].pos, Vector2.ZERO, 0.9)
 			"player_hit":
 				_splat(sim.player.pos, e.dir, 0.4)
+			"swing":
+				_show_swing(e.from, e.dir, e.arc, e.reach)
+			"explosion":
+				_pulse(e.at, e.radius)
+				for k in 4:
+					_burst(e.at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.2, 1.0), Vector2.ZERO, "ground")
+				if _light:
+					_light.position = Vector3(e.at.x, 1.5, e.at.y)
+					_light.omni_range = float(e.radius) * 2.0
+					_light.visible = true
+					_light_t = PULSE_SEC
+			"beep":
+				_pulse(e.at, 1.0)
 
 
 ## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다)
@@ -190,8 +310,48 @@ func draw_bullets(bullets: Array, can_see: Callable) -> void:
 	mm.visible_instance_count = n
 
 
+## 던진 물건: 포물선으로 날아가 바닥에 놓인다
+func draw_throws(throws: Array) -> void:
+	if _warm > 0:
+		return
+	var n := mini(throws.size(), MAX_THROWS)
+	for i in n:
+		var g: Dictionary = throws[i]
+		var x: float = 1.0 if g.dist <= 0.0 else 1.0 - g.left / g.dist
+		var y := 0.12 + (1.0 - x) * 1.0 + 4.0 * 1.3 * x * (1.0 - x)
+		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), x * 9.0), Vector3(g.pos.x, y, g.pos.y)))
+	_throws.multimesh.visible_instance_count = n
+
+
+## 연막: 천천히 부풀었다 가라앉는 반투명 블록 뭉치. 끝나기 전에 줄어든다
+func draw_smokes(smokes: Array) -> void:
+	if _warm > 0:
+		return
+	var n := 0
+	for s in smokes.slice(0, MAX_SMOKES):
+		var k := clampf(s.left / 1.5, 0.0, 1.0)
+		for j in PUFFS:
+			var p: Vector2 = s.pos + Vector2.from_angle(j * 2.4) * s.r * 0.85 * sqrt((j + 0.5) / PUFFS)
+			var size: float = s.r * 0.6 * k * (0.85 + 0.15 * sin(_clock * 1.3 + j * 1.7))
+			_smokes.multimesh.set_instance_transform(n, Transform3D(Basis(Vector3.UP, j * 0.7 + _clock * 0.15).scaled(Vector3.ONE * size),
+					Vector3(p.x, 0.6 + 0.35 * sin(_clock * 0.8 + j), p.y)))
+			n += 1
+	_smokes.multimesh.visible_instance_count = n
+
+
 ## 시간이 다 된 다음 프레임에 끈다: 프레임이 느려(30fps 이하) dt가 FLASH_SEC보다 커도 적어도 한 번은 그려진다
 func _process(dt: float) -> void:
+	_clock += dt
+	if _swing_t > 0.0:
+		_swing_t -= dt
+	elif _swing.visible:
+		_swing.visible = false
+	for i in _pulses.size():
+		if _pulse_t[i] > 0.0:
+			_pulse_t[i] -= dt
+			_pulses[i].scale = Vector3.ONE * _pulse_r[i] * lerpf(1.0, 0.35, maxf(0.0, _pulse_t[i]) / PULSE_SEC)
+		elif _pulses[i].visible:
+			_pulses[i].visible = false
 	for i in _flashes.size():
 		if _flash_t[i] > 0.0:
 			_flash_t[i] -= dt
@@ -213,9 +373,36 @@ func _flash(from: Vector2, dir: Vector2, mine: bool) -> void:
 	f.basis = Basis(Vector3.UP, atan2(dir.x, dir.y)).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.2))  # 긴 쪽(z)을 총 방향으로
 	f.visible = true
 	if _light and mine:
+		_light.omni_range = 3.0
 		_light.position = f.position + Vector3(0, 0.3, 0)
 		_light.visible = true
 		_light_t = FLASH_SEC
+
+
+## 바닥에 퍼지는 빛 (폭발, 유인기)
+func _pulse(at: Vector2, radius: float) -> void:
+	_pulses[_next_pulse].position = Vector3(at.x, 0.25, at.y)
+	_pulses[_next_pulse].visible = true
+	_pulse_t[_next_pulse] = PULSE_SEC
+	_pulse_r[_next_pulse] = radius
+	_next_pulse = (_next_pulse + 1) % _pulses.size()
+
+
+## 근접 궤적: 실제로 때리는 부채꼴 그대로
+func _show_swing(from: Vector2, dir: Vector2, arc: float, reach: float) -> void:
+	if _swing_key != Vector2(arc, reach):
+		_swing_key = Vector2(arc, reach)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in 12:
+			for a in [null, i, i + 1]:
+				var v := Vector3.ZERO if a == null else Vector3(0, 0, reach).rotated(Vector3.UP, deg_to_rad(arc) * (a / 12.0 - 0.5))
+				st.add_vertex(v)
+		_swing.mesh = st.commit()
+	_swing.position = Vector3(from.x, 0.9, from.y)
+	_swing.rotation.y = atan2(dir.x, dir.y)
+	_swing.visible = true
+	_swing_t = SWING_SEC
 
 
 func _burst(at: Vector2, dir: Vector2, surface: String) -> void:

@@ -47,8 +47,8 @@ fi
 
 echo "== 리소스 가져오기 + 테스트"
 "$GODOT" --headless --path "$ROOT" --import >/dev/null 2>&1 || true
-"$GODOT" --headless --path "$ROOT" --script res://tests/run_tests.gd 2>&1 | grep -E "검사|실패"
-"$GODOT" --headless --path "$ROOT" --script res://tests/run_tests.gd >/dev/null 2>&1 || { echo "테스트 실패: 빌드 중단"; exit 1; }
+log="$("$GODOT" --headless --path "$ROOT" --script res://tests/run_tests.gd 2>&1)" || { echo "$log" | grep -E "검사|실패|ERROR"; echo "테스트 실패: 빌드 중단"; exit 1; }
+echo "$log" | grep "검사"
 
 echo "== APK 내보내기"
 export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$KEYSTORE"

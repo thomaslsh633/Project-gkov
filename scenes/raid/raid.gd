@@ -10,8 +10,11 @@ const BlockCharacter = preload("res://scenes/actors/block_character.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
+const Grid = preload("res://core/grid.gd")
+const Throwables = preload("res://core/throwables.gd")
 
 const WALL_HEIGHT := 2.0
+const COVER_HEIGHT := 1.0  # 낮은 엄폐물: 총구 높이보다 낮게
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_FOV := 48.0
 const FOG_MASK_PX := Vector2i(256, 256)  # 시야 mask 해상도 (지도 전체)
@@ -34,6 +37,9 @@ var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
 var _opts := {}                  # 설정: vibration, screen_shake, damage_numbers, fx_low
+var _doors: Array = []           # sim.doors와 같은 순서
+var _throw_mark: MeshInstance3D  # 던질 자리와 범위
+var _lamp: SpotLight3D           # 손전등
 var _shake_t := 0.0
 var _buzz_t := 0.0
 
@@ -53,12 +59,14 @@ var _state := {}         # 마지막 sim.hud()
 
 ## settings: 전역 설정 사전 (difficulty, vibration, screen_shake, damage_numbers, fx_low). 빠진 키는 기본값
 ## layout을 주면 지도를 만들지 않고 그 배치를 쓴다 (사격장: 배치에 "map" 정의가 딸려 오고 결과는 정산하지 않는다)
-func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}, layout := {}) -> void:
+## condition: 시간·날씨 (data/conditions.json의 한 항목). 비우면 맑은 낮
+func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}, layout := {}, condition := {}) -> void:
 	_opts = settings
-	sim = RaidSim.new(db, map_id, loadout, seed, layout, settings.get("difficulty", "normal"))
+	sim = RaidSim.new(db, map_id, loadout, seed, layout, settings.get("difficulty", "normal"), condition)
 	hud = RaidHud.new()
 	hud.db = db
 	hud.practice = layout.has("map")
+	hud.condition = condition.get("name", "")
 	hud.vibration = settings.get("vibration", true)
 	hud.damage_numbers = settings.get("damage_numbers", true)
 	add_child(hud)
@@ -96,9 +104,12 @@ func _physics_process(dt: float) -> void:
 				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
 			"player_hit":
 				hud.fx.hurt(-e.dir)
-				if _opts.get("screen_shake", true):
-					_shake_t = SHAKE_SEC
+				_shake()
 				_buzz(40)
+			"explosion":
+				if e.at.distance_to(sim.player.pos) < e.radius * 3.0:
+					_shake()
+					_buzz(60)
 			"shot":
 				if e.by == -1 and _buzz_t <= 0.0:
 					_buzz(15)
@@ -142,25 +153,42 @@ func _process(dt: float) -> void:
 			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
 			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
+	for k in _doors.size():
+		_doors[k].visible = not sim.doors[k].open
+	_lamp.visible = sim.lit() and not _opts.get("fx_low", false)
+	var spot := Throwables.spot(sim) if hud.throwing() else {}
+	for g in sim.throws:  # 던진 수류탄은 터질 때까지 범위를 보여 준다 (물러설 수 있게)
+		if sim.db.items[g.id]["throw"].kind == "frag":
+			spot = {"pos": g.pos + g.dir * g.left, "radius": float(sim.db.items[g.id]["throw"].radius)}
+	_throw_mark.visible = not spot.is_empty()
+	if not spot.is_empty():
+		_throw_mark.position = Vector3(spot.pos.x, 0.04, spot.pos.y)
+		_throw_mark.scale = Vector3(spot.radius, 1.0, spot.radius)
 	var i: int = _state.get("interact_index", -1)
-	if i >= 0 and i < sim.crates.size():
+	if _state.get("door", -1) >= 0:
+		hud.show_ring(_cam.unproject_position(_doors[_state.door].position), -1.0)
+	elif i >= 0 and i < sim.crates.size():
 		var c: Dictionary = sim.crates[i]
 		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
 		hud.show_ring(_cam.unproject_position(center), _state.search_ratio)
 	else:
 		hud.show_ring(null, -1.0)
 	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
-	var bars := [{"pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	var bars := [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
 		if not e.seen:
 			continue
 		var mark: String = "reload" if e.reload_left > 0.0 else {"search": "?", "attack": "!"}.get(e.state, "")
-		if e.hp < e.hp_max or mark != "":
-			bars.append({"pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
-				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark})
+		var lines: Array = sim.db.enemies[e.id].get("callouts", {}).get(e.say, []) if e.say_t > 0.0 else []
+		if e.hp < e.hp_max or mark != "" or not lines.is_empty():
+			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
+				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
 	_fx.draw_bullets(sim.bullets, sim.can_see)
+	_fx.draw_throws(sim.throws)
+	_fx.draw_smokes(sim.smokes)
+	_fx.follow_weather(sim.player.pos, not hud.practice and sim.time_left <= RaidHud.STORM_SEC)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
@@ -171,6 +199,9 @@ func _process(dt: float) -> void:
 			if not view.has_point(p):
 				away.append(p)
 	hud.fx.set_attackers(away)
+	var exit: Vector2 = _state.get("extract_vec", Vector2.ZERO)
+	var exit_seen := exit.length() < 30.0 and view.has_point(_screen(sim.player.pos + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
+	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized(), ("출구 %dm" if hud.practice else "탈출 %dm") % int(exit.length()))
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
@@ -210,15 +241,17 @@ func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:
 
 func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var L: Dictionary = sim.layout
+	var light: float = sim.cond.get("light", 1.0)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color(0.05, 0.05, 0.05)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.5, 0.5, 0.5)
+	env.environment.ambient_light_color = Color(0.5, 0.5, 0.5) * light
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-60, 30, 0)
+	sun.light_energy = light
 	add_child(sun)
 	_cam = Camera3D.new()
 	_cam.fov = CAMERA_FOV
@@ -229,30 +262,22 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	floor_mesh.size = Vector2(L.size)
 	_add_mesh(floor_mesh, _mat(Color(0.32, 0.32, 0.32)), Vector3(L.size.x / 2.0, 0, L.size.y / 2.0))
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var box := BoxMesh.new()
-	box.size = Vector3(1, WALL_HEIGHT, 1)
-	mm.mesh = box
-	var cells := []
-	for y in L.size.y:
-		for x in L.size.x:
-			if L.walls[y * L.size.x + x] == 1:
-				cells.append(Vector3(x + 0.5, WALL_HEIGHT / 2.0, y + 0.5))
-	mm.instance_count = cells.size()
-	for i in cells.size():
-		mm.set_instance_transform(i, Transform3D(Basis(), cells[i]))
-	var walls := MultiMeshInstance3D.new()
-	walls.multimesh = mm
-	walls.material_override = _mat(Color(0.6, 0.6, 0.6))
-	add_child(walls)
+	_blocks(Grid.WALL, WALL_HEIGHT, Color(0.6, 0.6, 0.6))
+	_blocks(Grid.COVER, COVER_HEIGHT, Color(0.48, 0.48, 0.48))
+	_grass()
+	var door := BoxMesh.new()
+	door.size = Vector3(1, WALL_HEIGHT * 0.85, 1)
+	for d in sim.doors:
+		var mi := _add_mesh(door, _mat(Color(0.3, 0.3, 0.3)), Vector3(d.cell.x + 0.5, door.size.y / 2.0, d.cell.y + 0.5))
+		_sign(mi, "잠김", 1.4)
+		_doors.append(mi)
 
 	var zone := CylinderMesh.new()
 	zone.top_radius = float(db.rules.extract_radius)
 	zone.bottom_radius = zone.top_radius
 	zone.height = 0.02
 	for c in L.extracts:
-		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5))
+		_sign(_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5)), "출구" if hud.practice else "탈출", 0.6)
 
 	var mask := SubViewport.new()
 	mask.size = FOG_MASK_PX
@@ -277,19 +302,88 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_fx = RaidFx.new()
 	add_child(_fx)
 	_fx.setup(_opts.get("fx_low", false))
+	_fx.setup_weather(sim.cond.get("rain", false))
 	_fx.prewarm(sim.player.pos)
 	var crate := BoxMesh.new()
 	crate.size = Vector3(0.7, 0.7, 0.7)
 	for c in sim.crates:
 		_crates.append(_add_mesh(crate, _mat(Color(0.8, 0.8, 0.8)), Vector3(c.pos.x, 0.35, c.pos.y)))
 
+	var mark := CylinderMesh.new()
+	mark.top_radius = 1.0
+	mark.bottom_radius = 1.0
+	mark.height = 0.02
+	_throw_mark = _add_mesh(mark, _mat(Color(1, 1, 1, 0.16), true), Vector3.ZERO)
+	_throw_mark.visible = false
+
 	_player = _character(db.rig, player_skin)
+	_lamp = SpotLight3D.new()  # 모델 앞면(+Z)을 비춘다. 손 높이에서는 바닥에 거의 안 비쳐서 머리 위로 올렸다
+	_lamp.rotation = Vector3(-0.24, PI, 0)
+	_lamp.position = Vector3(0, 2.6, 0)
+	_lamp.spot_range = 24.0
+	_lamp.spot_angle = 36.0
+	_lamp.light_energy = 9.0
+	_lamp.visible = false
+	_player.add_child(_lamp)
 	var skins := {}
 	for e in sim.enemies:
 		var skin: String = db.enemies[e.id].skin
 		if not skins.has(skin):
 			skins[skin] = load(DataRegistry.SKIN_PATH % skin)
 		_enemies.append(_character(db.rig, skins[skin]))
+
+
+## 같은 종류의 칸을 블록 묶음 하나로 (그리기 1번)
+func _blocks(kind: int, height: float, color: Color) -> void:
+	var at := []
+	for i in sim.layout.walls.size():
+		if sim.layout.walls[i] == kind:
+			at.append(Transform3D(Basis(), Vector3(i % sim.layout.size.x + 0.5, height / 2.0, i / sim.layout.size.x + 0.5)))
+	var box := BoxMesh.new()
+	box.size = Vector3(1, height, 1)
+	_many(box, at, _mat(color))
+
+
+## 풀숲: 칸마다 어두운 바닥 한 장과 키가 다른 블록 풀 9포기. 자리는 칸 번호로 정해져 늘 같다
+func _grass() -> void:
+	var beds := []
+	var at := []
+	for i in sim.layout.walls.size():
+		if sim.layout.walls[i] == Grid.GRASS:
+			var c := Vector2(i % sim.layout.size.x, i / sim.layout.size.x)
+			beds.append(Transform3D(Basis.from_scale(Vector3(1, 0.05, 1)), Vector3(c.x + 0.5, 0.025, c.y + 0.5)))
+			for k in 9:
+				var h := hash(Vector2i(i, k))
+				var p := c + Vector2(h % 7 + 0.5, h / 7 % 7 + 0.5) / 7.0
+				var tall := 0.25 + 0.1 * (h / 49 % 5)
+				at.append(Transform3D(Basis.from_scale(Vector3(0.18, tall, 0.18)), Vector3(p.x, tall / 2.0, p.y)))
+	_many(BoxMesh.new(), beds, _mat(RaidFx.GRASS.darkened(0.45)))
+	_many(BoxMesh.new(), at, _mat(RaidFx.GRASS))
+
+
+## 세계 이름표 (문, 탈출 지점)
+func _sign(parent: Node3D, text: String, y: float) -> void:
+	var name := Label3D.new()
+	name.text = text
+	name.font_size = 48
+	name.pixel_size = 0.008
+	name.outline_size = 10
+	name.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name.position.y = y
+	parent.add_child(name)
+
+
+func _many(mesh: Mesh, at: Array, mat: Material) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = at.size()
+	for i in at.size():
+		mm.set_instance_transform(i, at[i])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	add_child(mi)
 
 
 func _character(rig: Dictionary, skin: Texture2D) -> Node3D:
@@ -315,6 +409,11 @@ func _mat(color: Color, translucent := false) -> StandardMaterial3D:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	return m
+
+
+func _shake() -> void:
+	if _opts.get("screen_shake", true):
+		_shake_t = SHAKE_SEC
 
 
 ## 진동 (설정에서 끌 수 있다)

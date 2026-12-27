@@ -12,7 +12,7 @@ const Facilities = preload("res://core/facilities.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
-	"bag": "배낭", "consumable": "의약품", "tool": "수리 도구", "loot": "전리품",
+	"bag": "배낭", "consumable": "의약품", "tool": "수리 도구", "throw": "투척물", "key": "열쇠", "loot": "전리품",
 }
 const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
 const MOD_SLOT_NAMES := {"scope": "조준경", "muzzle": "총구", "grip": "손잡이", "stock": "개머리판", "tactical": "전술", "mag": "탄창"}
@@ -28,7 +28,7 @@ const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch":
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
 	["전체", []], ["무기", ["weapon", "mod"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag"]],
-	["소모품", ["consumable", "tool"]], ["전리품", ["loot"]],
+	["소모품", ["consumable", "tool", "throw"]], ["전리품", ["loot", "key"]],
 ]
 
 
@@ -152,6 +152,8 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 				fx.append(MOD_EFFECTS[k][0] % (float(m[k]) * MOD_EFFECTS[k][1] + MOD_EFFECTS[k][2]))
 		if m.has("laser"):
 			fx.append("빛을 본 적이 의심함")
+		if m.has("light"):
+			fx.append("어두울 때 시야 거리 %d%%까지 · 적에게도 잘 보임" % roundi(float(m.light) * 100.0))
 		lines.append(" · ".join(fx))
 		lines.append("맞는 무기: " + ", ".join(m.fits.map(func(c): return CLASS_NAMES.get(c, c))))
 	if d.has("ammo"):
@@ -191,6 +193,16 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		lines.append(" · ".join(med))
 	if d.has("tool"):
 		lines.append("장착한 %s 내구도 +%d" % ["총" if d.tool.repair == "weapon" else "헬멧·방어구", int(d.tool.amount)])
+	if d.has("throw"):
+		var t: Dictionary = d["throw"]
+		lines.append({"frag": "범위 %.1fm · 피해 최대 %d · %.1f초 뒤 폭발" % [float(t.radius), int(t.get("damage", 0)), float(t.fuse_sec)],
+			"smoke": "범위 %.1fm · %d초 동안 시야를 가림" % [float(t.radius), int(t.get("sec", 0))],
+			"lure": "%d초 동안 소리로 적을 끌어들임" % int(t.get("sec", 0))}[t.kind])
+		lines.append("거리 %dm · 투척 버튼으로 던짐" % int(db.rules.player.throw_range))
+	if d.category == "key":
+		for id in db.maps:
+			if db.maps[id].get("vault", {}).get("key") == stack.id:
+				lines.append("%s의 잠긴 방" % db.maps[id].name)
 	if int(stack.qty) > 1 or int(d.max_stack) > 1:
 		lines.append("수량 %d / %d" % [int(stack.qty), int(d.max_stack)])
 	return lines

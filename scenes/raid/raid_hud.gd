@@ -1,10 +1,10 @@
 ## 레이드 HUD: 정보 표시 + 터치 입력. 시뮬레이션을 모르고 값만 받아 그리며, read_input()으로 입력을 넘긴다.
 ## 멀티터치는 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
 ## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
-## 버튼 상호작용·재장전·치료·구르기.
+## 버튼 상호작용·재장전·치료·구르기. 투척(들고 있을 때만)은 누른 채 끌어 방향을 정하고 떼면 던진다. 취소는 치료·재장전 중에만.
 ## 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
 ## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기,
-## R 재장전, H 치료, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
+## R 재장전, H 치료, G 투척, X 취소, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
 ## 창(가방·전리품)과 일시정지 메뉴도 여기서 그린다. 칸을 누르면 transfer_requested만 보내고 결과는 받는 쪽이 다시 넘겨준다.
 extends CanvasLayer
 
@@ -25,14 +25,19 @@ const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Loadout = preload("res://core/loadout.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
+const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
+const THROW_AIM := 0.4   # 투척 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 const WINDOW_COLS := 6  # 가방·전리품 창 한 줄 칸 수 (장착 칸 6개와 맞춤)
 const WINDOW_W := WINDOW_COLS * (Style.CELL_SIZE + 6) - 6 + 16.0  # 칸 + 간격 + 패널 여백
 
 
 ## 사격각: 탄퍼짐만큼 벌어진 반투명 부채꼴 하나. 멈춰 겨눌수록 좁아져 끝내 한 줄의 사격선이 된다.
 ## 면은 아주 옅게, 테두리 선은 조금 진하게. 맞는 적이 있으면 진해진다. 조준 중이 아니면 그리지 않는다.
+## 부채꼴 끝의 눈금 4개는 퍼짐만큼 벌어지고, 모일수록 붙는다 (십자선이 아니라 부채꼴의 일부).
 class AimView extends Control:
 	const LINE_PX := 3.0  # 끝 폭이 이보다 좁으면 선으로 그린다
+	const TICK := 10.0
+	const TICK_PX := 300.0  # 총의 사거리 끝은 화면 밖일 수 있어 눈금은 이 거리 안에 그린다
 	var origin := Vector2.ZERO
 	var left := Vector2.ZERO
 	var right := Vector2.ZERO
@@ -47,9 +52,13 @@ class AimView extends Control:
 			draw_circle(end, 3.5, Color(1, 1, 1, 0.95))
 		if left.distance_to(right) < LINE_PX:
 			draw_line(origin, end, edge, 2.0, true)
-			return
-		draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.12 if on_enemy else 0.07))
-		draw_polyline(PackedVector2Array([origin, left, right, origin]), edge, 1.5, true)
+		else:
+			draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.12 if on_enemy else 0.07))
+			draw_polyline(PackedVector2Array([origin, left, right, origin]), edge, 1.5, true)
+		var far := minf(TICK_PX, origin.distance_to(end))
+		for i in 4:
+			var d := origin.direction_to(left.lerp(right, i / 3.0))
+			draw_line(origin + d * (far - TICK), origin + d * far, Color(1, 1, 1, 0.9), 2.5, true)
 
 
 ## 상호작용 표시: 대상 한가운데 작은 흰 원. 수색이 진행되면 차오르고 끝나면 꽉 찬 원
@@ -104,13 +113,21 @@ class DropZone extends Control:
 		hud.drop_requested.emit(data.src, data.index)
 
 
-## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
-## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중)}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{id: 누구인지, pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
+## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## 줄어든 체력은 옅은 잔상으로 잠깐 남는다.
 class HealthBars extends Control:
 	const W := 40.0
 	const H := 4.0
 	const GAP := 14.0
+	const GHOST_SPEED := 0.8  # 잔상이 줄어드는 빠르기 (초당 비율)
 	var items: Array = []
+	var _ghost := {}          # id -> 잔상 비율
+
+	func _process(dt: float) -> void:
+		for it in items:
+			var r: float = it.get("ratio", -1.0)
+			_ghost[it.id] = 1.0 if r < 0.0 else maxf(r, _ghost.get(it.id, 1.0) - GHOST_SPEED * dt)  # 막대가 없던 적은 가득 찬 상태에서 줄어든다
 
 	func _draw() -> void:
 		for it in items:
@@ -118,9 +135,12 @@ class HealthBars extends Control:
 			if it.get("ratio", -1.0) >= 0.0:
 				var r := Rect2(top - Vector2(W / 2.0, H), Vector2(W, H))
 				draw_rect(r, Color(0, 0, 0, 0.55))
+				draw_rect(Rect2(r.position, Vector2(W * clampf(_ghost.get(it.id, 0.0), 0.0, 1.0), H)), Color(1, 1, 1, 0.4))
 				draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
 				top.y -= H + 4.0
 			var mark: String = it.get("mark", "")
+			if it.get("say", "") != "":
+				_bubble(top - Vector2(0, 28.0 if mark != "" else 0.0), it.say)
 			if mark == "":
 				continue
 			var c := top - Vector2(0, 13)  # 지름 24 배지
@@ -135,10 +155,18 @@ class HealthBars extends Control:
 				var w := font.get_string_size(mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
 				draw_string(font, c + Vector2(-w / 2.0, 6.5), mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 
+	## 말풍선: at = 아래쪽 가운데
+	func _bubble(at: Vector2, text: String) -> void:
+		var font := get_theme_default_font()
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		draw_rect(Rect2(at - Vector2(w / 2.0 + 8.0, 26.0), Vector2(w + 16.0, 24.0)), Color(0, 0, 0, 0.65))
+		draw_string(font, at + Vector2(-w / 2.0, -8.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.95))
+
 
 var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는다
 var vibration := true    # 설정: 진동
 var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
+var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
 var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
 var paused := false
 var window_open := false
@@ -157,14 +185,15 @@ var _stick: Stick
 var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
+var _throw_aim := Vector2.ZERO  # 투척 버튼에서 끈 방향 (길이 1 = 스틱 반지름)
 var _hp: ProgressBar
+var _hp_text: Label
 var _status: Label
 ## 사격장: 일시정지 메뉴가 '나가기'(잃는 것 없음)가 된다
 var practice := false
 var _stamina: ProgressBar
+var _caption: Label
 var _time: Label
-var _arrow: Label
-var _extract: Label
 var _weapon: Label
 var _ammo: Label
 var _bag: Label
@@ -192,25 +221,21 @@ func _ready() -> void:
 	# 왼쪽 위: 체력·스태미나
 	var vitals := _panel(Vector2(m.left, m.top), 260)
 	_hp = _bar(vitals, "체력")
+	_hp_text = vitals.get_child(0)
 	_stamina = _bar(vitals, "스태미나")
 	_status = Style.label("", 15)  # 출혈·진통제·과적 중 가장 급한 것 한 줄
 	vitals.add_child(_status)
 
-	# 가운데 위: 남은 시간, 탈출 방향
+	# 가운데 위: 시간·날씨, 남은 시간
 	var mid := VBoxContainer.new()
 	mid.alignment = BoxContainer.ALIGNMENT_CENTER
 	_root.add_child(mid)
-	mid.position = Vector2(view.x / 2.0 - 100, m.top)
+	mid.add_theme_constant_override("separation", 0)
+	mid.position = Vector2(view.x / 2.0 - 100, m.top - 4)
 	mid.size = Vector2(200, 80)
+	_caption = _center_label(mid, 15)
+	_caption.visible = not practice
 	_time = _center_label(mid, 30)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	mid.add_child(row)
-	_arrow = Style.label("▲", 22)
-	_arrow.pivot_offset = Vector2(8, 14)
-	row.add_child(_arrow)
-	_extract = Style.label("", 16, Style.DIM)
-	row.add_child(_extract)
 
 	# 오른쪽 위: 무기·탄약·배낭
 	var gear := _panel(Vector2(view.x - m.right - 240, m.top), 240)
@@ -227,7 +252,7 @@ func _ready() -> void:
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_feed.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_root.add_child(_feed)
-	_feed.position = Vector2(view.x / 2.0 - 160, m.top + 86)
+	_feed.position = Vector2(view.x / 2.0 - 160, m.top + 74)
 	_feed.size = Vector2(320, 0)
 
 	# 가운데 아래: 진행 막대 (재장전·치료·수색·탈출)
@@ -284,6 +309,11 @@ func _ready() -> void:
 	_pad("heal", "치료", 40, at + Vector2(-30, -175))
 	_pad("interact", "상호작용", 44, at + Vector2(70, -175))  # 치료 오른쪽 옆
 	_pad("fire", "사격", 52, at + Vector2(70, -175 - 44 - 52 - 14))  # 상호작용 바로 위: 누르는 동안 사격
+	_pad("throw", "투척", 40, at + Vector2(-118, -185))  # 치료와 구르기 바깥쪽: 던질 것이 있을 때만
+	_pad("cancel", "취소", 40, Vector2(view.x / 2.0 + 184, view.y - m.bottom - 124))  # 진행 막대 오른쪽
+	# 탈출 표시는 조작부와 위쪽 정보에 가리지 않는 안쪽에서만 움직인다
+	var free := Vector2(_stick.home.x + TouchControls.STICK_RADIUS + 20.0, m.top + 110.0)
+	fx.exit_area = Rect2(free, Vector2(at.x - 235.0, view.y - m.bottom - 30.0) - free)
 
 
 # ---------- 입력 ----------
@@ -314,6 +344,8 @@ func _input(event: InputEvent) -> void:
 					_swap_edge = true
 				_:
 					_pads[target].set_held(true)
+					if target == "throw":
+						_throw_aim = Vector2.ZERO
 		elif _fingers.has(event.index):
 			var target: String = _fingers[event.index]
 			_fingers.erase(event.index)
@@ -332,6 +364,13 @@ func _input(event: InputEvent) -> void:
 				_stick.drag(event.position)
 			"aim":
 				_aim_stick.drag(event.position)
+			"throw":
+				_throw_aim = ((event.position - _pads["throw"].get_global_rect().get_center()) / TouchControls.STICK_RADIUS).limit_length(1.0)
+
+
+## 투척 버튼을 누르고 있는지 (떨어질 자리를 보여 준다)
+func throwing() -> bool:
+	return _pads["throw"].held and _pads["throw"].visible
 
 
 func _target_at(p: Vector2) -> String:
@@ -355,6 +394,7 @@ func _release_all() -> void:
 	for p in _pads.values():
 		p.set_held(false)
 		p.take_edge()
+		p.take_drop()
 
 
 ## 앱이 뒤로 가면 자동으로 일시정지
@@ -384,15 +424,21 @@ func read_input() -> Dictionary:
 	var arrows := Vector2(
 		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
+	var thrown: bool = _pads["throw"].take_drop()
+	var aim := _aim_stick.value() if _aim_stick.active else arrows
+	if (thrown or throwing()) and _throw_aim.length() > THROW_AIM:
+		aim = _throw_aim
 	var input := {
 		"move": _stick.value() if _stick.active else keys,
-		"aim": _aim_stick.value() if _aim_stick.active else arrows,
+		"aim": aim,
 		"fire": _pads.fire.held or Input.is_physical_key_pressed(KEY_SPACE),
 		"interact": _pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
 		"heal": _pads.heal.take_edge() or _key_edge(KEY_H),
 		"roll": _pads.roll.take_edge() or _key_edge(KEY_SHIFT),
+		"throw": thrown or _key_edge(KEY_G),
+		"cancel": _pads.cancel.take_edge() or _key_edge(KEY_X),
 	}
 	_swap_edge = false
 	return input
@@ -410,15 +456,14 @@ func _key_edge(key: Key) -> bool:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
+	_hp_text.text = "체력 %d" % ceili(s.hp)
 	_status.text = s.status
 	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max
 	_stamina.value = s.stamina
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
-	var v: Vector2 = s.extract_vec
-	_arrow.rotation = atan2(v.x, -v.y)  # 지도 +y = 화면 아래
-	_extract.text = (" 출구 %dm" if practice else " 탈출 %dm") % int(v.length())
+	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
 	_weapon.text = s.weapon
 	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]
 	_pads.fire.text = "공격" if s.melee else "사격"
@@ -427,6 +472,9 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.heal.text = s.heal_label if s.can_heal else "치료"
 	_pads.interact.enabled = s.can_interact
 	_pads.roll.enabled = s.can_roll
+	_pads["throw"].visible = s.throw_label != ""
+	_pads["throw"].text = s.throw_label
+	_pads.cancel.visible = s.progress.get("cancel", false)
 	if s.armed and not _was_armed and vibration:
 		Input.vibrate_handheld(20)  # 사격 버튼을 누른 순간 짧게
 	_was_armed = s.armed
@@ -444,6 +492,10 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_notify("+%s ×%d" % [e.name, e.qty])
 			"bag_full":
 				_notify("배낭이 가득 찼습니다")
+			"locked":
+				_notify("잠겨 있습니다 · %s 필요" % e.name)
+			"unlocked":
+				_notify("%s로 문을 열었습니다" % e.name)
 	_flash.color.a = maxf(0.0, _flash.color.a - 0.03)
 
 

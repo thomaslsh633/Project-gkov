@@ -1,4 +1,4 @@
-## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 피격 방향, 화면 밖 공격자 화살표.
+## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 피격 방향, 화면 밖 공격자 화살표, 화면 밖 탈출 지점.
 ## UI라서 무채색만 쓴다. 노드를 만들지 않고 _draw로만 그린다. 좌표는 모두 화면 좌표로 받는다.
 extends Control
 
@@ -13,6 +13,9 @@ const EDGE := 36.0         # 화면 밖 화살표: 가장자리에서 들어온 
 
 var numbers := true        # 데미지 숫자 표시 (설정)
 var attackers := PackedVector2Array()  # 화면 밖 공격자의 화면 좌표 (매 프레임 갱신)
+var exit_area := Rect2()               # 탈출 표시가 움직이는 영역 (버튼 없는 안쪽)
+var exit_dir := Vector2.ZERO           # 화면 밖 탈출 지점 쪽 (화면에 보이면 0: 바닥 이름표로 충분하다)
+var exit_text := ""
 var _marks: Array = []     # {pos, t, kill}
 var _nums: Array = []      # {pos, text, t, big}
 var _dirs: Array = []      # {angle, t}
@@ -40,6 +43,14 @@ func set_attackers(points: PackedVector2Array) -> void:
 	if points.is_empty() and attackers.is_empty():
 		return
 	attackers = points
+	queue_redraw()
+
+
+func set_exit(dir: Vector2, text: String) -> void:
+	if dir == exit_dir and text == exit_text:
+		return
+	exit_dir = dir
+	exit_text = text
 	queue_redraw()
 
 
@@ -86,6 +97,16 @@ func _draw() -> void:
 	for d in _dirs:  # 화면 가운데(플레이어) 둘레의 호: 맞은 방향
 		var a: float = d.t / DIR_SEC
 		draw_arc(center, ring, d.angle - DIR_ARC / 2.0, d.angle + DIR_ARC / 2.0, 20, Color(1, 1, 1, 0.75 * a), 6.0, true)
+	if exit_dir != Vector2.ZERO:  # 속이 빈 꺾쇠 두 개 + 거리
+		var p := edge_point(exit_area, center, center + exit_dir * view.size.length(), 0.0)
+		for k in 2:
+			var tip := p + exit_dir * (10.0 - k * 9.0)
+			var s := exit_dir.orthogonal() * 9.0
+			draw_polyline(PackedVector2Array([tip - exit_dir * 9.0 + s, tip, tip - exit_dir * 9.0 - s]), Color(1, 1, 1, 0.9 - 0.4 * k), 3.0, true)
+		var w := font.get_string_size(exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var at := p - exit_dir * (16.0 + w / 2.0) + Vector2(-w / 2.0, 5.0)
+		draw_string_outline(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.6))
+		draw_string(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.9))
 	for t in attackers:  # 가장자리 삼각형이 공격자 쪽을 가리킨다
 		var p := edge_point(view, center, t, EDGE)
 		var f := (t - center).normalized()

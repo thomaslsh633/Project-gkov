@@ -2,12 +2,14 @@
 ## 좌표: 지도 칸 단위 Vector2 (1칸 = 1m). 화면은 공개 상태를 읽어 그리고 events로 연출한다.
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
-##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll: bool (이번 프레임에 눌림) }
+##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
-## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap, ...}
-##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"}
+## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
+##   throw|explosion|beep|locked|unlocked, ...}
+##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
+##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름}
 ##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
@@ -19,10 +21,12 @@ const Loadout = preload("res://core/loadout.gd")
 const Combat = preload("res://core/combat.gd")
 const Loot = preload("res://core/loot.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Throwables = preload("res://core/throwables.gd")
 
 const ENEMY_RADIUS := EnemyAI.RADIUS
 const STEP_SEC := 0.5    # 달리는 발소리 간격
 const WEAPON_SLOTS := ["primary", "secondary", "melee"]  # 교체 순서
+const SMOKE_NEAR := 1.5  # 연막 속에서도 이만큼은 보인다 (m)
 
 var db: Dictionary
 var map_def: Dictionary
@@ -41,14 +45,19 @@ var player := {}
 var enemies: Array = []
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
+var doors: Array = []    # 잠긴 문 {cell, key(열쇠 아이템 id), open}
+var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
+var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
+var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
 var diff: Dictionary     # 난이도 배율 (data/difficulty.json)
 var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의 (출격 동안 고정)
 
 
 ## layout을 주면 지도 생성을 건너뛴다 (테스트용 고정 지도)
-func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p_layout := {}, difficulty := "normal") -> void:
+func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p_layout := {}, difficulty := "normal", condition := {}) -> void:
 	db = p_db
+	cond = condition
 	diff = db.difficulty.get(difficulty, db.difficulty.normal)
 	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 사격장은 배치에 지도 정의가 딸려 온다
 	rules = db.rules
@@ -96,11 +105,13 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"id": e.id, "pos": _center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
-			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false,
+			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 		})
 	for c in layout.crates:
 		crates.append({"pos": _center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
+	for d in layout.get("doors", []):
+		doors.append({"cell": d.cell, "key": d.key, "open": false})
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -124,6 +135,7 @@ func tick(dt: float, input: Dictionary) -> void:
 			_shoot(e.pos, e.facing, Combat.with_ammo(ew, db.items[ew.ammo].ammo) if ew.has("ammo") else ew,
 					float(rules.enemy_spread_mult) * float(diff.enemy_spread), i, float(diff.enemy_bullet_speed))
 	_update_bullets(dt)
+	Throwables.update(self, dt)
 	for e in enemies:
 		e.seen = e.hp > 0.0 and can_see(e.pos)
 	_update_extract(dt)
@@ -138,11 +150,12 @@ func hud() -> Dictionary:
 	var loaded: String = player.ammo.get(player.slot, "")
 	var near_extract := _nearest_extract()
 	var crate := _nearest_crate()
-	var progress := {}
+	var door := _near_door() if crate < 0 else -1
+	var progress := {}  # cancel: 취소 버튼으로 멈출 수 있음 (탈출은 구역에서 나가면 멈춘다)
 	if player.reload_left > 0.0:
-		progress = {"label": "재장전", "ratio": 1.0 - player.reload_left / float(w.weapon.reload_sec)}
+		progress = {"label": "재장전", "ratio": 1.0 - player.reload_left / float(w.weapon.reload_sec), "cancel": true}
 	elif player.heal_left > 0.0:
-		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / float(db.items[player.heal_item].consumable.use_sec)}
+		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / float(db.items[player.heal_item].consumable.use_sec), "cancel": true}
 	elif player.extract_t > 0.0:
 		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
@@ -156,14 +169,16 @@ func hud() -> Dictionary:
 		"reserve": _reserve(w.weapon) if w and not melee else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": crate >= 0,
+		"can_interact": crate >= 0 or door >= 0,
 		"interact_index": crate,
+		"door": door,
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"can_heal": _pick_heal() != "",
 		"bleeding": player.bleeding,
 		"status": _status(),
 		"heal_label": _heal_label(),
+		"throw_label": Throwables.label(self),
 		"extract_vec": _center(near_extract) - player.pos,
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
@@ -243,6 +258,9 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		events.append({"type": "swap"})
 		w = _weapon_def(p.slot)
 
+	if input.get("cancel", false):
+		p.heal_left = 0.0
+		p.reload_left = 0.0
 	if p.heal_left > 0.0 and not (loadout.backpack + loadout.pouch).any(func(s): return s.id == p.heal_item):
 		p.heal_left = 0.0  # 쓰던 약을 버렸으면 치료도 멈춘다
 	if p.heal_left > 0.0:
@@ -305,6 +323,9 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		if p.aiming and ws.get("laser", false):  # 레이저가 닿은 자리를 본 적은 의심하고 찾아온다
 			EnemyAI.notice(self, p.pos + p.facing * _trace(p.pos, p.facing, _reach(_gun(p.slot)), -1).dist)
 
+	if input.get("throw", false) and p.heal_left <= 0.0:
+		Throwables.launch(self)
+
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다.
 	var interact: bool = input.get("interact", false)
 	if p.search >= 0:
@@ -324,6 +345,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		elif i >= 0:
 			p.search = i
 			p.search_t = 0.0
+		elif _near_door() >= 0:
+			_open_door(_near_door())
 
 
 ## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
@@ -349,16 +372,41 @@ func _wear_mult() -> float:
 
 # ---------- 시야 ----------
 
-## 가까운 원(near_radius) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽 뒤는 보이지 않는다.
+## 가까운 원(near_radius) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
 func can_see(pos: Vector2) -> bool:
-	var vr: Dictionary = rules.vision
 	var to: Vector2 = pos - player.pos
 	var d: float = to.length()
-	if d > float(vr.range):
+	if d > _vision_range():
 		return false
-	if d > float(vr.near_radius) and absf(player.facing.angle_to(to)) > _vision_half():
+	if d > float(rules.vision.near_radius) and absf(player.facing.angle_to(to)) > _vision_half():
 		return false
-	return Grid.line_of_sight(layout.walls, layout.size, player.pos, pos)
+	return Grid.line_of_sight(layout.walls, layout.size, player.pos, pos) and not smoke_between(player.pos, pos)
+
+
+## 시야 거리. 밤·안개에는 짧고, 어두울 때 손전등이 달린 총을 들면 다시 길어진다
+func _vision_range() -> float:
+	return float(rules.vision.range) * maxf(float(cond.get("vision", 1.0)), _handling("light", 0.0) if lit() else 0.0)
+
+
+## 어두운 곳에서 손전등을 켜고 있는지 (든 총에 달려 있으면 늘 켜진다)
+func lit() -> bool:
+	return cond.get("dark", false) and _handling("light", 0.0) > 0.0
+
+
+## 풀숲 안에 가만히 있는지
+func hidden() -> bool:
+	return not player.moving and Grid.at(layout.walls, layout.size, Grid.cell_of(player.pos)) == Grid.GRASS
+
+
+## 적이 나를 알아보는 거리 배율: 밤·안개에는 짧고(손전등 불빛은 그대로 들킨다), 풀숲에 숨으면 더 짧다
+func hide_mult() -> float:
+	return (1.0 if lit() else float(cond.get("enemy_vision", 1.0))) * (float(rules.vision.grass_mult) if hidden() else 1.0)
+
+
+## a와 b 사이를 연막이 가리는지
+func smoke_between(a: Vector2, b: Vector2) -> bool:
+	return not smokes.is_empty() and a.distance_to(b) > SMOKE_NEAR \
+			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
 
 
 ## 시야각의 절반(라디안). 얼굴을 덮는 헬멧은 시야각을 좁힌다
@@ -372,7 +420,8 @@ func _vision_half() -> float:
 ## 광선은 월드 기준 고정 각도로 쏜다. 바라보는 방향 기준으로 쏘면 돌 때마다 표본 위치가 바뀌어 벽 그림자가 떨린다.
 ## 시야각 경계 양쪽에 광선을 하나씩 더 쏴서 부채꼴 모서리를 또렷하게 한다.
 func vision_polygon(rays := 360) -> PackedVector2Array:
-	var vr: Dictionary = rules.vision
+	var near := float(rules.vision.near_radius)
+	var far := _vision_range()
 	var half := _vision_half()
 	var base: float = player.facing.angle()
 	var angles := []
@@ -384,7 +433,11 @@ func vision_polygon(rays := 360) -> PackedVector2Array:
 	var pts := PackedVector2Array()
 	for a in angles:
 		var d := Vector2.from_angle(a)
-		var reach := float(vr.range) if absf(angle_difference(base, a)) <= half else float(vr.near_radius)
+		var reach := far if absf(angle_difference(base, a)) <= half else near
+		for s in smokes:
+			var t := 0.0 if player.pos.distance_to(s.pos) < s.r else Grid.ray_circle(player.pos, d, s.pos, s.r)
+			if t >= 0.0:
+				reach = minf(reach, maxf(t, SMOKE_NEAR))
 		pts.append(player.pos + d * Grid.ray(layout.walls, layout.size, player.pos, d, reach))
 	return pts
 
@@ -400,7 +453,7 @@ func _auto_target(max_range: float) -> int:
 		var to: Vector2 = e.pos - player.pos
 		var d := to.length()
 		if d < best_d and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ctl.assist_deg) + _handling("assist_add", 0.0)) \
-				and Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos):
+				and Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos, Grid.OVER_COVER) and not smoke_between(player.pos, e.pos):
 			best = i
 			best_d = d
 	return best
@@ -413,6 +466,29 @@ func _open_crate(i: int) -> void:
 	opened = i
 	player.search = -2  # 버튼을 뗄 때까지 다시 열지 않는다
 	events.append({"type": "opened", "index": i})
+
+
+## 손이 닿는 잠긴 문의 번호 (-1 없음)
+func _near_door() -> int:
+	for i in doors.size():
+		if not doors[i].open and _center(doors[i].cell).distance_to(player.pos) <= float(rules.interact_range):
+			return i
+	return -1
+
+
+## 잠긴 문: 맞는 열쇠를 하나 쓰고 연다. 없으면 무엇이 필요한지 알린다
+func _open_door(i: int) -> void:
+	var d: Dictionary = doors[i]
+	var name: String = db.items[d.key].name
+	player.search = -2  # 버튼을 뗄 때까지 다시 시도하지 않는다
+	if Inventory.count(loadout.backpack + loadout.pouch, d.key) == 0:
+		events.append({"type": "locked", "name": name})
+		return
+	_remove_carried(d.key, 1)
+	d.open = true
+	layout.walls[d.cell.y * layout.size.x + d.cell.x] = Grid.OPEN
+	astar.set_point_solid(d.cell, false)
+	events.append({"type": "unlocked", "name": name})
 
 
 ## 창에서 칸 하나를 누름: 전리품 -> 배낭(가득이면 주머니), 배낭 -> 열린 상자(없으면 주머니), 주머니 -> 배낭
@@ -526,7 +602,7 @@ func aim() -> Dictionary:
 	var edges := []
 	for side in [-0.5, 0.5]:
 		var d := dir.rotated(deg_to_rad(spread * side))
-		var reach := Grid.ray(layout.walls, layout.size, player.pos, d, rng_m)
+		var reach := Grid.ray(layout.walls, layout.size, player.pos, d, rng_m, Grid.OVER_COVER)
 		edges.append(player.pos + d * (minf(reach, t.dist) if t.hit >= 0 else reach))  # 적에게 닿으면 거기서 끝난다
 	return {"pos": player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
 		"aiming": player.aiming, "look": _handling("look_ahead", 0.0), "laser": gun.get("laser", false),
@@ -549,7 +625,7 @@ func _update_bullets(dt: float) -> void:
 	var flying := []
 	for b in bullets:
 		var step := minf(float(b.speed) * dt, float(b.left))
-		var t := _trace(b.pos, b.dir, step, b.by)
+		var t := _trace(b.pos, b.dir, step, b.by, Grid.OVER_COVER - (float(b.w.range) - float(b.left)))
 		if t.hit == -1:
 			_hit_player(b.w, b.dir)
 		elif t.hit >= 0:
@@ -568,7 +644,7 @@ func _update_bullets(dt: float) -> void:
 
 ## 근접 공격: 바라보는 쪽 부채꼴(arc_deg) 안, 사거리 안의 보이는 적 모두에게 맞는다. 소리는 작다.
 func _swing(ws: Dictionary) -> void:
-	events.append({"type": "swing", "from": player.pos, "dir": player.facing})
+	events.append({"type": "swing", "from": player.pos, "dir": player.facing, "arc": float(ws.arc_deg), "reach": _reach(ws)})
 	for i in enemies.size():
 		var to: Vector2 = enemies[i].pos - player.pos
 		if enemies[i].hp > 0.0 and to.length() <= _reach(ws) \
@@ -579,8 +655,9 @@ func _swing(ws: Dictionary) -> void:
 
 
 ## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
-func _trace(from: Vector2, dir: Vector2, max_range: float, shooter: int) -> Dictionary:
-	var end := Grid.ray(layout.walls, layout.size, from, dir, max_range)
+## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (날아온 총알은 이미 날아온 거리를 뺀다)
+func _trace(from: Vector2, dir: Vector2, max_range: float, shooter: int, cover_from := Grid.OVER_COVER) -> Dictionary:
+	var end := Grid.ray(layout.walls, layout.size, from, dir, max_range, cover_from)
 	var hit := -2
 	if shooter == -1:
 		for i in enemies.size():
@@ -693,7 +770,9 @@ func _status() -> String:
 		return "⚠ 출혈 · 치료 버튼으로 멈춤" if _pick_heal() != "" else "⚠ 출혈 · 멈출 약이 없음"
 	if player.numb_t > 0.0:
 		return "진통제 %d초 · 무게를 잊음" % ceili(player.numb_t)
-	return "⚠ 과적 · 느려짐" if Loadout.overweight(loadout, db) else ""
+	if Loadout.overweight(loadout, db):
+		return "⚠ 과적 · 느려짐"
+	return "풀숲에 숨음 · 움직이면 드러남" if hidden() else ""
 
 
 func _nearest_crate() -> int:

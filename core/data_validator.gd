@@ -3,7 +3,7 @@
 extends RefCounted
 
 const BaseLayout = preload("res://core/base_layout.gd")
-const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "loot"]
+const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
 const MOD_SLOTS := ["scope", "muzzle", "grip", "stock", "tactical", "mag"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
@@ -16,6 +16,7 @@ const BLOCKS := {
 	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult, bleed, pellets·damage(통째로 바꿈), spread_mult, range_mult
 	"mod": ["mod", ["slot", "fits"]],  # 선택: spread_mult, mag_mult, reload_add, speed_mult, noise, laser, Combat.HANDLING_*
 	"tool": ["tool", ["repair", "amount"]],
+	"throw": ["throw", ["kind", "fuse_sec", "radius"]],  # frag: damage, penetration, bleed / smoke·lure: sec
 }
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
@@ -23,7 +24,7 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
 	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
-	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range"]
+	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
 const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability"]
 const MELEE_KEYS := ["arc_deg"]
@@ -31,7 +32,11 @@ const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_visi
 	"enemy_reaction", "enemy_spread", "enemy_bullet_speed"]
 const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
-const VISION_KEYS := ["range", "deg", "near_radius"]
+const VISION_KEYS := ["range", "deg", "near_radius", "grass_mult"]
+## 종류마다 더 있어야 하는 필드
+const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure": ["sec"]}
+const CONDITION_KEYS := ["vision", "enemy_vision", "enemy_hearing", "light"]
+const CALLOUTS := ["spot", "reload", "lost", "hear"]
 const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
@@ -65,10 +70,16 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			for k in BLOCKS[it.category][1]:
 				if not it[block].has(k):
 					e.append("items/%s: %s.%s 없음" % [id, block, k])
-			if (not it.category in ["consumable", "ammo", "tool"] or it[block].has("uses")) and int(it.max_stack) != 1:
+			if (not it.category in ["consumable", "ammo", "tool", "throw"] or it[block].has("uses")) and int(it.max_stack) != 1:
 				e.append("items/%s: 장착 아이템과 여러 번 쓰는 약은 max_stack 1" % id)
 		if it.category == "tool" and not it.tool.get("repair") in ["weapon", "armor"]:
 			e.append("items/%s: tool.repair는 weapon 또는 armor" % id)
+		if it.category == "throw":
+			for k in THROW_KINDS.get(it["throw"].get("kind"), ["kind(%s 중 하나)" % [THROW_KINDS.keys()]]):
+				if not it["throw"].has(k):
+					e.append("items/%s: throw.%s 없음" % [id, k])
+			if float(it["throw"].get("radius", 0)) <= 0:
+				e.append("items/%s: throw.radius는 0보다 커야 함" % id)
 		if it.category == "mod":
 			if not it.mod.get("slot") in MOD_SLOTS:
 				e.append("items/%s: mod.slot은 %s 중 하나" % [id, MOD_SLOTS])
@@ -119,6 +130,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			_ref(e, items, "enemies/%s: armor" % id, en.armor, "armor")
 		if not db.loot_tables.has(en.get("drop_table")):
 			e.append("enemies/%s: drop_table '%s' 없음" % [id, en.get("drop_table")])
+		for k in en.get("callouts", {}):
+			if not k in CALLOUTS or typeof(en.callouts[k]) != TYPE_ARRAY or en.callouts[k].is_empty():
+				e.append("enemies/%s: callouts.%s는 %s 중 하나이고 빈 배열이 아니어야 함" % [id, k, CALLOUTS])
 		if not resource_exists.call(str(en.get("skin", ""))):
 			e.append("enemies/%s: skin 파일 없음 '%s'" % [id, en.get("skin")])
 
@@ -131,15 +145,31 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			if float(diffs[id].get(k, 0)) <= 0:
 				e.append("difficulty/%s: %s 없음 또는 0 이하" % [id, k])
 		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))
+	var conds: Dictionary = db.get("conditions", {})
+	for id in conds:
+		for k in CONDITION_KEYS:
+			if float(conds[id].get(k, 0)) <= 0:
+				e.append("conditions/%s: %s 없음 또는 0 이하" % [id, k])
+		if float(conds[id].get("enemy_vision", 1)) > 1.0:
+			e.append("conditions/%s: enemy_vision은 1 이하 (시작 안전 거리가 깨짐)" % id)
 	for id in db.maps:
 		var m: Dictionary = db.maps[id]
+		if m.get("conditions", []).is_empty():
+			e.append("maps/%s: conditions 비어 있음" % id)
+		for c in m.get("conditions", []):
+			if not conds.has(c):
+				e.append("maps/%s: conditions '%s' 없음" % [id, c])
+		if m.has("vault"):
+			_ref(e, items, "maps/%s: vault.key" % id, m.vault.get("key"), "key")
+			if not db.loot_tables.has(m.vault.get("table")):
+				e.append("maps/%s: vault.table '%s' 없음" % [id, m.vault.get("table")])
 		for t in m.get("crate_tables", []):
 			if not db.loot_tables.has(t):
 				e.append("maps/%s: crate_tables '%s' 없음" % [id, t])
 		for en in m.get("enemies", []):
 			if not db.enemies.has(en):
 				e.append("maps/%s: enemies '%s' 없음" % [id, en])
-		for k in ["enemy_per_1000_cells", "buildings", "crate_count"]:
+		for k in ["enemy_per_1000_cells", "buildings", "crate_count", "cover", "grass"]:
 			if not _range_ok(m.get(k)):
 				e.append("maps/%s: %s는 [최소, 최대]" % [id, k])
 		for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec", "spawn_safe_radius", "enemy_spacing"]:

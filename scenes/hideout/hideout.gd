@@ -17,6 +17,7 @@ const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Shop = preload("res://core/shop.gd")
 const Quests = preload("res://core/quests.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
 
 const PAGES := [["gear", "장비"], ["trader", "상인"], ["quests", "의뢰"], ["facilities", "시설"], ["deploy", "출격"]]
 const GAP := 6        # 칸 사이
@@ -331,6 +332,11 @@ func _deploy_page(profile: Dictionary) -> void:
 		enemies.append(db.enemies[e].name)
 	maps.add_child(Style.label("출현: " + ", ".join(enemies), 14, Style.DIM))
 	maps.add_child(Style.label("탈출: 구역 안에서 %d초 버티기" % int(m.extract_hold_sec), 14, Style.DIM))
+	var cond := RaidRules.condition(db, map_id, int(profile.stats.raids))  # 출격할 때마다 차례로 바뀐다
+	maps.add_child(Style.label("이번 출격: " + cond.name, 17, Style.ACCENT))
+	var desc := Style.label(cond.desc, 14, Style.DIM)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	maps.add_child(desc)
 
 	var mid := _column(0)
 	mid.size_flags_horizontal = SIZE_EXPAND_FILL

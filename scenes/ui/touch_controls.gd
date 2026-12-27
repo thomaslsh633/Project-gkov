@@ -12,6 +12,7 @@ class Pad extends Control:
 	var held := false
 	var enabled := true
 	var _edge := false
+	var _drop := false
 
 	func _init(p_text: String, p_radius: float) -> void:
 		text = p_text
@@ -21,11 +22,13 @@ class Pad extends Control:
 		mouse_filter = MOUSE_FILTER_IGNORE
 
 	func hit(p: Vector2) -> bool:
-		return enabled and p.distance_to(global_position + size / 2.0) <= radius
+		return enabled and visible and p.distance_to(global_position + size / 2.0) <= radius
 
 	func set_held(v: bool) -> void:
 		if v and not held:
 			_edge = true
+		if held and not v:
+			_drop = true
 		held = v
 		queue_redraw()
 
@@ -34,6 +37,12 @@ class Pad extends Control:
 		var e := _edge
 		_edge = false
 		return e
+
+	## 눌렀다 뗀 순간 한 번만 true
+	func take_drop() -> bool:
+		var d := _drop
+		_drop = false
+		return d
 
 	func _draw() -> void:
 		var a := 1.0 if enabled else 0.35

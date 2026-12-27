@@ -1,10 +1,12 @@
 [
   { "id": "scrapper", "name": "약탈자", "hp": 80, "move_speed": 4.2, "behavior": "rush",
     "weapon": "pistol_p12", "vision_range": 16, "vision_deg": 100, "hearing_range": 12,
+    "callouts": { "spot": ["저기다!", "찾았다!"], "reload": ["재장전!", "탄 떨어졌어!"], "lost": ["어디 갔지?", "숨었나?"], "hear": ["무슨 소리지?", "누구냐?"] },
     "skin": "enemy_scrapper", "drop_table": "crate_common" },
   { "id": "rifleman", "name": "무장 경비", "hp": 110, "move_speed": 3.4, "behavior": "ranged",
     "weapon": "rifle_r5", "vision_range": 17, "vision_deg": 80, "hearing_range": 14,
     "armor": "vest_light",
+    "callouts": { "spot": ["발견!", "교전 개시!"], "reload": ["재장전 중!"], "lost": ["시야에서 놓쳤다", "주변을 수색한다"], "hear": ["소리가 났다", "확인하러 간다"] },
     "skin": "enemy_rifleman", "drop_table": "crate_rare" },
   { "id": "target_dummy", "name": "표적", "hp": 100000, "move_speed": 0, "behavior": "dummy",
     "weapon": "pistol_p12", "vision_range": 0, "vision_deg": 0, "hearing_range": 0,

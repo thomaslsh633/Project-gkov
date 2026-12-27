@@ -46,7 +46,7 @@ static func ammo_fits(items: Dictionary, weapon: Dictionary, ammo_id: String) ->
 
 ## 부착물이 바꾸는 조작감. 무기에 같은 이름으로 쌓이고, 쓰는 쪽(raid_sim)이 rules.controls 값에 곱하거나 더한다
 const HANDLING_MULT := ["focus_mult", "move_spread_mult", "kick_mult", "kick_decay_mult"]
-const HANDLING_ADD := ["assist_add", "look_ahead"]
+const HANDLING_ADD := ["assist_add", "look_ahead", "light"]
 
 
 ## 부착물을 반영한 총 수치. mods: 부착물 아이템의 "mod" 블록 배열
