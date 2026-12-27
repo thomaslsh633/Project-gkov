@@ -3,7 +3,9 @@
 extends RefCounted
 
 const BaseLayout = preload("res://core/base_layout.gd")
-const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "loot"]
+const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "loot"]
+const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
+const MOD_SLOTS := ["scope", "muzzle", "grip", "stock", "tactical", "mag"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
 const BLOCKS := {
 	"weapon": ["weapon", ["class", "damage", "penetration", "rpm", "range"]],
@@ -11,8 +13,9 @@ const BLOCKS := {
 	"armor": ["armor", ["class", "durability"]],
 	"bag": ["bag", ["slots"]],
 	"consumable": ["consumable", ["heal", "use_sec"]],
-	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult, bleed
-	"mod": ["mod", ["slot", "fits"]],  # 선택: spread_mult, mag_mult, reload_add, speed_mult, noise
+	"ammo": ["ammo", ["caliber"]],  # 선택: damage_mult, penetration(더함), armor_mult, speed_mult, bleed, pellets·damage(통째로 바꿈), spread_mult, range_mult
+	"mod": ["mod", ["slot", "fits"]],  # 선택: spread_mult, mag_mult, reload_add, speed_mult, noise, laser, Combat.HANDLING_*
+	"tool": ["tool", ["repair", "amount"]],
 }
 const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_slots", "base_carry_weight",
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
@@ -29,7 +32,7 @@ const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_visi
 const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
 const VISION_KEYS := ["range", "deg", "near_radius"]
-const TRIGGERS := ["auto", "semi"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발
+const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
 const BASE_PAGES := ["gear", "trader", "quests", "facilities", "deploy", "title", "range"]
@@ -44,7 +47,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 
 	for id in items:
 		var it: Dictionary = items[id]
-		for k in ["name", "category", "weight", "price", "max_stack"]:
+		for k in ["name", "desc", "category", "rarity", "weight", "price", "max_stack"]:
 			if not it.has(k):
 				e.append("items/%s: '%s' 없음" % [id, k])
 		if not it.get("category") in CATEGORIES:
@@ -52,6 +55,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			continue
 		if float(it.get("weight", 0)) < 0 or int(it.get("price", 0)) < 0 or int(it.get("max_stack", 0)) < 1:
 			e.append("items/%s: weight/price/max_stack 범위 오류" % id)
+		if not int(it.get("rarity", 1)) in range(1, 6):
+			e.append("items/%s: rarity는 1~5" % id)
 		if BLOCKS.has(it.category):
 			var block: String = BLOCKS[it.category][0]
 			if typeof(it.get(block)) != TYPE_DICTIONARY:
@@ -60,8 +65,16 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			for k in BLOCKS[it.category][1]:
 				if not it[block].has(k):
 					e.append("items/%s: %s.%s 없음" % [id, block, k])
-			if not it.category in ["consumable", "ammo"] and int(it.max_stack) != 1:
-				e.append("items/%s: 장착 아이템은 max_stack 1" % id)
+			if (not it.category in ["consumable", "ammo", "tool"] or it[block].has("uses")) and int(it.max_stack) != 1:
+				e.append("items/%s: 장착 아이템과 여러 번 쓰는 약은 max_stack 1" % id)
+		if it.category == "tool" and not it.tool.get("repair") in ["weapon", "armor"]:
+			e.append("items/%s: tool.repair는 weapon 또는 armor" % id)
+		if it.category == "mod":
+			if not it.mod.get("slot") in MOD_SLOTS:
+				e.append("items/%s: mod.slot은 %s 중 하나" % [id, MOD_SLOTS])
+			for c in it.mod.get("fits", []):
+				if not c in WEAPON_CLASSES:
+					e.append("items/%s: mod.fits의 '%s'는 없는 무기 종류" % [id, c])
 		if it.category == "weapon" and it.has("weapon"):
 			for k in (MELEE_KEYS if it.weapon.get("class") == "melee" else GUN_KEYS):
 				if not it.weapon.has(k):
@@ -70,8 +83,12 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
 			if int(it.weapon.get("pellets", 1)) < 1:
 				e.append("items/%s: weapon.pellets는 1 이상" % id)
+			if not it.weapon.get("class") in WEAPON_CLASSES:
+				e.append("items/%s: weapon.class는 %s 중 하나" % [id, WEAPON_CLASSES])
 			if not it.weapon.get("trigger", "auto") in TRIGGERS:
 				e.append("items/%s: weapon.trigger는 %s 중 하나" % [id, TRIGGERS])
+			if it.weapon.get("trigger") == "burst" and (int(it.weapon.get("burst_count", 0)) < 2 or float(it.weapon.get("burst_gap", 0)) <= 0):
+				e.append("items/%s: 점사 무기는 burst_count >= 2, burst_gap > 0" % id)
 
 	for id in db.traders:
 		if int(db.traders[id].get("restock_raids", 0)) < 1:

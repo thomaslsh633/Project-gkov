@@ -3,7 +3,8 @@
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
 ##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll: bool (이번 프레임에 눌림) }
-## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발. 근접 무기는 누르는 동안 휘두른다.
+## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
+## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"}
@@ -77,9 +78,9 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	player = {
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
-		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "focus": 0.0, "kick": 0.0,
+		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
-		"heal_left": 0.0, "heal_item": "", "bleeding": false, "search": -1, "search_t": 0.0, "extract_t": 0.0,
+		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
 	for slot in WEAPON_SLOTS:
 		if loadout.equipment.get(slot) != null:
@@ -161,6 +162,7 @@ func hud() -> Dictionary:
 		"armed": player.trigger,
 		"can_heal": _pick_heal() != "",
 		"bleeding": player.bleeding,
+		"status": _status(),
 		"heal_label": _heal_label(),
 		"extract_vec": _center(near_extract) - player.pos,
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
@@ -176,7 +178,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	p.fire_cd = maxf(0.0, p.fire_cd - dt)
 	if p.bleeding:
 		p.hp -= float(rules.bleed_dps) * dt
-	p.kick = maxf(0.0, p.kick - float(ctl.kick_decay) * dt)
+	p.numb_t = maxf(0.0, p.numb_t - dt)
+	p.kick = maxf(0.0, p.kick - float(ctl.kick_decay) * _handling("kick_decay_mult", 1.0) * dt)
 	p.stamina = minf(float(pr.stamina), p.stamina + float(pr.stamina_regen) * dt)
 	var move: Vector2 = input.get("move", Vector2.ZERO).limit_length(1.0)
 
@@ -189,6 +192,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		p.heal_left = 0.0
 		p.search = -1
 		p.trigger = false
+		p.burst_left = 0
 		opened = -1
 		events.append({"type": "roll"})
 	if p.roll_left > 0.0:
@@ -203,7 +207,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	p.moving = move.length() > float(ctl.move_dead)
 	p.walking = p.moving and move.length() < float(ctl.walk_zone)
 	if p.moving:
-		var speed := float(pr.move_speed) * Loadout.speed_mult(loadout, db)
+		var speed := float(pr.move_speed) * (1.0 if p.numb_t > 0.0 else Loadout.speed_mult(loadout, db))  # 진통제: 무게를 잊는다
 		speed *= float(pr.walk_mult) if p.walking else 1.0
 		speed *= 0.5 if p.heal_left > 0.0 else 1.0
 		p.pos = Grid.move_box(layout.walls, layout.size, p.pos, move.normalized() * speed * dt, float(pr.radius))
@@ -225,9 +229,9 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	if not p.trigger:
 		p.semi_done = false
 	var semi: bool = w != null and w.weapon.get("trigger", "auto") == "semi"
-	var firing: bool = p.trigger and not (semi and p.semi_done)
+	var firing: bool = (p.trigger and not (semi and p.semi_done)) or p.burst_left > 0  # 점사는 버튼을 떼도 한 묶음을 끝까지 쏜다
 	if p.aiming and not p.moving:
-		p.focus = minf(1.0, p.focus + dt / float(ctl.focus_sec))
+		p.focus = minf(1.0, p.focus + dt / (float(ctl.focus_sec) * _handling("focus_mult", 1.0)))
 	elif p.moving:
 		p.focus = maxf(0.0, p.focus - 2.0 * dt / float(ctl.focus_sec))
 
@@ -235,20 +239,26 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		var held: Array = p.mag.keys()  # 장착한 무기 칸만, WEAPON_SLOTS 순서
 		p.slot = held[(held.find(p.slot) + 1) % held.size()]
 		p.reload_left = 0.0
+		p.burst_left = 0
 		events.append({"type": "swap"})
 		w = _weapon_def(p.slot)
 
+	if p.heal_left > 0.0 and not (loadout.backpack + loadout.pouch).any(func(s): return s.id == p.heal_item):
+		p.heal_left = 0.0  # 쓰던 약을 버렸으면 치료도 멈춘다
 	if p.heal_left > 0.0:
 		p.heal_left -= dt
 		if p.heal_left <= 0.0:
-			_remove_carried(p.heal_item, 1)
-			p.hp = minf(float(pr.hp), p.hp + float(db.items[p.heal_item].consumable.heal))
-			if db.items[p.heal_item].consumable.get("stop_bleed", false):
+			var med: Dictionary = db.items[p.heal_item].consumable
+			_use_med(p.heal_item)
+			p.hp = minf(float(pr.hp), p.hp + float(med.heal))
+			if med.get("stop_bleed", false):
 				p.bleeding = false
+			p.numb_t = maxf(p.numb_t, float(med.get("numb_sec", 0.0)))
 			events.append({"type": "heal"})
 	elif input.get("heal", false) and _pick_heal() != "":
 		p.heal_item = _pick_heal()
 		p.heal_left = float(db.items[p.heal_item].consumable.use_sec)
+		p.burst_left = 0
 
 	if w:
 		var ws: Dictionary = w.weapon
@@ -267,9 +277,10 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		elif (input.get("reload", false) or (firing and p.mag[p.slot] == 0)) \
 				and p.mag[p.slot] < int(ws.mag_size) and _pick_ammo(ws, p.ammo[p.slot]) != "":
 			p.reload_left = float(ws.reload_sec)
+			p.burst_left = 0
 			events.append({"type": "reload"})
 		if p.aiming or firing:
-			var target := _auto_target(_reach(ws))
+			var target := _auto_target(_reach(_gun(p.slot)))
 			if target >= 0:
 				p.facing = (enemies[target].pos - p.pos).normalized()
 		if firing and p.reload_left <= 0.0 and p.heal_left <= 0.0 and p.fire_cd <= 0.0 and (melee or p.mag[p.slot] > 0):
@@ -279,12 +290,20 @@ func _update_player(dt: float, input: Dictionary) -> void:
 				_swing(ws)
 			else:
 				p.mag[p.slot] -= 1
+				if ws.get("trigger") == "burst":
+					p.burst_left = (p.burst_left if p.burst_left > 0 else int(ws.burst_count)) - 1
+					if p.mag[p.slot] == 0:
+						p.burst_left = 0
+					elif p.burst_left > 0:
+						p.fire_cd = float(ws.burst_gap)
 				var gun: Dictionary = loadout.equipment[p.slot]
 				gun.dur = maxf(0.0, float(gun.dur) - float(rules.weapon_wear_per_shot))  # 쏠수록 닳아 퍼짐이 커진다
-				_shoot(p.pos, p.facing, Combat.with_ammo(ws, db.items[p.ammo[p.slot]].ammo), _spread_mult(), -1)
+				_shoot(p.pos, p.facing, _gun(p.slot), _spread_mult(), -1)
 				p.focus = maxf(0.0, p.focus - float(ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
 				p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
 				EnemyAI.hear(self, p.pos, float(ws.get("noise", INF)))  # 소음기면 들리는 거리가 짧다
+		if p.aiming and ws.get("laser", false):  # 레이저가 닿은 자리를 본 적은 의심하고 찾아온다
+			EnemyAI.notice(self, p.pos + p.facing * _trace(p.pos, p.facing, _reach(_gun(p.slot)), -1).dist)
 
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다.
 	var interact: bool = input.get("interact", false)
@@ -309,8 +328,15 @@ func _update_player(dt: float, input: Dictionary) -> void:
 
 ## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
 func _spread_mult() -> float:
-	var base := lerpf(float(ctl.move_spread_mult) if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
-	return base * (1.0 + player.kick * float(ctl.kick_spread)) * _wear_mult()
+	var move_mult := float(ctl.move_spread_mult) * _handling("move_spread_mult", 1.0)
+	var base := lerpf(move_mult if player.moving else 1.0, float(ctl.still_spread_mult), player.focus)
+	return base * (1.0 + player.kick * float(ctl.kick_spread) * _handling("kick_mult", 1.0)) * _wear_mult()
+
+
+## 지금 든 총에 달린 부착물의 조작감 값 (Combat.HANDLING_*)
+func _handling(key: String, default: float) -> float:
+	var w = _weapon_def(player.slot)
+	return float(w.weapon.get(key, default)) if w else default
 
 
 ## 지금 든 총이 닳은 만큼 퍼짐 배율
@@ -330,9 +356,16 @@ func can_see(pos: Vector2) -> bool:
 	var d: float = to.length()
 	if d > float(vr.range):
 		return false
-	if d > float(vr.near_radius) and absf(player.facing.angle_to(to)) > deg_to_rad(float(vr.deg)) / 2.0:
+	if d > float(vr.near_radius) and absf(player.facing.angle_to(to)) > _vision_half():
 		return false
 	return Grid.line_of_sight(layout.walls, layout.size, player.pos, pos)
+
+
+## 시야각의 절반(라디안). 얼굴을 덮는 헬멧은 시야각을 좁힌다
+func _vision_half() -> float:
+	var helmet = loadout.equipment.get("helmet")
+	var mult := 1.0 if helmet == null else float(db.items[helmet.id].armor.get("vision_mult", 1.0))
+	return deg_to_rad(float(rules.vision.deg) * mult) / 2.0
 
 
 ## 보이는 영역의 경계: 플레이어에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
@@ -340,7 +373,7 @@ func can_see(pos: Vector2) -> bool:
 ## 시야각 경계 양쪽에 광선을 하나씩 더 쏴서 부채꼴 모서리를 또렷하게 한다.
 func vision_polygon(rays := 360) -> PackedVector2Array:
 	var vr: Dictionary = rules.vision
-	var half := deg_to_rad(float(vr.deg)) / 2.0
+	var half := _vision_half()
 	var base: float = player.facing.angle()
 	var angles := []
 	for i in rays:
@@ -366,7 +399,7 @@ func _auto_target(max_range: float) -> int:
 			continue
 		var to: Vector2 = e.pos - player.pos
 		var d := to.length()
-		if d < best_d and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ctl.assist_deg)) \
+		if d < best_d and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ctl.assist_deg) + _handling("assist_add", 0.0)) \
 				and Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos):
 			best = i
 			best_d = d
@@ -474,29 +507,29 @@ func abandon() -> void:
 
 ## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
 ## {pos: 탄이 닿는 곳, enemy: 맞는 적(-1 없음), aiming,
-##  spread_deg: 지금 탄퍼짐, left/right: 탄퍼짐 양쪽 경계선이 닿는 곳}
+##  spread_deg: 지금 탄퍼짐, left/right: 탄퍼짐 양쪽 경계선이 닿는 곳, look: 카메라를 더 내미는 거리, laser}
 func aim() -> Dictionary:
-	var w = _weapon_def(player.slot)
-	if w == null:
+	if _weapon_def(player.slot) == null:
 		return {}
-	var rng_m := _reach(w.weapon)
+	var gun := _gun(player.slot)
+	var rng_m := _reach(gun)
 	var dir: Vector2 = player.facing
 	var target := _auto_target(rng_m)
 	if target >= 0:
 		dir = (enemies[target].pos - player.pos).normalized()
-	if _melee(w.weapon):  # 근접: 휘두르는 부채꼴 그대로
-		var arc := float(w.weapon.arc_deg)
+	if _melee(gun):  # 근접: 휘두르는 부채꼴 그대로
+		var arc := float(gun.arc_deg)
 		return {"pos": player.pos + dir * rng_m, "enemy": target, "aiming": player.aiming, "spread_deg": arc,
 			"left": player.pos + dir.rotated(deg_to_rad(-arc / 2.0)) * rng_m, "right": player.pos + dir.rotated(deg_to_rad(arc / 2.0)) * rng_m}
 	var t := _trace(player.pos, dir, rng_m, -1)
-	var spread := float(w.weapon.spread_deg) * _spread_mult()
+	var spread := float(gun.spread_deg) * _spread_mult()
 	var edges := []
 	for side in [-0.5, 0.5]:
 		var d := dir.rotated(deg_to_rad(spread * side))
 		var reach := Grid.ray(layout.walls, layout.size, player.pos, d, rng_m)
 		edges.append(player.pos + d * (minf(reach, t.dist) if t.hit >= 0 else reach))  # 적에게 닿으면 거기서 끝난다
 	return {"pos": player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
-		"aiming": player.aiming,
+		"aiming": player.aiming, "look": _handling("look_ahead", 0.0), "laser": gun.get("laser", false),
 		"spread_deg": spread, "left": edges[0], "right": edges[1]}
 
 
@@ -648,6 +681,21 @@ func _weapon_def(slot: String):
 	return _defs.get(slot)
 
 
+## 지금 쏘면 나갈 무기 수치: 부착물 + 장전한 탄
+func _gun(slot: String) -> Dictionary:
+	var ws: Dictionary = _defs[slot].weapon
+	return ws if player.ammo[slot] == "" else Combat.with_ammo(ws, db.items[player.ammo[slot]].ammo)
+
+
+## 왼쪽 위에 보일 상태 한 줄 (가장 급한 것 하나)
+func _status() -> String:
+	if player.bleeding:
+		return "⚠ 출혈 · 치료 버튼으로 멈춤" if _pick_heal() != "" else "⚠ 출혈 · 멈출 약이 없음"
+	if player.numb_t > 0.0:
+		return "진통제 %d초 · 무게를 잊음" % ceili(player.numb_t)
+	return "⚠ 과적 · 느려짐" if Loadout.overweight(loadout, db) else ""
+
+
 func _nearest_crate() -> int:
 	var best := -1
 	var best_d := float(rules.interact_range)
@@ -722,17 +770,38 @@ func _remove_carried(id: String, n: int) -> void:
 			left -= k
 
 
-## 치료 버튼이 쓸 물건: 모자란 체력을 채우는 것 중 가장 작은 것, 모두 모자라면 가장 큰 것. 체력이 가득하면 ""
+## 약을 한 번 쓴다. 여러 번 쓰는 약(uses)은 남은 횟수(dur)만 줄이고, 쓰다 만 것부터 쓴다
+func _use_med(id: String) -> void:
+	if not db.items[id].consumable.has("uses"):
+		_remove_carried(id, 1)
+		return
+	var used = null
+	for s in loadout.backpack + loadout.pouch:
+		if s.id == id and (used == null or s.dur < used.dur):
+			used = s
+	used.dur -= 1.0
+	if used.dur <= 0.0:
+		for c in ["backpack", "pouch"]:
+			loadout[c].erase(used)
+
+
+## 치료 버튼이 쓸 물건: 모자란 체력을 채우는 것 중 가장 작은 것, 모두 모자라면 가장 큰 것. 쓸 데가 없으면 ""
 ## (퀵슬롯 없이 버튼 하나로 고르기: 모바일 조작 한계)
-## 피를 흘리면 출혈을 멈추는 물건만 고른다 (체력이 가득해도 버튼이 켜진다)
+## 피를 흘리면 출혈을 멈추는 물건만 고른다 (체력이 가득해도 버튼이 켜진다). 효과만 있는 약은 그 효과가 필요할 때:
+## 지혈대는 피를 흘리면 가장 먼저, 진통제는 다친 데 없이 무게로 느려졌을 때
 func _pick_heal() -> String:
 	var need: float = float(rules.player.hp) - player.hp
+	var slowed: bool = need <= 0.0 and not player.bleeding and player.numb_t <= 0.0 and Loadout.speed_mult(loadout, db) < 1.0
+	for s in loadout.backpack + loadout.pouch:
+		var med: Dictionary = db.items[s.id].get("consumable", {})
+		if med.get("heal", 1) <= 0 and ((player.bleeding and med.get("stop_bleed", false)) or (slowed and med.has("numb_sec"))):
+			return s.id
 	if need <= 0.0 and not player.bleeding:
 		return ""
 	var best := ""
 	var best_heal := 0.0
 	for s in loadout.backpack + loadout.pouch:
-		if not db.items[s.id].has("consumable"):
+		if db.items[s.id].get("consumable", {}).get("heal", 0) <= 0:
 			continue
 		if player.bleeding and not db.items[s.id].consumable.get("stop_bleed", false):
 			continue
@@ -745,9 +814,13 @@ func _pick_heal() -> String:
 	return best
 
 
-## 치료 버튼 글자: 고른 물건의 짧은 이름과 들고 있는 개수 (없으면 "")
+## 치료 버튼 글자: 고른 물건의 짧은 이름과 들고 있는 개수(여러 번 쓰는 약은 남은 횟수) (없으면 "")
 func _heal_label() -> String:
 	var id := _pick_heal()
 	if id == "":
 		return ""
-	return "%s %d" % [db.items[id].short, Inventory.count(loadout.backpack, id) + Inventory.count(loadout.pouch, id)]
+	var n := 0
+	for s in loadout.backpack + loadout.pouch:
+		if s.id == id:
+			n += int(s.get("dur", s.qty))
+	return "%s %d" % [db.items[id].short, n]

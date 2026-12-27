@@ -61,7 +61,10 @@ static func buy(profile: Dictionary, db: Dictionary, trader_id: String, item_id:
 
 
 static func sell_value(db: Dictionary, stack: Dictionary) -> int:
-	var price := int(db.items[stack.id].price) * int(stack.qty)
+	var def: Dictionary = db.items[stack.id]
+	var price := int(def.price) * int(stack.qty)
+	if def.has("consumable") and stack.has("dur"):  # 쓰다 만 약은 남은 횟수만큼만 쳐 준다
+		price = int(price * float(stack.dur) / Inventory.max_durability(def))
 	for m in stack.get("mods", {}).values():  # 달린 부착물도 함께 팔린다
 		price += int(db.items[m].price)
 	return int(floor(price * float(db.rules.sell_price_mult)))

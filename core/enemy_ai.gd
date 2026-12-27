@@ -8,6 +8,7 @@ const Combat = preload("res://core/combat.gd")
 const RADIUS := 0.35
 const SEARCH_WAIT := 3.0
 const REPATH_SEC := 0.5
+const NEAR_SENSE := 2.0  # 이 안은 등 뒤라도 알아챈다
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
@@ -29,10 +30,8 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 
 	var to: Vector2 = sim.player.pos - e.pos
 	var dist := to.length()
-	var sees := dist <= float(def.vision_range) * float(sim.diff.enemy_vision) \
-			and (dist < 2.0 or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
-			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos)
-	if sees:
+	var seen := sees(sim, e, sim.player.pos)
+	if seen:
 		e.state = "attack"
 		e.last_known = sim.player.pos
 		e.aim_t += dt
@@ -57,7 +56,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 			else:
 				follow(sim, e, speed, dt)
 		"attack":
-			if not sees:
+			if not seen:
 				e.state = "search"
 				e.wait_t = SEARCH_WAIT
 				path_to(sim, e, e.last_known)
@@ -77,6 +76,30 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 					e.reload_left = float(w.reload_sec)
 				return true
 	return false
+
+
+## 적이 그 자리를 볼 수 있는지: 시야 거리·시야각·벽. near 안은 시야각을 따지지 않는다
+static func sees(sim, e: Dictionary, at: Vector2, near := NEAR_SENSE) -> bool:
+	var def: Dictionary = sim.db.enemies[e.id]
+	var to: Vector2 = at - e.pos
+	var dist := to.length()
+	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) \
+			and (dist < near or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
+			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at)
+
+
+## 레이저가 닿은 자리(at)를 본 순찰 중인 적은 빛이 온 쪽으로 찾으러 온다
+static func notice(sim, at: Vector2) -> void:
+	for e in sim.enemies:
+		if e.hp > 0.0 and e.state == "patrol" and sim.db.enemies[e.id].behavior != "dummy" and sees(sim, e, at, 0.0):
+			_investigate(sim, e, sim.player.pos)
+
+
+static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
+	e.state = "search"
+	e.last_known = at
+	e.wait_t = SEARCH_WAIT
+	path_to(sim, e, at)
 
 
 static func path_to(sim, e: Dictionary, goal: Vector2) -> void:
@@ -104,7 +127,4 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
 		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing)):
-			e.state = "search"
-			e.last_known = at
-			e.wait_t = SEARCH_WAIT
-			path_to(sim, e, at)
+			_investigate(sim, e, at)

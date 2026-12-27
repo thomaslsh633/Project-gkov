@@ -1,4 +1,4 @@
-## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대. 빈 칸도 같은 크기로 그린다.
+## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대, 희귀도 점(오른쪽 위, 흔함은 없음). 빈 칸도 같은 크기로 그린다.
 ## 누르기(pressed) 외에 두 번 누르기(double_tapped)와 길게 누르기(long_pressed)를 알린다.
 extends Button
 
@@ -20,6 +20,7 @@ static var _last_at := Vector2.INF
 var long_done := false
 var _hold := -1.0
 var _down_at := Vector2.ZERO
+var _dots := 0  # 희귀도 - 1
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -52,6 +53,11 @@ func _process(dt: float) -> void:
 		long_pressed.emit()
 
 
+func _draw() -> void:
+	for i in _dots:
+		draw_rect(Rect2(Style.CELL_SIZE - 9, 6 + i * 7, 4, 4), Color(1, 1, 1, 0.45 + 0.13 * _dots))
+
+
 ## stack이 null이면 빈 칸. hint는 빈 슬롯에 흐리게 보일 글자(예: "주무기").
 func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
 	set_process(false)
@@ -62,13 +68,15 @@ func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
 	clip_text = true
 	for c in get_children():
 		c.queue_free()
+	_dots = 0 if stack == null else int(db.items[stack.id].rarity) - 1
+	queue_redraw()
 	if stack == null:
 		add_theme_stylebox_override("disabled", Style.box(Color(1, 1, 1, 0.03), Style.LINE, 1, 4))
 		if hint != "":
 			_corner(hint, 12, Style.DIM, PRESET_CENTER)
 		return
 	var def: Dictionary = db.items[stack.id]
-	var bg := Style.CELL
+	var bg := Color(Style.CELL, Style.CELL.a + 0.02 * _dots)  # 귀할수록 조금 밝게
 	add_theme_stylebox_override("normal", Style.box(bg, Style.LINE, 1, 4))
 	add_theme_stylebox_override("hover", Style.box(bg * Color(1, 1, 1, 1.6), Style.LINE, 1, 4))
 	add_theme_stylebox_override("pressed", Style.box(bg, Style.ACCENT, 2, 4))

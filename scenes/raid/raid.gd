@@ -130,7 +130,7 @@ func _process(dt: float) -> void:
 	var aim := sim.aim()
 	var target := _player.position + CAMERA_OFFSET
 	if aim.get("aiming", false):
-		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * LOOK_AHEAD
+		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * (LOOK_AHEAD + aim.get("look", 0.0))
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
 	if _shake_t > 0.0:
 		_shake_t -= dt
@@ -140,7 +140,7 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_aim({
 			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
-			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0,
+			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
 	var i: int = _state.get("interact_index", -1)
 	if i >= 0 and i < sim.crates.size():

@@ -220,9 +220,13 @@ func _trader_page(profile: Dictionary) -> void:
 	var right := _column(0)
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	var trader: Dictionary = db.traders[trader_id]
-	var list := _section(right, "%s · 재고 갱신까지 출격 %d회" % [trader.name, Shop.restock_in(profile, db, trader_id)])
+	var only: Array = HideoutLogic.FILTERS[filter_index][1]  # 창고 필터를 상인 물건에도 같이 쓴다
+	var list := _section(right, "%s%s · 재고 갱신까지 출격 %d회" % [trader.name, "" if only.is_empty() else " · " + HideoutLogic.FILTERS[filter_index][0],
+			Shop.restock_in(profile, db, trader_id)])
 	var grid := _new_grid(_scroll(list), _cols(half))
 	for entry in trader.stock:
+		if not (only.is_empty() or db.items[entry.id].category in only):
+			continue
 		var left_n := Shop.stock_left(profile, db, trader_id, entry.id)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 2)

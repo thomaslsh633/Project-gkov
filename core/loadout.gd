@@ -81,7 +81,7 @@ static func unequip(profile: Dictionary, db: Dictionary, slot: String, to: Strin
 static func mod_fits(db: Dictionary, weapon_id: String, mod_id: String) -> bool:
 	var w = db.items[weapon_id].get("weapon")
 	var m = db.items[mod_id].get("mod")
-	return w != null and m != null and w["class"] in m.fits
+	return w != null and m != null and w["class"] in m.fits and m.slot in w.get("mod_slots", [m.slot])  # mod_slots가 있으면 그 칸만
 
 
 ## 컨테이너의 부착물을 장착한 총(slot)에 단다. 같은 부착 칸에 있던 것은 그 컨테이너로 돌아간다.
@@ -156,9 +156,39 @@ static func carry_weight(profile: Dictionary, db: Dictionary) -> float:
 		+ Inventory.weight(profile.pouch, db.items)
 
 
+static func overweight(profile: Dictionary, db: Dictionary) -> bool:
+	return carry_weight(profile, db) > float(db.rules.base_carry_weight)
+
+
+## 이동 속도 배율: 과적이면 한 번에 느려지고, 무거운 방어구는 그 배율만큼 더 느려진다
 static func speed_mult(profile: Dictionary, db: Dictionary) -> float:
-	var over := carry_weight(profile, db) > float(db.rules.base_carry_weight)
-	return float(db.rules.overweight_speed_mult) if over else 1.0
+	var mult := float(db.rules.overweight_speed_mult) if overweight(profile, db) else 1.0
+	for s in profile.equipment.values():
+		if s != null:
+			mult *= float(db.items[s.id].get("armor", {}).get("speed_mult", 1.0))
+	return mult
+
+
+## 수리 키트가 이 장비에 쓸모 있는지: 종류(weapon·armor 블록)가 맞고 닳아 있어야 한다
+static func kit_fits(db: Dictionary, gear, kit_id: String) -> bool:
+	var tool = db.items[kit_id].get("tool")
+	return tool != null and gear != null and gear.has("dur") and db.items[gear.id].has(tool.repair) \
+			and float(gear.dur) < Inventory.max_durability(db.items[gear.id])
+
+
+## 컨테이너의 수리 키트 하나로 장착한 장비(slot)를 고친다
+static func use_kit(profile: Dictionary, db: Dictionary, from: String, index: int, slot: String) -> Dictionary:
+	if not from in CONTAINERS or index < 0 or index >= profile[from].size():
+		return _fail(profile, "잘못된 칸")
+	if not kit_fits(db, profile.equipment.get(slot), profile[from][index].id):
+		return _fail(profile, "고칠 곳이 없는 장비")
+	var p := profile.duplicate(true)
+	var gear: Dictionary = p.equipment[slot]
+	gear.dur = minf(Inventory.max_durability(db.items[gear.id]), float(gear.dur) + float(db.items[p[from][index].id].tool.amount))
+	p[from][index].qty = int(p[from][index].qty) - 1
+	if p[from][index].qty == 0:
+		p[from].remove_at(index)
+	return _check(profile, p, db)
 
 
 ## 크레딧이 기준 미만이고 무기가 하나도 없으면 기본 키트를 창고에 지급한다.

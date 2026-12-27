@@ -38,9 +38,13 @@ class AimView extends Control:
 	var right := Vector2.ZERO
 	var end := Vector2.ZERO
 	var on_enemy := false
+	var laser := false  # 레이저 부착물: 가운데 사격선을 늘 그린다
 
 	func _draw() -> void:
 		var edge := Color(1, 1, 1, 0.6 if on_enemy else 0.42)
+		if laser:
+			draw_line(origin, end, Color(1, 1, 1, 0.8), 1.5, true)
+			draw_circle(end, 3.5, Color(1, 1, 1, 0.95))
 		if left.distance_to(right) < LINE_PX:
 			draw_line(origin, end, edge, 2.0, true)
 			return
@@ -154,7 +158,7 @@ var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
 var _hp: ProgressBar
-var _bleed: Label
+var _status: Label
 ## 사격장: 일시정지 메뉴가 '나가기'(잃는 것 없음)가 된다
 var practice := false
 var _stamina: ProgressBar
@@ -189,9 +193,8 @@ func _ready() -> void:
 	var vitals := _panel(Vector2(m.left, m.top), 260)
 	_hp = _bar(vitals, "체력")
 	_stamina = _bar(vitals, "스태미나")
-	_bleed = Style.label("⚠ 출혈 · 치료 버튼으로 멈춤", 15)
-	_bleed.visible = false
-	vitals.add_child(_bleed)
+	_status = Style.label("", 15)  # 출혈·진통제·과적 중 가장 급한 것 한 줄
+	vitals.add_child(_status)
 
 	# 가운데 위: 남은 시간, 탈출 방향
 	var mid := VBoxContainer.new()
@@ -407,7 +410,8 @@ func _key_edge(key: Key) -> bool:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
-	_bleed.visible = s.bleeding
+	_status.text = s.status
+	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max
 	_stamina.value = s.stamina
 	var t := maxi(0, int(ceil(s.time_left)))
@@ -448,7 +452,7 @@ func show_aim(a: Dictionary) -> void:
 	_aim_view.visible = not a.is_empty() and not window_open and not paused
 	if not _aim_view.visible:
 		return
-	for k in ["origin", "left", "right", "end", "on_enemy"]:
+	for k in ["origin", "left", "right", "end", "on_enemy", "laser"]:
 		_aim_view.set(k, a[k])
 	_aim_view.queue_redraw()
 

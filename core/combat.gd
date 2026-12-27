@@ -14,15 +14,19 @@ static func hit(weapon: Dictionary, armor_stack, armor, rules: Dictionary) -> Di
 	return {"damage": damage, "armor_dur": dur}
 
 
-## 연사 간격(초).
+## 연사 간격(초). 점사 무기는 한 묶음이 끝나고 다음 묶음까지의 간격이다.
 static func fire_interval(weapon: Dictionary) -> float:
 	return 60.0 / float(weapon.rpm)
 
 
 ## 탄 종류를 반영한 무기 수치. ammo: 탄 아이템의 "ammo" 블록 (구경이 맞는 탄만 들어온다)
+## 슬러그처럼 알 수와 피해를 통째로 바꾸는 탄은 pellets·damage를 직접 적는다
 static func with_ammo(weapon: Dictionary, ammo: Dictionary) -> Dictionary:
 	var w := weapon.duplicate()
-	w.damage = float(weapon.damage) * float(ammo.get("damage_mult", 1.0))
+	w.pellets = int(ammo.get("pellets", weapon.get("pellets", 1)))
+	w.damage = float(ammo.get("damage", weapon.damage)) * float(ammo.get("damage_mult", 1.0))
+	w.spread_deg = float(weapon.spread_deg) * float(ammo.get("spread_mult", 1.0))
+	w.range = float(weapon.range) * float(ammo.get("range_mult", 1.0))
 	w.penetration = int(weapon.penetration) + int(ammo.get("penetration", 0))
 	w.armor_mult = float(ammo.get("armor_mult", 1.0))
 	w.bullet_speed = float(weapon.bullet_speed) * float(ammo.get("speed_mult", 1.0))
@@ -40,6 +44,11 @@ static func ammo_fits(items: Dictionary, weapon: Dictionary, ammo_id: String) ->
 	return a.get("category") == "ammo" and weapon.has("ammo") and str(a.ammo.caliber) == caliber(items, weapon)
 
 
+## 부착물이 바꾸는 조작감. 무기에 같은 이름으로 쌓이고, 쓰는 쪽(raid_sim)이 rules.controls 값에 곱하거나 더한다
+const HANDLING_MULT := ["focus_mult", "move_spread_mult", "kick_mult", "kick_decay_mult"]
+const HANDLING_ADD := ["assist_add", "look_ahead"]
+
+
 ## 부착물을 반영한 총 수치. mods: 부착물 아이템의 "mod" 블록 배열
 static func apply_mods(weapon: Dictionary, mods: Array) -> Dictionary:
 	var w := weapon.duplicate()
@@ -50,6 +59,11 @@ static func apply_mods(weapon: Dictionary, mods: Array) -> Dictionary:
 		w.bullet_speed = float(w.bullet_speed) * float(m.get("speed_mult", 1.0))
 		if m.has("noise"):  # 총소리가 들리는 거리 (없으면 무제한)
 			w.noise = minf(float(w.get("noise", INF)), float(m.noise))
+		for k in HANDLING_MULT:
+			w[k] = float(w.get(k, 1.0)) * float(m.get(k, 1.0))
+		for k in HANDLING_ADD:
+			w[k] = float(w.get(k, 0.0)) + float(m.get(k, 0.0))
+		w.laser = w.get("laser", false) or m.get("laser", false)
 	return w
 
 

@@ -501,6 +501,7 @@ func test_raid_sim() -> void:
 	_test_ammo_014()
 	_test_combat_014b()
 	_test_base_015()
+	_test_items_016()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1053,7 +1054,7 @@ func _test_ammo_014() -> void:
 	check(Combat.ammo_fits(db.items, pistol, "ammo_9mm_ap") and not Combat.ammo_fits(db.items, pistol, "ammo_556")
 			and not Combat.ammo_fits(db.items, db.items.melee_pipe.weapon, "ammo_9mm"), "구경이 맞는 탄만")
 	var ap := Combat.with_ammo(pistol, db.items.ammo_9mm_ap.ammo)
-	check(ap.penetration == 4 and is_equal_approx(ap.damage, 22 * 0.85) and is_equal_approx(ap.bullet_speed, 44.0), "철갑탄: 관통 +2, 피해 ×0.85, 탄속 ×1.1")
+	check(ap.penetration == 4 and is_equal_approx(ap.damage, 22 * 0.85) and is_equal_approx(ap.bullet_speed, 39.6), "철갑탄: 관통 +2, 피해 ×0.85, 탄속 ×1.1")
 	var vest: Dictionary = db.items.vest_light.armor
 	var plain_wear: float = float(vest.durability) - Combat.hit(pistol, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
 	var ap_wear: float = float(vest.durability) - Combat.hit(ap, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
@@ -1282,3 +1283,161 @@ func _test_base_015() -> void:
 	bad.range.target = "scrapper"
 	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
 	check("q_first_haul: goal.id 'nothing'" in errs and "효과 'speed'" in errs and "range: target" in errs, "의뢰·시설·사격장 데이터 검사")
+
+
+## 장착한 주무기만 바꾼 휴대품
+func _with_gun(id: String, ammo: String, mods := {}) -> Dictionary:
+	var lo := _raid_loadout()
+	lo.equipment.primary = Inventory.new_stack(db.items, id, 1)
+	if not mods.is_empty():
+		lo.equipment.primary.mods = mods
+	lo.backpack = [Inventory.new_stack(db.items, ammo, int(db.items[ammo].max_stack))]
+	return lo
+
+
+## 0.16: 탄속, 점사, 슬러그, 새 부착물, 무거운 방어구, 효과만 있는 약, 여러 번 쓰는 약, 수리 키트
+func _test_items_016() -> void:
+	var speeds: Array = ["pistol_p12", "smg_v9", "rifle_r5", "shotgun_s12"].map(func(id): return int(db.items[id].weapon.bullet_speed))
+	check(speeds == [36, 41, 54, 34], "탄속: 권총 36 기준 %s" % [speeds])
+	var L := _room_layout(40, 40)
+
+	# 점사: 한 번 눌러도 세 발, 누르고 있으면 묶음 반복, 탄이 떨어지면 묶음도 끝
+	var sim = RaidSim.new(db, "factory", _with_gun("rifle_t3", "ammo_556"), 1, L)
+	sim.tick(1.0 / 60.0, {"fire": true})
+	check(_shots(sim.events.map(func(e): return e.type)) == 1 and _shots(_run(sim, 1.0)) == 2, "점사: 한 번 누르면 버튼을 떼도 세 발")
+	var held := _shots(_run(sim, 1.0, {"fire": true}))
+	check(held >= 5 and held <= 7, "점사: 누르고 있으면 묶음 반복 (%d발)" % held)
+	sim = RaidSim.new(db, "factory", _with_gun("rifle_t3", "ammo_556"), 1, L)
+	sim.player.mag.primary = 2
+	sim.loadout.backpack = []
+	check(_shots(_run(sim, 1.0, {"fire": true})) == 2 and sim.player.burst_left == 0, "점사: 탄이 떨어지면 묶음이 끝남")
+
+	# 슬러그: 여러 알 대신 큰 한 발, 좁고 멀리
+	var slug := Combat.with_ammo(db.items.shotgun_s12.weapon, db.items.ammo_12g_slug.ammo)
+	check(slug.pellets == 1 and slug.damage == 60.0 and is_equal_approx(slug.range, 18.0) and slug.spread_deg < 3.0, "슬러그 수치")
+	sim = RaidSim.new(db, "factory", _with_gun("shotgun_s12", "ammo_12g_slug"), 1, L)
+	var wide: float = RaidSim.new(db, "factory", _with_gun("shotgun_s12", "ammo_12g"), 1, L).aim().spread_deg
+	check(sim.aim().spread_deg < wide * 0.3, "조준선도 장전한 탄을 따름")
+	sim.tick(1.0 / 30.0, {"fire": true})
+	check(sim.bullets.size() == 1, "슬러그는 한 발만 나감")
+
+	# 부착물: 리볼버는 전술 칸만, 조작감 값, 레이저를 본 적의 의심
+	check(Loadout.mod_fits(db, "pistol_r44", "mod_laser") and not Loadout.mod_fits(db, "pistol_r44", "mod_extmag") \
+			and Loadout.mod_fits(db, "pistol_p12", "mod_extmag"), "mod_slots: 리볼버에 확장 탄창은 안 맞음")
+	var tuned = RaidSim.new(db, "factory", _with_gun("rifle_r5", "ammo_556", {"scope": "mod_dot", "muzzle": "mod_comp", "stock": "mod_stock"}), 1, L)
+	var plain = RaidSim.new(db, "factory", _with_gun("rifle_r5", "ammo_556"), 1, L)
+	for s in [tuned, plain]:
+		_run(s, 0.3, {"aim": Vector2.RIGHT})
+	check(tuned.player.focus > plain.player.focus, "점 조준기: 조준이 더 빨리 모임")
+	for s in [tuned, plain]:
+		s.player.focus = 0.0
+		s.player.kick = 1.0
+	check(tuned._spread_mult() < plain._spread_mult(), "보정기: 반동으로 벌어지는 폭이 작음")
+	for s in [tuned, plain]:
+		s.tick(1.0 / 30.0, {})
+	check(tuned.player.kick < plain.player.kick, "개머리판: 반동이 더 빨리 돌아옴")
+	var scoped = RaidSim.new(db, "factory", _with_gun("dmr_l10", "ammo_762", {"scope": "mod_2x"}), 1, L)
+	check(scoped.aim().look == 2.0 and plain.aim().look == 0.0, "2배 조준경: 시야 앞당김")
+	for laser in [true, false]:
+		var lz = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_laser"} if laser else {}), 1, _room_layout(20, 20))
+		lz.enemies = [_idle_enemy(Vector2(16.5, 12.5), Vector2.UP)]  # 오른쪽 벽에 맺힌 점은 보이고, 왼쪽 끝의 나는 시야 밖
+		lz.tick(1.0 / 30.0, {"aim": Vector2.RIGHT})
+		check(lz.enemies[0].state == ("search" if laser else "patrol"), "레이저 점을 본 적만 의심 (레이저 %s)" % laser)
+
+	# 방어구: 헬멧은 시야각, 조끼는 속도. 과적 경고는 무게만 본다
+	var heavy := _raid_loadout()
+	heavy.equipment.helmet = Inventory.new_stack(db.items, "helmet_heavy", 1)
+	heavy.equipment.armor = Inventory.new_stack(db.items, "vest_heavy", 1)
+	sim = RaidSim.new(db, "factory", heavy, 1, L)
+	plain = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	for s in [sim, plain]:
+		s.player.pos = Vector2(20, 20)
+		s.player.facing = Vector2.RIGHT
+	var side: Vector2 = Vector2(20, 20) + Vector2.from_angle(deg_to_rad(50)) * 8.0
+	check(plain.can_see(side) and not sim.can_see(side), "강화 헬멧: 시야각이 좁아짐")
+	check(is_equal_approx(Loadout.speed_mult(heavy, db), 0.92) and not Loadout.overweight(heavy, db), "방탄판 조끼: 이동 속도 ×0.92, 과적은 아님")
+	var hp := _profile_with([])
+	hp.equipment = heavy.equipment
+	check(not "과적" in "".join(HideoutLogic.deploy_warnings(hp, db)), "무거운 방어구만으로는 과적 경고 없음")
+
+	# 약: 지혈대는 출혈에 먼저, 진통제는 느려졌을 때, 여러 번 쓰는 구급상자
+	heavy.backpack = [Inventory.new_stack(db.items, "painkiller", 1), Inventory.new_stack(db.items, "tourniquet", 1), Inventory.new_stack(db.items, "medkit_large", 1)]
+	sim = RaidSim.new(db, "factory", heavy, 1, L)
+	check(sim._pick_heal() == "painkiller" and sim.hud().can_heal, "다친 데 없이 느려졌으면 진통제")
+	sim.player.bleeding = true
+	check(sim._pick_heal() == "tourniquet", "피를 흘리면 지혈대 먼저")
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 1.1)
+	check(not sim.player.bleeding and Inventory.count(sim.loadout.backpack, "tourniquet") == 0, "지혈대: 1초 만에 출혈 멈춤")
+	sim.player.hp = 20.0
+	check(sim._pick_heal() == "medkit_large" and sim.hud().heal_label == "대형구급 3", "다치면 진통제 대신 구급상자, 남은 횟수 표시")
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 6.1)
+	check(sim.player.hp == 100.0 and sim.loadout.backpack.any(func(s): return s.id == "medkit_large" and s.dur == 2.0), "구급상자는 한 번에 한 회분만")
+	sim.player.hp = 20.0
+	for s in sim.loadout.backpack:
+		if s.id == "medkit_large":
+			s.dur = 1.0
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 6.1)
+	check(Inventory.count(sim.loadout.backpack, "medkit_large") == 0, "마지막 회분을 쓰면 없어짐")
+	sim.tick(1.0 / 30.0, {"heal": true})
+	_run(sim, 2.1)
+	check(sim.player.numb_t > 25.0 and "진통제" in sim.hud().status and sim._pick_heal() == "", "진통제 효과 시작")
+	var x0: float = sim.player.pos.x
+	_run(sim, 1.0, {"move": Vector2.RIGHT})
+	check(is_equal_approx(sim.player.pos.x - x0, float(db.rules.player.move_speed)) or sim.player.pos.x - x0 > 3.9, "진통제: 무거운 조끼에도 원래 속도")
+	var used := Inventory.new_stack(db.items, "medkit_large", 1)
+	var fresh_value := Shop.sell_value(db, used)
+	used.dur = 1.0
+	check(Shop.sell_value(db, used) == fresh_value / 3, "쓰다 만 구급상자는 남은 횟수만큼만 값을 침")
+
+	for id in ["medkit", "medkit_large"]:
+		var lo := _raid_loadout()
+		lo.backpack = [Inventory.new_stack(db.items, id, 1)]
+		sim = RaidSim.new(db, "factory", lo, 1, L)
+		sim.player.hp = 20.0
+		sim.tick(1.0 / 30.0, {"heal": true})
+		sim.drop("backpack", 0)
+		_run(sim, 6.5)
+		check(sim.player.hp == 20.0 and sim.player.heal_left == 0.0, "%s: 쓰는 중에 버리면 회복 없이 멈춤" % id)
+
+	# 수리 키트: 닳은 장비에만, 최대치까지
+	var kp := _profile_with(["kit_weapon", "kit_armor"])
+	kp.equipment.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
+	kp.equipment.helmet = Inventory.new_stack(db.items, "helmet_light", 1)
+	check(not Loadout.use_kit(kp, db, "stash", 0, "primary").ok, "새 총에는 키트를 못 씀")
+	kp.equipment.primary.dur = 100.0
+	kp.equipment.helmet.dur = 5.0
+	check("주무기 고치기 +30" in _labels(HideoutLogic.actions({"src": "stash", "index": 0}, kp, db, "gear", "")), "키트를 고르면 '고치기' 버튼")
+	check(not Loadout.use_kit(kp, db, "stash", 0, "helmet").ok, "총 키트로 헬멧은 못 고침")
+	var r := Loadout.use_kit(kp, db, "stash", 0, "primary")
+	check(r.ok and r.profile.equipment.primary.dur == 120.0 and r.profile.stash.size() == 1, "총 키트: 최대 내구도까지, 키트 하나 소모")
+	r = Loadout.use_kit(r.profile, db, "stash", 0, "helmet")
+	check(r.ok and r.profile.equipment.helmet.dur == 25.0 and r.profile.stash.is_empty(), "방탄판 패치: 헬멧 +20")
+
+	# 상인 물건도 창고 필터를 따른다
+	for suffix in ["", ".bak"]:
+		DirAccess.remove_absolute(SAVE + suffix)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.page = "trader"
+	h.filter_index = 2  # 탄약
+	h.refresh()
+	check(_find_cell(h, "9mm") != null and _find_cell(h, "P-12") == null, "상인: 탄약 필터면 탄만 보임")
+	h.free()
+	g.free()
+	DirAccess.remove_absolute(SAVE)
+
+	var bad: Dictionary = db.duplicate(true)
+	bad.items.pistol_p12.erase("desc")
+	bad.items.mod_dot.mod.slot = "hat"
+	bad.items.kit_weapon.tool.repair = "shoes"
+	bad.items.rifle_t3.weapon.erase("burst_count")
+	bad.items.medkit_large.max_stack = 3
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	check("pistol_p12: 'desc' 없음" in errs and "mod_dot: mod.slot" in errs and "kit_weapon: tool.repair" in errs \
+			and "rifle_t3: 점사" in errs and "medkit_large: 장착" in errs, "새 아이템 데이터 검사")

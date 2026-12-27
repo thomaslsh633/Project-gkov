@@ -4,7 +4,7 @@
 extends RefCounted
 
 
-## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로 시작한다.
+## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로, 여러 번 쓰는 약은 최대 횟수로 시작한다.
 static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
 	var s := {"id": id, "qty": qty}
 	var max_dur := max_durability(defs[id])
@@ -13,13 +13,13 @@ static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
 	return s
 
 
-## 내구도가 있는 아이템의 최대 내구도 (없으면 0)
+## 내구도(여러 번 쓰는 약은 남은 횟수)가 있는 아이템의 최댓값 (없으면 0)
 static func max_durability(def: Dictionary) -> float:
 	if def.has("armor"):
 		return float(def.armor.durability)
 	if def.has("weapon") and def.weapon.has("durability"):
 		return float(def.weapon.durability)
-	return 0.0
+	return float(def.get("consumable", {}).get("uses", 0.0))
 
 
 static func weight(stacks: Array, defs: Dictionary) -> float:

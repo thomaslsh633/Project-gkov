@@ -68,6 +68,10 @@ func detach(slot: String, mod_slot: String, to: String) -> Dictionary:
 	return _apply(Loadout.detach(profile, db, slot, mod_slot, to))
 
 
+func use_kit(from: String, index: int, slot: String) -> Dictionary:
+	return _apply(Loadout.use_kit(profile, db, from, index, slot))
+
+
 func repair(src: String, key) -> Dictionary:
 	return _apply(Shop.repair(profile, db, src, key))
 

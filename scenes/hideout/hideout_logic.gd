@@ -12,17 +12,23 @@ const Facilities = preload("res://core/facilities.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
-	"bag": "배낭", "consumable": "의약품", "loot": "전리품",
+	"bag": "배낭", "consumable": "의약품", "tool": "수리 도구", "loot": "전리품",
 }
 const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
-const MOD_SLOT_NAMES := {"muzzle": "총구", "grip": "손잡이", "mag": "탄창"}
-const CLASS_NAMES := {"pistol": "권총", "smg": "기관단총", "rifle": "소총", "shotgun": "산탄총", "melee": "근접"}
+const MOD_SLOT_NAMES := {"scope": "조준경", "muzzle": "총구", "grip": "손잡이", "stock": "개머리판", "tactical": "전술", "mag": "탄창"}
+const CLASS_NAMES := {"pistol": "권총", "smg": "기관단총", "rifle": "소총", "dmr": "지정사수 소총", "shotgun": "산탄총", "melee": "근접"}
+const TRIGGER_NAMES := {"auto": "연사", "semi": "단발", "burst": "점사"}
+const RARITY_NAMES := ["", "흔함", "쓸 만함", "드묾", "희귀", "최상급"]
+## 부착물 조작감 효과: 키 -> [문구, 곱할 값, 더할 값]
+const MOD_EFFECTS := {"focus_mult": ["조준 모이는 시간 %+.0f%%", 100.0, -100.0], "move_spread_mult": ["이동 중 퍼짐 %+.0f%%", 100.0, -100.0],
+	"kick_mult": ["반동 %+.0f%%", 100.0, -100.0], "kick_decay_mult": ["반동 회복 %+.0f%%", 100.0, -100.0],
+	"assist_add": ["조준 보조 %+.0f°", 1.0, 0.0], "look_ahead": ["시야 앞당김 %+.0fm", 1.0, 0.0]}
 const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니"}
 const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
 	["전체", []], ["무기", ["weapon", "mod"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag"]],
-	["의료", ["consumable"]], ["전리품", ["loot"]],
+	["소모품", ["consumable", "tool"]], ["전리품", ["loot"]],
 ]
 
 
@@ -74,6 +80,10 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 			var gun = profile.equipment.get(slot)
 			if gun != null and Loadout.mod_fits(db, gun.id, stack.id):
 				out.append(_act("%s에 부착" % SLOT_NAMES[slot], "attach", [src, sel.index, slot]))
+	if db.items[stack.id].has("tool"):
+		for slot in db.rules.equipment_slots:
+			if Loadout.kit_fits(db, profile.equipment[slot], stack.id):
+				out.append(_act("%s 고치기 +%d" % [SLOT_NAMES.get(slot, slot), int(db.items[stack.id].tool.amount)], "use_kit", [src, sel.index, slot]))
 	for slot in db.rules.equipment_slots:
 		if Loadout.fits(db, slot, stack.id):
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [src, sel.index, slot]))
@@ -105,7 +115,8 @@ static func sort_action(container: String) -> Dictionary:
 static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 	var d: Dictionary = db.items[stack.id]
 	var lines := PackedStringArray([
-		"%s · 무게 %.2fkg · 가치 %d" % [CATEGORY_NAMES.get(d.category, d.category), float(d.weight) * int(stack.qty), int(d.price) * int(stack.qty)],
+		"%s · %s · 무게 %.2fkg · 가치 %d" % [CATEGORY_NAMES.get(d.category, d.category), RARITY_NAMES[int(d.rarity)], float(d.weight) * int(stack.qty), int(d.price) * int(stack.qty)],
+		d.desc,
 	])
 	if d.has("weapon"):
 		var mods: Array = stack.get("mods", {}).values()
@@ -114,7 +125,8 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		if w["class"] == "melee":
 			lines.append("근접 · 초당 %.1f회 · 거리 %.1fm · 범위 %d°" % [float(w.rpm) / 60.0, float(w.range), int(w.arc_deg)])
 		else:
-			lines.append("%s %drpm · 탄창 %d발%s" % ["단발" if w.get("trigger") == "semi" else "연사", w.rpm, w.mag_size,
+			var per: String = "%d발씩 분당 %d회" % [int(w.burst_count), int(w.rpm)] if w.get("trigger") == "burst" else "%drpm" % int(w.rpm)
+			lines.append("%s %s · 탄창 %d발%s" % [TRIGGER_NAMES[w.get("trigger", "auto")], per, w.mag_size,
 					" · 한 발에 %d알" % int(w.pellets) if int(w.get("pellets", 1)) > 1 else ""])
 			lines.append("재장전 %.1f초 · 사거리 %dm · 탄속 %dm/s" % [w.reload_sec, w.range, int(w.bullet_speed)])
 			lines.append("구경 %s · 같은 구경 탄은 모두 사용" % Combat.caliber(db.items, w))
@@ -135,6 +147,11 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 			fx.append("총소리 %dm까지만" % int(m.noise))
 		if m.has("speed_mult"):
 			fx.append("탄속 ×%.2f" % float(m.speed_mult))
+		for k in MOD_EFFECTS:
+			if m.has(k):
+				fx.append(MOD_EFFECTS[k][0] % (float(m[k]) * MOD_EFFECTS[k][1] + MOD_EFFECTS[k][2]))
+		if m.has("laser"):
+			fx.append("빛을 본 적이 의심함")
 		lines.append(" · ".join(fx))
 		lines.append("맞는 무기: " + ", ".join(m.fits.map(func(c): return CLASS_NAMES.get(c, c))))
 	if d.has("ammo"):
@@ -146,14 +163,34 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 			mods.append("관통 %+d" % int(a.penetration))
 		if float(a.get("armor_mult", 1.0)) != 1.0:
 			mods.append("방어구 마모 ×%.1f" % float(a.armor_mult))
+		if a.has("damage"):
+			mods.append("알 %d개 · 피해 %d" % [int(a.pellets), int(a.damage)])
+		if a.has("range_mult"):
+			mods.append("사거리 ×%.1f" % float(a.range_mult))
 		lines.append(" · ".join(mods))
 	if d.has("armor"):
 		lines.append("방어 등급 %d" % d.armor["class"])
 		lines.append("내구도 %d / %d" % [int(stack.get("dur", d.armor.durability)), int(d.armor.durability)])
+		if d.armor.has("speed_mult"):
+			lines.append("이동 속도 -%d%%" % roundi((1.0 - float(d.armor.speed_mult)) * 100.0))
+		if d.armor.has("vision_mult"):
+			lines.append("시야각 -%d%%" % roundi((1.0 - float(d.armor.vision_mult)) * 100.0))
 	if d.has("bag"):
 		lines.append("용량 %d칸" % d.bag.slots)
 	if d.has("consumable"):
-		lines.append("회복 %d · 사용 %.1f초%s" % [d.consumable.heal, d.consumable.use_sec, " · 출혈 멈춤" if d.consumable.get("stop_bleed", false) else ""])
+		var med := PackedStringArray()
+		if int(d.consumable.heal) > 0:
+			med.append("회복 %d" % int(d.consumable.heal))
+		if d.consumable.get("stop_bleed", false):
+			med.append("출혈 멈춤")
+		if d.consumable.has("numb_sec"):
+			med.append("%d초 동안 무게로 느려지지 않음" % int(d.consumable.numb_sec))
+		if d.consumable.has("uses"):
+			med.append("남은 횟수 %d / %d" % [int(stack.get("dur", d.consumable.uses)), int(d.consumable.uses)])
+		med.append("사용 %.1f초" % float(d.consumable.use_sec))
+		lines.append(" · ".join(med))
+	if d.has("tool"):
+		lines.append("장착한 %s 내구도 +%d" % ["총" if d.tool.repair == "weapon" else "헬멧·방어구", int(d.tool.amount)])
 	if int(stack.qty) > 1 or int(d.max_stack) > 1:
 		lines.append("수량 %d / %d" % [int(stack.qty), int(d.max_stack)])
 	return lines
@@ -174,7 +211,7 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 			w.append("%s의 탄약(%s 구경)을 배낭이나 주머니에 넣으세요" % [def.name, Combat.caliber(db.items, def.weapon)])
 	if profile.equipment.get("bag") == null:
 		w.append("배낭이 없어 전리품을 담을 수 없습니다")
-	if Loadout.speed_mult(profile, db) < 1.0:
+	if Loadout.overweight(profile, db):
 		w.append("과적: 이동 속도가 느려집니다")
 	return w
 
