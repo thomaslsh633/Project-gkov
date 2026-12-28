@@ -9,6 +9,7 @@ const Shop = preload("res://core/shop.gd")
 const Combat = preload("res://core/combat.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
+const Progress = preload("res://core/progress.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
@@ -236,7 +237,7 @@ static func value_at_risk(profile: Dictionary, db: Dictionary) -> int:
 	return total
 
 
-## 출격 시점과 정산 후의 휴대품 차이 -> {gained: [[id, qty]], lost: [[id, qty]], delta_value}
+## 출격 시점과 정산 후의 차이 -> {gained: [[id, qty]], lost: [[id, qty]], delta_value, xp(얻은 경험치), levels: [전, 후], to_next}
 static func raid_summary(before: Dictionary, after: Dictionary, db: Dictionary) -> Dictionary:
 	var counts := {}
 	for s in _carried(after, true):
@@ -252,7 +253,8 @@ static func raid_summary(before: Dictionary, after: Dictionary, db: Dictionary) 
 		elif counts[id] < 0:
 			lost.append([id, -counts[id]])
 		delta += counts[id] * int(db.items[id].price)
-	return {"gained": gained, "lost": lost, "delta_value": delta}
+	return {"gained": gained, "lost": lost, "delta_value": delta, "xp": int(after.xp) - int(before.xp),
+		"levels": [Progress.level(before, db), Progress.level(after, db)], "to_next": Progress.to_next(after, db)}
 
 
 static func short_name(def: Dictionary) -> String:
@@ -268,7 +270,7 @@ static func _act(label: String, method: String, args: Array) -> Dictionary:
 	return {"label": label, "method": method, "args": args}
 
 
-# ---------- 의뢰·시설 ----------
+# ---------- 의뢰·시설·제작 ----------
 
 const QUEST_STATUS := {"ready": "완료 · 보상 받기", "active": "진행 중", "available": "받을 수 있음", "claimed": "끝남"}
 const EFFECT_NAMES := {"stash_slots": "창고 %d칸", "safe_pouch_slots": "안전 주머니 %d칸"}
@@ -298,6 +300,8 @@ static func quest_reward(db: Dictionary, id: String) -> String:
 	var parts := PackedStringArray()
 	if int(r.get("credits", 0)) > 0:
 		parts.append("%d 크레딧" % int(r.credits))
+	if int(r.get("xp", 0)) > 0:
+		parts.append("경험치 %d" % int(r.xp))
 	for it in r.get("items", []):
 		parts.append("%s ×%d" % [db.items[it.id].name, int(it.qty)])
 	return " · ".join(parts)
@@ -322,14 +326,31 @@ static func facility_card(profile: Dictionary, db: Dictionary, id: String) -> Di
 		lines.append("지금: " + _effects(f.levels[lv - 1].effect))
 	var next = Facilities.next_level(profile, db, id)
 	if next == null:
-		return {"title": "%s  Lv %d (최고)" % [f.name, lv], "lines": lines, "action": {}, "can": false}
+		return {"title": "%s  %d단계 (최고)" % [f.name, lv], "lines": lines, "action": {}, "can": false}
 	lines.append("다음: " + _effects(next.effect))
-	var cost := PackedStringArray(["%d 크레딧" % int(next.credits)])
-	for it in next.items:
-		cost.append("%s %d/%d" % [db.items[it.id].name, mini(Inventory.count(profile.stash, it.id), int(it.qty)), int(it.qty)])
-	lines.append("비용: " + " · ".join(cost) + "  (재료는 창고에서)")
-	return {"title": "%s  Lv %d / %d" % [f.name, lv, f.levels.size()], "lines": lines,
-		"action": _act("업그레이드", "upgrade_facility", [id]), "can": Facilities.can_afford(profile, next)}
+	return _cost_card("%s  %d / %d단계" % [f.name, lv, f.levels.size()], lines, profile, db, next, _act("업그레이드", "upgrade_facility", [id]))
+
+
+## 제작 카드: 만들 물건의 정보와 재료. 형식은 시설 카드와 같다
+static func recipe_card(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
+	var qty := int(db.recipes[id].qty)
+	var lines := describe(Inventory.new_stack(db.items, id, qty), db)
+	lines.append("창고에 %d개 있음" % Inventory.count(profile.stash, id))
+	return _cost_card("%s ×%d" % [db.items[id].name, qty], lines, profile, db, db.recipes[id], _act("제작", "craft", [id]))
+
+
+## 비용 줄을 붙인 카드. 치를 수 없으면 버튼 글자가 그 이유가 된다
+static func _cost_card(title: String, lines: PackedStringArray, profile: Dictionary, db: Dictionary, cost: Dictionary, action: Dictionary) -> Dictionary:
+	var parts := PackedStringArray()
+	if int(cost.get("credits", 0)) > 0:
+		parts.append("%d 크레딧" % int(cost.credits))
+	for it in cost.items:
+		parts.append("%s %d/%d" % [db.items[it.id].name, mini(Inventory.count(profile.stash, it.id), int(it.qty)), int(it.qty)])
+	lines.append("비용: " + " · ".join(parts) + "  (재료는 창고에서)")
+	var why := Facilities.lack(profile, db, cost)
+	if why != "":
+		action.label = why
+	return {"title": title, "lines": lines, "action": action, "can": why == ""}
 
 
 static func _effects(effect: Dictionary) -> String:

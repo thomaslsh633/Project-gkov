@@ -1,8 +1,9 @@
-## 거점 시설 업그레이드. 레벨마다 비용(크레딧 + 창고의 재료)과 효과(규칙 값 덮어쓰기)가 있다.
+## 거점 시설 업그레이드. 레벨마다 비용(플레이어 레벨 조건 + 크레딧 + 창고의 재료)과 효과(규칙 값 덮어쓰기)가 있다.
 ## 프로필에는 시설별 레벨만 둔다: profile.facilities = {id: level}. 순수 함수만.
 extends RefCounted
 
 const Inventory = preload("res://core/inventory.gd")
+const Progress = preload("res://core/progress.gd")
 
 ## 시설 효과로 바꿀 수 있는 규칙 키
 const EFFECT_KEYS := ["stash_slots", "safe_pouch_slots"]
@@ -29,10 +30,27 @@ static func next_level(profile: Dictionary, db: Dictionary, id: String):
 	return levels[lv] if lv < levels.size() else null
 
 
-static func can_afford(profile: Dictionary, cost: Dictionary) -> bool:
-	if int(profile.credits) < int(cost.credits):
-		return false
-	return cost.items.all(func(it): return Inventory.count(profile.stash, it.id) >= int(it.qty))
+## 비용 {level(선택), credits(선택), items}을 치르지 못하는 이유. 치를 수 있으면 "" (시설과 제작이 함께 쓴다)
+static func lack(profile: Dictionary, db: Dictionary, cost: Dictionary) -> String:
+	if Progress.level(profile, db) < int(cost.get("level", 1)):
+		return "레벨 %d부터" % int(cost.level)
+	if int(profile.credits) < int(cost.get("credits", 0)):
+		return "크레딧 부족"
+	if cost.items.any(func(it): return Inventory.count(profile.stash, it.id) < int(it.qty)):
+		return "재료 부족"
+	return ""
+
+
+## 비용을 뺀 새 프로필
+static func pay(profile: Dictionary, db: Dictionary, cost: Dictionary) -> Dictionary:
+	var why := lack(profile, db, cost)
+	if why != "":
+		return {"ok": false, "profile": profile, "reason": why}
+	var p := profile.duplicate(true)
+	for it in cost.items:
+		p.stash = Inventory.remove(p.stash, it.id, int(it.qty)).stacks
+	p.credits = int(p.credits) - int(cost.get("credits", 0))
+	return {"ok": true, "profile": p}
 
 
 static func upgrade(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
@@ -41,11 +59,7 @@ static func upgrade(profile: Dictionary, db: Dictionary, id: String) -> Dictiona
 	var next = next_level(profile, db, id)
 	if next == null:
 		return {"ok": false, "profile": profile, "reason": "최고 레벨"}
-	if not can_afford(profile, next):
-		return {"ok": false, "profile": profile, "reason": "크레딧이나 재료가 부족합니다"}
-	var p := profile.duplicate(true)
-	for it in next.items:
-		p.stash = Inventory.remove(p.stash, it.id, int(it.qty)).stacks
-	p.credits = int(p.credits) - int(next.credits)
-	p.facilities[id] = level(profile, id) + 1
-	return {"ok": true, "profile": p}
+	var r := pay(profile, db, next)
+	if r.ok:
+		r.profile.facilities[id] = level(profile, id) + 1
+	return r

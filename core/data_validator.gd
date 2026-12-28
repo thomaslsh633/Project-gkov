@@ -22,7 +22,7 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "xp"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
@@ -40,7 +40,7 @@ const CALLOUTS := ["spot", "reload", "lost", "hear"]
 const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
-const BASE_PAGES := ["gear", "trader", "quests", "facilities", "deploy", "title", "range"]
+const BASE_PAGES := ["gear", "trader", "workbench", "quests", "facilities", "deploy", "title", "range"]
 const QUEST_GOALS := ["collect", "kill", "extract"]
 const FACILITY_EFFECTS := ["stash_slots", "safe_pouch_slots"]
 
@@ -145,6 +145,12 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			if float(diffs[id].get(k, 0)) <= 0:
 				e.append("difficulty/%s: %s 없음 또는 0 이하" % [id, k])
 		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))
+		var limits: Dictionary = diffs[id].get("limits", {})  # 직접 설정: 배율마다 고를 수 있는 범위
+		for k in limits:
+			if not k in DIFFICULTY_KEYS or not _range_ok(limits[k]) or float(limits[k][0]) <= 0.0:
+				e.append("difficulty/%s: limits.%s는 0보다 큰 [최소, 최대]" % [id, k])
+			elif k == "enemy_vision":
+				max_vision = maxf(max_vision, float(limits[k][1]))
 	var conds: Dictionary = db.get("conditions", {})
 	for id in conds:
 		for k in CONDITION_KEYS:
@@ -215,7 +221,10 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	_validate_base(e, db.get("base", {}))
 	_validate_quests(e, db)
 	_validate_facilities(e, db)
+	_validate_recipes(e, db)
+	_validate_levels(e, db)
 	_validate_range(e, db)
+	_validate_notes(e, "range", db.get("range", {}))
 	return e
 
 
@@ -244,6 +253,7 @@ static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
 	for key in stations:
 		if not stations[key].get("page") in BASE_PAGES:
 			e.append("base: stations.%s.page는 %s 중 하나" % [key, BASE_PAGES])
+	_validate_notes(e, "base", base)
 	var cut := BaseLayout.unreachable(BaseLayout.parse(base))
 	if not cut.is_empty():
 		e.append("base: 시작 위치에서 닿지 않는 시설 %s" % [cut])
@@ -281,6 +291,49 @@ static func _validate_facilities(e: PackedStringArray, db: Dictionary) -> void:
 			for k in lv.effect:
 				if not k in FACILITY_EFFECTS:
 					e.append("facilities/%s: 효과 '%s'는 %s 중 하나" % [id, k, FACILITY_EFFECTS])
+
+
+static func _validate_recipes(e: PackedStringArray, db: Dictionary) -> void:
+	for id in db.get("recipes", {}):
+		var r: Dictionary = db.recipes[id]
+		_ref(e, db.items, "recipes/%s" % id, id)
+		if int(r.get("qty", 0)) < 1 or typeof(r.get("items")) != TYPE_ARRAY or r.items.is_empty():
+			e.append("recipes/%s: qty(1 이상)와 재료 items 필요" % id)
+			continue
+		for it in r.items:
+			_ref(e, db.items, "recipes/%s: items" % id, it.get("id"))
+			if it.get("id") == id or int(it.get("qty", 0)) < 1:
+				e.append("recipes/%s: 재료는 자기 자신이 아니고 qty 1 이상" % id)
+
+
+## 레벨 표는 0에서 시작해 늘어나야 하고, 레벨 조건은 최고 레벨을 넘을 수 없다 (영영 못 만드는 것 방지)
+static func _validate_levels(e: PackedStringArray, db: Dictionary) -> void:
+	var levels: Array = db.rules.get("xp", {}).get("levels", [])
+	if levels.is_empty() or float(levels[0]) != 0.0 or float(db.rules.xp.get("extract", -1)) < 0.0:
+		e.append("rules: xp는 {extract: 0 이상, levels: [0, ...]}")
+	for i in range(1, levels.size()):
+		if float(levels[i]) <= float(levels[i - 1]):
+			e.append("rules: xp.levels는 점점 커져야 함")
+	var costs := {}
+	for id in db.get("recipes", {}):
+		costs["recipes/%s" % id] = db.recipes[id]
+	for id in db.get("facilities", {}):
+		for i in db.facilities[id].get("levels", []).size():
+			costs["facilities/%s %d단계" % [id, i + 1]] = db.facilities[id].levels[i]
+	for where in costs:
+		if not int(costs[where].get("level", 1)) in range(1, levels.size() + 1):
+			e.append("%s: level은 1~%d" % [where, levels.size()])
+
+
+## 바닥 안내 글씨: [{at: [x, y](배치 안), text}]
+static func _validate_notes(e: PackedStringArray, where: String, def: Dictionary) -> void:
+	var rows: Array = def.get("layout", [])
+	var area := Rect2(0, 0, str(rows[0]).length() if not rows.is_empty() else 0, rows.size())
+	for n in def.get("notes", []):
+		var at = n.get("at")
+		if typeof(at) != TYPE_ARRAY or at.size() != 2 or str(n.get("text", "")) == "" \
+				or not area.has_point(Vector2(at[0], at[1])):
+			e.append("%s: notes는 배치 안의 {at: [x, y], text}" % where)
 
 
 static func _validate_range(e: PackedStringArray, db: Dictionary) -> void:

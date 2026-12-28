@@ -13,6 +13,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 	return {
 		"version": int(db.rules.save_version),
 		"credits": int(db.rules.start_credits),
+		"xp": 0,
 		"stash": [],
 		"backpack": [],
 		"pouch": [],
@@ -86,6 +87,12 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 	if typeof(stats) == TYPE_DICTIONARY:
 		for k in p.stats:
 			p.stats[k] = int(stats.get(k, 0))
+	# 경험치가 없던 0.17까지의 세이브는 지금까지의 생환과 끝낸 의뢰만큼 쳐 준다
+	var earned := int(p.stats.extracted) * int(db.rules.xp.extract)
+	for id in p.quests:
+		if p.quests[id].state == "claimed":
+			earned += int(db.quests[id].reward.get("xp", 0))
+	p.xp = maxi(0, int(data.get("xp", earned)))
 	return {"ok": true, "profile": p, "warnings": warnings}
 
 

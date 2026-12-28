@@ -13,14 +13,19 @@ const SaveCodec = preload("res://core/save_codec.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
+const Crafting = preload("res://core/crafting.gd")
+const Progress = preload("res://core/progress.gd")
 
 var db: Dictionary = {}
 var profile: Dictionary = {}
 var save_path := ""
 ## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다.
 ## 키·기본값·형식은 여기 한 곳. 저장 파일에 없거나 형식이 다른 키는 기본값을 쓴다.
-const SETTINGS_DEFAULT := {"difficulty": "normal", "vibration": true, "screen_shake": true, "damage_numbers": true, "fx_low": false}
-var settings := SETTINGS_DEFAULT.duplicate()
+## custom = 난이도 '직접 설정'의 배율 {키: 값}, button_scale = 터치 버튼 크기 배율
+const SETTINGS_DEFAULT := {"difficulty": "normal", "custom": {}, "vibration": true, "screen_shake": true, "damage_numbers": true,
+	"fps60": true, "fx_low": false, "left_hand": false, "button_scale": 1.0}
+const BUTTON_SCALES := [0.85, 1.0, 1.2]
+var settings := SETTINGS_DEFAULT.duplicate(true)
 var settings_path := ""
 ## 부팅 중 생긴 안내 문구 (세이브 정리, 비정상 종료 정산, 기본 키트 지급)
 var notices := PackedStringArray()
@@ -92,6 +97,10 @@ func upgrade_facility(id: String) -> Dictionary:
 	return _apply(Facilities.upgrade(profile, db, id))
 
 
+func craft(id: String) -> Dictionary:
+	return _apply(Crafting.craft(profile, db, id))
+
+
 func sort(container: String, order: Array) -> Dictionary:
 	return _apply(Loadout.sort(profile, db, container, order))
 
@@ -136,20 +145,37 @@ func load_settings(p_db: Dictionary, path: String) -> void:
 			settings[key] = data[key]
 	if not db.difficulty.has(settings.difficulty):
 		settings.difficulty = SETTINGS_DEFAULT.difficulty
+	for k in settings.custom.keys():  # 범위는 RaidRules.difficulty가 맞춘다. 여기서는 숫자가 아닌 값만 거른다
+		if typeof(settings.custom[k]) != TYPE_FLOAT:
+			settings.custom.erase(k)
+	settings.button_scale = clampf(settings.button_scale, BUTTON_SCALES[0], BUTTON_SCALES[-1])
 
 
 func set_difficulty(id: String) -> bool:
 	if not db.difficulty.has(id):
 		return false
 	settings.difficulty = id
-	return SaveStore.write_atomic(settings_path, JSON.stringify(settings))
+	return _save_settings()
 
 
-## 켜고 끄는 설정 (진동·화면 흔들림·데미지 숫자·효과 낮게). 없는 키나 형식이 다르면 거부
-func set_option(key: String, on: bool) -> bool:
-	if key == "difficulty" or typeof(SETTINGS_DEFAULT.get(key)) != TYPE_BOOL:
+## 난이도 '직접 설정'의 배율 하나 (범위를 벗어나면 끝 값으로)
+func set_custom(key: String, value: float) -> bool:
+	var limits: Dictionary = db.difficulty.custom.limits
+	if not limits.has(key):
 		return false
-	settings[key] = on
+	settings.custom[key] = clampf(value, float(limits[key][0]), float(limits[key][1]))
+	return _save_settings()
+
+
+## 난이도 밖의 설정. 없는 키나 형식이 다르면 거부
+func set_option(key: String, value) -> bool:
+	if key in ["difficulty", "custom"] or typeof(value) != typeof(SETTINGS_DEFAULT.get(key)):
+		return false
+	settings[key] = value
+	return _save_settings()
+
+
+func _save_settings() -> bool:
 	return SaveStore.write_atomic(settings_path, JSON.stringify(settings))
 
 
@@ -161,11 +187,13 @@ func deploy(map_id: String) -> Dictionary:
 	return r
 
 
-## report: {map, kills: {적 id: 수}} -> 의뢰 진행도 (정산과 같은 저장 한 번에 반영)
+## report: {map, kills: {적 id: 수}} -> 의뢰 진행도와 경험치 (정산과 같은 저장 한 번에 반영)
 func finish_raid(outcome: String, loadout: Dictionary, report := {}) -> Dictionary:
 	var settled := RaidRules.settle(profile, outcome, loadout)
 	if settled.ok:
-		settled = Quests.on_raid(settled.profile, db, report.merged({"outcome": outcome}))
+		report = report.merged({"outcome": outcome})
+		settled = Quests.on_raid(settled.profile, db, report)
+		settled = Progress.on_raid(settled.profile, db, report)
 	var r := _apply(settled)
 	var starter := Loadout.ensure_starter(profile, db)
 	if r.ok and starter.granted:

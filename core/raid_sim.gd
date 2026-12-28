@@ -50,15 +50,15 @@ var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거�
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
-var diff: Dictionary     # 난이도 배율 (data/difficulty.json)
+var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
 var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의 (출격 동안 고정)
 
 
 ## layout을 주면 지도 생성을 건너뛴다 (테스트용 고정 지도)
-func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p_layout := {}, difficulty := "normal", condition := {}) -> void:
+func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p_layout := {}, p_diff := {}, condition := {}) -> void:
 	db = p_db
 	cond = condition
-	diff = db.difficulty.get(difficulty, db.difficulty.normal)
+	diff = p_diff if not p_diff.is_empty() else db.difficulty.normal
 	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 사격장은 배치에 지도 정의가 딸려 온다
 	rules = db.rules
 	ctl = rules.controls

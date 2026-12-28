@@ -67,6 +67,7 @@ static func claim(profile: Dictionary, db: Dictionary, id: String) -> Dictionary
 			return {"ok": false, "profile": profile, "reason": "창고 공간 부족"}
 		p.stash = added.stacks
 	p.credits = int(p.credits) + int(q.reward.get("credits", 0))
+	p.xp += int(q.reward.get("xp", 0))
 	p.quests[id].state = "claimed"
 	return {"ok": true, "profile": p}
 

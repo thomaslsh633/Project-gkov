@@ -14,6 +14,17 @@ static func condition(db: Dictionary, map_id: String, raids: int) -> Dictionary:
 	return db.conditions[cycle[raids % cycle.size()]]
 
 
+## 전역 설정에서 고른 난이도의 배율. limits가 있는 난이도(직접 설정)는 설정의 custom 값을 그 범위 안에서 쓴다
+static func difficulty(db: Dictionary, settings: Dictionary) -> Dictionary:
+	var d: Dictionary = db.difficulty.get(settings.get("difficulty", ""), db.difficulty.normal)
+	if not d.has("limits"):
+		return d
+	var out := d.duplicate()
+	for k in d.limits:
+		out[k] = clampf(float(settings.get("custom", {}).get(k, d[k])), float(d.limits[k][0]), float(d.limits[k][1]))
+	return out
+
+
 static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dictionary:
 	if profile.raid != null:
 		return {"ok": false, "profile": profile, "reason": "이미 레이드 중"}

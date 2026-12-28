@@ -31,6 +31,8 @@ const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const RangeLayout = preload("res://core/range_layout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Progress = preload("res://core/progress.gd")
+const Crafting = preload("res://core/crafting.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -59,6 +61,8 @@ func _initialize() -> void:
 		test_map_gen()
 		test_raid_sim()
 		test_architecture()
+		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
+		await test_stash_scroll()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -68,6 +72,30 @@ func check(cond: bool, msg: String) -> void:
 	if not cond:
 		failures += 1
 		printerr("실패: " + msg)
+
+
+## 창고 아래쪽 칸을 골라도 목록이 맨 위로 튀지 않는다
+func test_stash_scroll() -> void:
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.facilities.storage = db.facilities.storage.levels.size()  # 스크롤이 생기도록 가장 큰 창고
+	for i in 60:
+		g.profile.stash.append(Inventory.new_stack(db.items, "fuel_can", 1))
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.open_page("trader")
+	await process_frame
+	h._scrolls[0].scroll_vertical = 200  # 상인 탭의 첫 스크롤이 창고
+	h.sel = {"src": "stash", "index": 30}
+	h.refresh()
+	check(h._scrolls[0].scroll_vertical == 200, "창고 스크롤 유지: %d" % h._scrolls[0].scroll_vertical)
+	h.open_page("gear")
+	check(h._scrolls.all(func(x): return x.scroll_vertical == 0), "다른 탭은 맨 위부터")
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
 
 
 func test_inventory() -> void:
@@ -506,6 +534,9 @@ func test_raid_sim() -> void:
 	_test_items_016()
 	_test_tiles_017()
 	_test_raid_017()
+	_test_growth_018()
+	_test_crafting_018()
+	_test_settings_018()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -754,14 +785,14 @@ func _test_base_layout() -> void:
 
 
 func _test_difficulty() -> void:
-	var easy = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, "easy")
-	var hard = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, "hard")
+	var easy = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, db.difficulty.easy)
+	var hard = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, db.difficulty.hard)
 	check(easy.enemies.size() < hard.enemies.size(), "어려움일수록 적이 많음")
 	check(hard.enemies[0].hp > float(db.enemies[hard.enemies[0].id].hp), "어려움: 적 체력 증가")
 	# 같은 적의 같은 총알: 쉬움이 덜 아프다
 	var dmg := {}
 	for d in ["easy", "hard"]:
-		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(12, 12), d)
+		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(12, 12), db.difficulty[d])
 		s._hit_player(db.items.pistol_p12.weapon, Vector2.RIGHT)
 		dmg[d] = float(db.rules.player.hp) - s.player.hp
 	check(dmg.easy < dmg.hard, "쉬움: 받는 피해 감소")
@@ -1590,20 +1621,20 @@ func _test_raid_017() -> void:
 	var names: Array = [0, 1, 2, 3, 4].map(func(n): return RaidRules.condition(db, "factory", n).id)
 	check(names == ["day", "rain", "night", "fog", "day"], "시간·날씨는 출격마다 차례로 %s" % [names])
 	var night: Dictionary = db.conditions.night
-	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, "normal", night)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, {}, night)
 	sim.player.pos = Vector2(5.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
 	sim.tick(1.0 / 30.0, {})
 	check(sim.can_see(Vector2(18.5, 10.5)) and not sim.can_see(Vector2(20.5, 10.5)) and sim.enemies[0].state == "patrol", "밤: 내 시야 14m, 11m 앞 적도 나를 못 봄")
-	sim = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_light"}), 1, L, "normal", night)
+	sim = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_light"}), 1, L, {}, night)
 	sim.player.pos = Vector2(5.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
 	sim.tick(1.0 / 30.0, {})
 	check(sim.can_see(Vector2(24.5, 10.5)) and sim.enemies[0].state == "attack", "손전등: 멀리 보이지만 들킴")
 	for id in ["day", "rain"]:
-		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, "normal", db.conditions[id])
+		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, {}, db.conditions[id])
 		sim.enemies = [_idle_enemy(Vector2(12.5, 20.5), Vector2.DOWN)]
 		sim.player.pos = Vector2(12.5, 10.5)  # 10m (약탈자 청각 12m)
 		sim.tick(1.0 / 30.0, {"fire": true})
@@ -1643,3 +1674,154 @@ func _test_raid_017() -> void:
 	for want in ["throw_smoke: throw.sec", "throw_frag: throw.kind", "conditions/fog: enemy_vision", "conditions 'snow'", "vault.key", "callouts.spot"]:
 		check(want in errs, "검증기: " + want)
 
+
+## 0.18: 경험치·레벨 (처치·생환·의뢰로 얻고, 시설 단계의 조건이 된다)
+func _test_growth_018() -> void:
+	var p := SaveCodec.new_profile(db)
+	var need := int(db.rules.xp.levels[1])
+	check(Progress.level(p, db) == 1 and Progress.to_next(p, db) == need, "처음은 레벨 1")
+	p.xp = need - 1
+	check(Progress.level(p, db) == 1 and Progress.to_next(p, db) == 1, "경계 바로 아래")
+	p.xp = need
+	check(Progress.level(p, db) == 2, "경계에서 레벨 2")
+	p.xp = 999999
+	check(Progress.level(p, db) == db.rules.xp.levels.size() and Progress.to_next(p, db) == 0, "최고 레벨에서 멈춤")
+
+	p = SaveCodec.new_profile(db)
+	var kills := {"scrapper": 2, "rifleman": 1, "target_dummy": 3}
+	var by_kills := 2 * int(db.enemies.scrapper.xp) + int(db.enemies.rifleman.xp)
+	check(Progress.on_raid(p, db, {"outcome": "died", "map": "factory", "kills": kills}).profile.xp == by_kills and p.xp == 0, "처치 경험치는 죽어도 받음, 표적은 0")
+	check(Progress.on_raid(p, db, {"outcome": "extracted", "map": "factory", "kills": kills}).profile.xp == by_kills + int(db.rules.xp.extract), "생환 보너스")
+	var g := GameState.new()
+	GameState.delete_slot(SAVE)
+	g.setup(db, SAVE)
+	var before := g.profile.duplicate(true)
+	g.deploy("factory")
+	g.finish_raid("extracted", {"equipment": g.profile.equipment, "backpack": [], "pouch": []}, {"map": "factory", "kills": {"scrapper": 5}})
+	var again := GameState.new()
+	again.setup(db, SAVE)
+	check(again.profile.xp == 5 * int(db.enemies.scrapper.xp) + int(db.rules.xp.extract), "정산과 함께 경험치 저장")
+	var sum := HideoutLogic.raid_summary(before, again.profile, db)
+	check(sum.xp == again.profile.xp and sum.levels == [1, 2] and sum.to_next == int(db.rules.xp.levels[2]) - again.profile.xp, "결과 화면: 얻은 경험치와 레벨 변화")
+	g.free()
+	again.free()
+	GameState.delete_slot(SAVE)
+
+	# 의뢰 보상과 옛 세이브
+	p = SaveCodec.new_profile(db)
+	p.stash.append(Inventory.new_stack(db.items, "copper_wire", 3))
+	p = Quests.claim(Quests.accept(p, db, "q_first_haul").profile, db, "q_first_haul").profile
+	check(p.xp == int(db.quests.q_first_haul.reward.xp) and "경험치" in HideoutLogic.quest_reward(db, "q_first_haul"), "의뢰 보상 경험치")
+	p.stats.extracted = 3
+	var old: Dictionary = JSON.parse_string(SaveCodec.encode(p))
+	check(SaveCodec.decode(JSON.stringify(old), db).profile == p, "경험치 저장 왕복")
+	old.erase("xp")
+	check(SaveCodec.decode(JSON.stringify(old), db).profile.xp == p.xp + 3 * int(db.rules.xp.extract), "경험치가 없던 세이브: 생환과 끝낸 의뢰만큼 쳐 줌")
+
+	# 레벨 조건: 시설
+	p = SaveCodec.new_profile(db)
+	p.credits = 9000
+	p.stash = [Inventory.new_stack(db.items, "circuit_board", 2)]
+	var card := HideoutLogic.facility_card(p, db, "pouch")
+	check(Facilities.upgrade(p, db, "pouch").reason == "레벨 2부터" and not card.can and card.action.label == "레벨 2부터", "레벨이 모자라면 시설 업그레이드 불가, 버튼에 이유")
+	p.xp = need
+	check(Facilities.upgrade(p, db, "pouch").ok and HideoutLogic.facility_card(p, db, "pouch").action.label == "업그레이드", "레벨이 되면 업그레이드")
+
+
+## 0.18: 작업대 제작과 작업대 화면
+func _test_crafting_018() -> void:
+	var p := SaveCodec.new_profile(db)
+	p.stash = [Inventory.new_stack(db.items, "screw_pack", 4)]
+	check(not Crafting.craft(p, db, "gold_watch").ok and Crafting.craft(p, db, "kit_weapon").reason == "재료 부족", "제작법·재료가 없으면 제작 불가")
+	p.stash.append(Inventory.new_stack(db.items, "duct_tape", 1))
+	var r := Crafting.craft(p, db, "kit_weapon")
+	check(r.ok and Inventory.count(r.profile.stash, "kit_weapon") == 1 and Inventory.count(r.profile.stash, "screw_pack") == 1 and Inventory.count(r.profile.stash, "duct_tape") == 0, "제작: 재료를 쓰고 결과물이 창고에")
+	check(Inventory.count(p.stash, "screw_pack") == 4, "제작해도 원본 프로필은 그대로")
+	check(Crafting.craft(p, db, "ammo_762").reason == "레벨 5부터", "제작법 레벨 조건")
+	# 재료가 스택째 없어지지 않으면 새 칸이 필요하다
+	var full := SaveCodec.new_profile(db)
+	full.stash = [Inventory.new_stack(db.items, "screw_pack", 5), Inventory.new_stack(db.items, "duct_tape", 5)]
+	while full.stash.size() < Loadout.capacity(full, db, "stash"):
+		full.stash.append(Inventory.new_stack(db.items, "fuel_can", 1))
+	r = Crafting.craft(full, db, "kit_weapon")
+	check(r.reason == "창고 공간 부족" and r.profile == full, "창고가 차면 재료를 쓰지 않음")
+	# 어떤 제작법도 재료값보다 비싸게 팔리지 않는다 (사서 만들어 파는 무한 돈벌이 방지)
+	var loops: Array = db.recipes.keys().filter(func(id):
+		var cost := 0
+		for it in db.recipes[id].items:
+			cost += int(db.items[it.id].price) * int(it.qty)
+		return Shop.sell_value(db, Inventory.new_stack(db.items, id, int(db.recipes[id].qty))) >= cost)
+	check(loops.is_empty(), "제작 되팔기 이득 없음: %s" % [loops])
+
+	# 화면: 고르고 만들기, 못 만들면 버튼에 이유
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.stash = [Inventory.new_stack(db.items, "powder_can", 1), Inventory.new_stack(db.items, "copper_wire", 1)]
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.open_page("workbench")
+	check(_find_button(h, "재료 부족").disabled, "작업대: 재료가 없으면 버튼에 이유")
+	_find_button(h, "9mm 탄 ×100").pressed.emit()
+	_find_button(h, "제작").pressed.emit()
+	check(Inventory.count(g.profile.stash, "ammo_9mm") == 100 and g.profile.stash.size() == 1 and h.recipe_id == "ammo_9mm", "작업대: 제작 버튼")
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
+	check(db.base.stations.values().any(func(s): return s.page == "workbench"), "거점에 작업대 정류장")
+
+	# 검증기: 제작·레벨·안내 글씨
+	var bad: Dictionary = db.duplicate(true)
+	bad.recipes.kit_weapon.items[0].id = "nothing"
+	bad.recipes.ammo_9mm.items[0].id = "ammo_9mm"
+	bad.recipes.mod_2x.level = 99
+	bad.facilities.storage.levels[1].level = 0
+	bad.rules.xp.levels[3] = 1
+	bad.base.notes[0].at = [99, 1]
+	bad.range.notes[0].text = ""
+	bad.difficulty.custom.limits.enemy_vision = [0.5, 3.0]
+	bad.difficulty.custom.limits.enemy_hp = [0, 2]
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	for want in ["recipes/kit_weapon: items: 아이템 'nothing'", "recipes/ammo_9mm: 재료는 자기 자신이", "recipes/mod_2x: level은 1~", "facilities/storage 2단계: level은",
+			"xp.levels는 점점 커져야", "base: notes는", "range: notes는", "시작하자마자 발견됨", "difficulty/custom: limits.enemy_hp"]:
+		check(want in errs, "검증기: %s" % want)
+
+
+## 0.18: 직접 설정 난이도, 화면·조작 설정
+func _test_settings_018() -> void:
+	var path := "user://test_settings_018.json"
+	GameState.delete_slot(path)
+	check(RaidRules.difficulty(db, {}) == db.difficulty.normal and RaidRules.difficulty(db, {"difficulty": "hard"}) == db.difficulty.hard, "난이도 배율: 기본은 보통")
+	var g := GameState.new()
+	g.load_settings(db, path)
+	var t := Title.new()
+	root.add_child(t)
+	t.bind(g, db, 3)
+	t._settings()
+	check(_find_button(t, "+") == null, "보통 난이도에서는 배율 조절이 안 보임")
+	_find_button(t, "직접 설정").pressed.emit()
+	_find_button(t, "+").pressed.emit()
+	check(g.settings.difficulty == "custom" and is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, 1.1), "직접 설정: + 한 번에 10%")
+	for i in 30:
+		_find_button(t, "−").pressed.emit()
+	check(is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, float(db.difficulty.custom.limits.enemy_count[0])), "직접 설정: 범위 끝에서 멈춤")
+	_find_button(t, "버튼 크기 : 100%").pressed.emit()
+	check(is_equal_approx(g.settings.button_scale, 1.2) and _find_button(t, "버튼 크기 : 120%") != null, "버튼 크기 바꾸기")
+	_find_button(t, "왼손 모드").toggled.emit(true)
+	t.free()
+	check(not g.set_custom("speed", 1.0) and not g.set_option("custom", {}) and not g.set_option("button_scale", true), "설정: 없는 키·다른 형식 거부")
+	var g2 := GameState.new()
+	g2.load_settings(db, path)
+	check(g2.settings == g.settings and g2.settings.left_hand, "직접 설정·화면 설정 저장 왕복")
+	var few = RaidSim.new(db, "factory", _raid_loadout(), 5, {}, RaidRules.difficulty(db, g2.settings))
+	check(few.enemies.size() < RaidSim.new(db, "factory", _raid_loadout(), 5).enemies.size(), "직접 설정이 레이드에 적용됨")
+	# 손으로 고친 설정 파일: 숫자가 아닌 배율은 버리고 범위 밖은 끝 값으로
+	SaveStore.write_atomic(path, JSON.stringify({"difficulty": "custom", "custom": {"enemy_hp": "x", "enemy_damage": 99}, "button_scale": 9}))
+	var g3 := GameState.new()
+	g3.load_settings(db, path)
+	var d := RaidRules.difficulty(db, g3.settings)
+	check(d.enemy_hp == 1.0 and d.enemy_damage == 2.0 and g3.settings.button_scale == 1.2 and g3.settings.fps60 == true, "망가진 설정 값 정리")
+	for n in [g, g2, g3]:
+		n.free()
+	GameState.delete_slot(path)

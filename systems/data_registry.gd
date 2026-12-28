@@ -15,6 +15,7 @@ const TABLES := {
 	"difficulty": "difficulty.json",
 	"quests": "quests.json",
 	"facilities": "facilities.json",
+	"recipes": "recipes.json",
 }
 ## 스킨 id -> 파일. 데이터에는 id만 두고 경로는 여기 한 곳에서 만든다.
 const SKIN_PATH := "res://skins/%s.png"

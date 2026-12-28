@@ -1,0 +1,20 @@
+[
+  { "id": "kit_weapon", "qty": 1, "items": [{ "id": "screw_pack", "qty": 3 }, { "id": "duct_tape", "qty": 1 }] },
+  { "id": "ammo_9mm", "qty": 100, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "copper_wire", "qty": 1 }] },
+  { "id": "throw_lure", "qty": 2, "items": [{ "id": "battery_cell", "qty": 1 }, { "id": "cable_reel", "qty": 1 }] },
+  { "id": "ammo_12g", "qty": 30, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "screw_pack", "qty": 1 }] },
+  { "id": "ammo_45", "qty": 70, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "copper_wire", "qty": 1 }] },
+  { "id": "kit_armor", "qty": 1, "level": 2, "items": [{ "id": "steel_plate", "qty": 1 }, { "id": "duct_tape", "qty": 2 }] },
+  { "id": "throw_smoke", "qty": 2, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "duct_tape", "qty": 2 }] },
+  { "id": "mod_light", "qty": 1, "level": 2, "items": [{ "id": "battery_cell", "qty": 1 }, { "id": "glass_lens", "qty": 1 }] },
+  { "id": "medkit", "qty": 1, "level": 3, "items": [{ "id": "bandage", "qty": 3 }, { "id": "painkiller", "qty": 1 }] },
+  { "id": "ammo_556", "qty": 60, "level": 3, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "copper_wire", "qty": 2 }] },
+  { "id": "throw_frag", "qty": 2, "level": 3, "items": [{ "id": "powder_can", "qty": 2 }, { "id": "screw_pack", "qty": 2 }] },
+  { "id": "mod_grip", "qty": 1, "level": 3, "items": [{ "id": "steel_plate", "qty": 1 }, { "id": "screw_pack", "qty": 3 }, { "id": "duct_tape", "qty": 1 }] },
+  { "id": "mod_dot", "qty": 1, "level": 3, "items": [{ "id": "glass_lens", "qty": 1 }, { "id": "circuit_board", "qty": 1 }] },
+  { "id": "mod_extmag", "qty": 1, "level": 4, "items": [{ "id": "steel_plate", "qty": 2 }, { "id": "screw_pack", "qty": 3 }] },
+  { "id": "mod_laser", "qty": 1, "level": 4, "items": [{ "id": "glass_lens", "qty": 1 }, { "id": "circuit_board", "qty": 1 }, { "id": "battery_cell", "qty": 1 }] },
+  { "id": "ammo_762", "qty": 60, "level": 5, "items": [{ "id": "powder_can", "qty": 2 }, { "id": "copper_wire", "qty": 2 }] },
+  { "id": "ammo_556_ap", "qty": 40, "level": 5, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "steel_plate", "qty": 1 }, { "id": "copper_wire", "qty": 1 }] },
+  { "id": "mod_2x", "qty": 1, "level": 5, "items": [{ "id": "glass_lens", "qty": 3 }, { "id": "screw_pack", "qty": 2 }] }
+]

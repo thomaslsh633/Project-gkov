@@ -12,6 +12,8 @@ const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const Grid = preload("res://core/grid.gd")
 const Throwables = preload("res://core/throwables.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
+const Style = preload("res://scenes/ui/ui_style.gd")
 
 const WALL_HEIGHT := 2.0
 const COVER_HEIGHT := 1.0  # 낮은 엄폐물: 총구 높이보다 낮게
@@ -36,7 +38,7 @@ var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
-var _opts := {}                  # 설정: vibration, screen_shake, damage_numbers, fx_low
+var _opts := {}                  # 전역 설정 (start 참고)
 var _doors: Array = []           # sim.doors와 같은 순서
 var _throw_mark: MeshInstance3D  # 던질 자리와 범위
 var _lamp: SpotLight3D           # 손전등
@@ -57,18 +59,20 @@ class FogFan extends Node2D:
 var _state := {}         # 마지막 sim.hud()
 
 
-## settings: 전역 설정 사전 (difficulty, vibration, screen_shake, damage_numbers, fx_low). 빠진 키는 기본값
+## settings: 전역 설정 사전 (GameState.SETTINGS_DEFAULT). 빠진 키는 기본값
 ## layout을 주면 지도를 만들지 않고 그 배치를 쓴다 (사격장: 배치에 "map" 정의가 딸려 오고 결과는 정산하지 않는다)
 ## condition: 시간·날씨 (data/conditions.json의 한 항목). 비우면 맑은 낮
 func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}, layout := {}, condition := {}) -> void:
 	_opts = settings
-	sim = RaidSim.new(db, map_id, loadout, seed, layout, settings.get("difficulty", "normal"), condition)
+	sim = RaidSim.new(db, map_id, loadout, seed, layout, RaidRules.difficulty(db, settings), condition)
 	hud = RaidHud.new()
 	hud.db = db
 	hud.practice = layout.has("map")
 	hud.condition = condition.get("name", "")
 	hud.vibration = settings.get("vibration", true)
 	hud.damage_numbers = settings.get("damage_numbers", true)
+	hud.left_hand = settings.get("left_hand", false)
+	hud.button_scale = settings.get("button_scale", 1.0)
 	add_child(hud)
 	hud.bag_requested.connect(_show_window)
 	hud.transfer_requested.connect(func(from: String, index: int): sim.transfer(from, index); _after_transfer())
@@ -278,6 +282,9 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	zone.height = 0.02
 	for c in L.extracts:
 		_sign(_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5)), "출구" if hud.practice else "탈출", 0.6)
+
+	for n in sim.map_def.get("notes", []):
+		add_child(Style.floor_note(n.text, n.at))
 
 	var mask := SubViewport.new()
 	mask.size = FOG_MASK_PX

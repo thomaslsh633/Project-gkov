@@ -1,4 +1,4 @@
-## 출격 결과 화면: 생환/사망/포기, 생존 시간·처치·가치 변화, 획득·손실 목록. "거점으로"를 누르면 closed.
+## 출격 결과 화면: 생환/사망/포기, 생존 시간·처치·경험치·가치 변화, 획득·손실 목록. "거점으로"를 누르면 closed.
 extends Control
 
 signal closed
@@ -36,7 +36,11 @@ func setup(db: Dictionary, outcome: String, summary: Dictionary, stats: Dictiona
 	var left := Style.section(body, "기록")
 	left.get_parent().custom_minimum_size.x = 320
 	var t := int(stats.time_sec)
-	for row in [["생존 시간", "%d:%02d" % [t / 60, t % 60]], ["처치", "%d" % int(stats.kills)],
+	var lv: Array = summary.levels
+	var level_text := "레벨 업! %d → %d" % lv if lv[1] > lv[0] else "레벨 %d" % lv[1]
+	if int(summary.to_next) > 0:
+		level_text += " · 다음까지 %d" % int(summary.to_next)
+	for row in [["생존 시간", "%d:%02d" % [t / 60, t % 60]], ["처치", "%d" % int(stats.kills)], ["경험치 · " + level_text, "+%d" % int(summary.xp)],
 			["가치 변화", "%s%d 크레딧" % ["+" if summary.delta_value >= 0 else "−", absi(int(summary.delta_value))]]]:
 		left.add_child(Style.label(row[0], 15, Style.DIM))
 		left.add_child(Style.label(row[1], 30))

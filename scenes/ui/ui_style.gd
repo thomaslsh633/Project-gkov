@@ -51,6 +51,19 @@ static func label(text: String, size := 18, color := TEXT) -> Label:
 	return l
 
 
+## 바닥에 눕힌 안내 글씨 (거점·사격장). 방의 가로 방향을 따라 적는다
+static func floor_note(text: String, at: Array) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = 48
+	l.pixel_size = 0.012
+	l.outline_size = 0
+	l.modulate = Color(1, 1, 1, 0.45)
+	l.rotation_degrees.x = -90
+	l.position = Vector3(at[0], 0.06, at[1])
+	return l
+
+
 ## 제목 + 내용을 담는 패널. 반환값은 내용을 넣을 VBox.
 static func section(parent: Control, title: String) -> VBoxContainer:
 	var panel := PanelContainer.new()

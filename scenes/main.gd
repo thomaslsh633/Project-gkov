@@ -18,6 +18,7 @@ const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const PLAYER_SKIN := "player"
 const OLD_SAVE := "user://save.json"  # 슬롯 이전의 세이브: 1번 슬롯으로 옮긴다
+const LOW_SCALE := 0.75  # 저사양 모드의 3D 해상도 배율
 
 var _db: Dictionary
 var _skin: Texture2D
@@ -43,7 +44,14 @@ func _ready() -> void:
 		DirAccess.rename_absolute(OLD_SAVE, GameState.slot_path(1))
 	Game.load_settings(_db, "user://settings.json")
 	Game.profile_changed.connect(_update_badges)
+	_video(false)
 	_show_title()
+
+
+## 프레임과 3D 해상도: 메뉴·거점은 늘 30프레임(발열·배터리), 레이드는 설정대로. 저사양이면 3D를 작게 그려 늘린다
+func _video(in_raid: bool) -> void:
+	Engine.max_fps = 60 if in_raid and Game.settings.fps60 else 30
+	get_viewport().scaling_3d_scale = LOW_SCALE if Game.settings.fx_low else 1.0
 
 
 func _show_title() -> void:
@@ -80,10 +88,11 @@ func _back_to_title() -> void:
 
 ## 거점은 레이드마다 새로 짓는다 (카메라가 겹치지 않게 레이드 동안은 없앤다)
 func _enter_base() -> void:
+	_video(false)
 	_base = Base.new()
 	add_child(_base)
 	move_child(_base, 0)  # 은신처 화면이 위에 그려지게
-	_base.build(_db, _skin)
+	_base.build(_db, _skin, Game.settings)
 	_base.station_opened.connect(func(page: String):
 		if page == "title":
 			_back_to_title()
@@ -104,7 +113,7 @@ func _update_badges(_p = null) -> void:
 	_base.set_badge("quests", "보상 %d" % ready if ready > 0 else "")
 	var can: int = _db.facilities.keys().filter(func(id):
 		var next = Facilities.next_level(Game.profile, _db, id)
-		return next != null and Facilities.can_afford(Game.profile, next)).size()
+		return next != null and Facilities.lack(Game.profile, _db, next) == "").size()
 	_base.set_badge("facilities", "가능 %d" % can if can > 0 else "")
 
 
@@ -112,6 +121,7 @@ func _update_badges(_p = null) -> void:
 func _start_range() -> void:
 	var raid := Raid.new()
 	await _loading("사격장", func():
+		_video(true)
 		_base.queue_free()
 		add_child(raid)
 		raid.start(_db, "range", RangeLayout.practice_loadout(Game.profile, _db), _skin, randi(), Game.settings, RangeLayout.build(_db.range)))
@@ -124,6 +134,7 @@ func _start_range() -> void:
 func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> void:
 	var raid := Raid.new()
 	await _loading("출격 준비", func():
+		_video(true)
 		_hideout.hide()
 		_base.queue_free()
 		add_child(raid)

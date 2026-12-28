@@ -1,4 +1,4 @@
-## 시작 화면: 새 게임/계속하기, 세이브 슬롯, 설정(난이도), 게임 종료.
+## 시작 화면: 새 게임/계속하기, 세이브 슬롯, 설정(난이도·화면·조작), 게임 종료.
 ## 세이브를 직접 불러오지 않고 start_requested로 알린다 (main이 Game을 슬롯에 연결한다).
 extends Control
 
@@ -6,6 +6,8 @@ signal start_requested(slot: int, fresh: bool)  # fresh = 슬롯을 지우고 �
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const GameState = preload("res://systems/game_state.gd")
+const RaidRules = preload("res://core/raid_rules.gd")
+const Progress = preload("res://core/progress.gd")
 
 const SLOTS := 3
 const BUTTON_W := 420.0
@@ -67,7 +69,7 @@ func _build_menu() -> void:
 func _slot_text(p: Dictionary) -> String:
 	if p.is_empty():
 		return "  비어 있음"
-	return "  크레딧 %d · 출격 %d회 (생환 %d)" % [int(p.credits), int(p.stats.raids), int(p.stats.extracted)]
+	return "  레벨 %d · 크레딧 %d · 출격 %d회 (생환 %d)" % [Progress.level(p, db), int(p.credits), int(p.stats.raids), int(p.stats.extracted)]
 
 
 func _button(text: String, font: int, height: float, on_press: Callable) -> Button:
@@ -81,50 +83,117 @@ func _button(text: String, font: int, height: float, on_press: Callable) -> Butt
 	return b
 
 
-# ---------- 설정: 난이도, 연출 ----------
+# ---------- 설정: 난이도 / 화면·조작 ----------
 
-const OPTIONS := [["vibration", "진동"], ["screen_shake", "화면 흔들림"], ["damage_numbers", "데미지 숫자"], ["fx_low", "효과 낮게 (저사양)"]]
+const OPTIONS := [["vibration", "진동"], ["screen_shake", "화면 흔들림"], ["damage_numbers", "데미지 숫자"],
+	["fps60", "레이드 60프레임"], ["fx_low", "저사양 모드"], ["left_hand", "왼손 모드"]]
+const CUSTOM_NAMES := {"enemy_count": "적의 수", "enemy_hp": "적의 체력", "enemy_damage": "적의 피해", "enemy_vision": "적의 시야",
+	"enemy_hearing": "적의 청력", "enemy_reaction": "적 반응 시간", "enemy_spread": "적 탄 퍼짐", "enemy_bullet_speed": "적 총알 속도"}
+const CUSTOM_STEP := 0.1
 
 func _settings() -> void:
 	var box := _modal("설정")
-	box.add_child(Style.label("난이도", 16, Style.DIM))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 12)
+	box.add_child(cols)
+	var left := Style.section(cols, "난이도 · 다음 출격부터 적용")
+	left.get_parent().custom_minimum_size.x = 580
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	box.add_child(row)
-	var desc := Style.label("", 16)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.custom_minimum_size = Vector2(0, 110)
+	left.add_child(row)
+	var detail := VBoxContainer.new()
+	detail.custom_minimum_size.y = 232  # 난이도를 바꿔도 창 크기가 그대로이게
+	left.add_child(detail)
 	var group := ButtonGroup.new()
 	for id in db.difficulty:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = group
 		b.text = db.difficulty[id].name
-		b.custom_minimum_size = Vector2(150, 64)
+		b.custom_minimum_size = Vector2(132, 64)
 		b.button_pressed = id == game.settings.difficulty
 		b.pressed.connect(func():
 			game.set_difficulty(id)
-			desc.text = _difficulty_text(id))
+			_show_difficulty(detail, id))
 		row.add_child(b)
-	desc.text = _difficulty_text(game.settings.difficulty)
-	box.add_child(desc)
-	box.add_child(Style.label("난이도는 다음 출격부터 적용됩니다.", 14, Style.DIM))
-	box.add_child(Style.label("연출", 16, Style.DIM))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	box.add_child(grid)
+	_show_difficulty(detail, game.settings.difficulty)
+
+	var right := Style.section(cols, "화면 · 조작")
+	right.get_parent().custom_minimum_size.x = 540
+	var grid := _grid2(right)
 	for o in OPTIONS:
 		var key: String = o[0]
 		var t := CheckButton.new()
 		t.text = o[1]
 		t.button_pressed = game.settings[key]
-		t.custom_minimum_size = Vector2(300, 56)
+		t.custom_minimum_size = Vector2(0, 56)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.toggled.connect(func(on: bool): game.set_option(key, on))
 		grid.add_child(t)
+	var size_b := Button.new()
+	size_b.text = _button_size_text()
+	size_b.custom_minimum_size = Vector2(0, 56)
+	size_b.pressed.connect(func():
+		var bigger := GameState.BUTTON_SCALES.filter(func(s): return s > game.settings.button_scale + 0.01)
+		game.set_option("button_scale", GameState.BUTTON_SCALES[0] if bigger.is_empty() else bigger[0])
+		size_b.text = _button_size_text())
+	right.add_child(size_b)
+	var note := Style.label("저사양: 그림자를 끄고 3D 해상도와 효과를 낮춥니다. 메뉴와 거점은 늘 30프레임입니다.\n왼손: 이동 스틱은 오른쪽, 조준과 버튼은 왼쪽으로 갑니다.", 14, Style.DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(note)
 	_close_button(box, "확인")
+
+
+func _button_size_text() -> String:
+	return "버튼 크기 : %d%%" % roundi(game.settings.button_scale * 100.0)
+
+
+func _grid2(parent: Control) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 8)
+	parent.add_child(grid)
+	return grid
+
+
+## 고른 난이도의 설명. 직접 설정(limits가 있는 난이도)이면 배율마다 [−] 값 [+]
+func _show_difficulty(box: Control, id: String) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
+	if not db.difficulty[id].has("limits"):
+		var desc := Style.label(_difficulty_text(id), 16)
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(desc)
+		return
+	var grid := _grid2(box)
+	for key in db.difficulty[id].limits:
+		_stepper(grid, key)
+
+
+func _stepper(parent: Control, key: String) -> void:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = SIZE_EXPAND_FILL
+	parent.add_child(row)
+	var caption := Style.label(CUSTOM_NAMES[key], 16)
+	caption.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(caption)
+	var value := Style.label("", 17)
+	value.custom_minimum_size.x = 54
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var refresh := func(): value.text = "%d%%" % roundi(RaidRules.difficulty(db, game.settings)[key] * 100.0)
+	for step in [-CUSTOM_STEP, CUSTOM_STEP]:
+		var b := Button.new()
+		b.text = "−" if step < 0.0 else "+"
+		b.custom_minimum_size = Vector2(52, 50)
+		b.pressed.connect(func():
+			game.set_custom(key, snappedf(RaidRules.difficulty(db, game.settings)[key] + step, CUSTOM_STEP))
+			refresh.call())
+		row.add_child(b)
+		if step < 0.0:
+			row.add_child(value)
+	refresh.call()
 
 
 func _difficulty_text(id: String) -> String:
@@ -174,7 +243,7 @@ func _close() -> void:
 func _modal(title: String) -> VBoxContainer:
 	_close()
 	_overlay = ColorRect.new()
-	_overlay.color = Color(0, 0, 0, 0.7)
+	_overlay.color = Color(0.04, 0.04, 0.04)  # 불투명: 반투명 창 뒤로 큰 메뉴 글자가 비치면 읽기 어렵다
 	add_child(_overlay)
 	_overlay.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	var center := CenterContainer.new()

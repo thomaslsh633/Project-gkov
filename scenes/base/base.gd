@@ -36,10 +36,13 @@ var _stick: TouchControls.Stick
 var _pad: TouchControls.Pad
 var _finger := {}  # 터치 index -> "stick" | "pad"
 var _near := -1
+var _opts := {}
 
 
-func build(p_db: Dictionary, skin: Texture2D) -> void:
+## settings: 전역 설정 사전 (여기서는 fx_low, left_hand, button_scale)
+func build(p_db: Dictionary, skin: Texture2D, settings := {}) -> void:
 	db = p_db
+	_opts = settings
 	layout = BaseLayout.parse(db.base)
 	pos = layout.spawn
 	_build_world(skin)
@@ -88,7 +91,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _pad.hit(event.position):
 				_finger[event.index] = "pad"
 				_pad.set_held(true)
-			elif event.position.x < get_viewport().get_visible_rect().size.x * 0.5:
+			elif (event.position.x < get_viewport().get_visible_rect().size.x * 0.5) != _opts.get("left_hand", false):
 				_finger[event.index] = "stick"
 				_stick.press(event.position)
 		else:
@@ -119,7 +122,7 @@ func _build_world(skin: Texture2D) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 20, 0)
 	sun.light_energy = 0.6
-	sun.shadow_enabled = true
+	sun.shadow_enabled = not _opts.get("fx_low", false)
 	sun.shadow_bias = 0.08  # 얇은 바닥 타일의 줄무늬 그림자 방지
 	sun.shadow_normal_bias = 2.0
 	add_child(sun)
@@ -150,6 +153,8 @@ func _build_world(skin: Texture2D) -> void:
 
 	for s in layout.stations:
 		_station(s)
+	for n in db.base.get("notes", []):
+		add_child(Style.floor_note(n.text, n.at))
 
 	_player = BlockCharacter.new()
 	add_child(_player)
@@ -177,6 +182,12 @@ func _station(s: Dictionary) -> void:
 		"trader":  # 상인: 계산대
 			_add(_box(Vector3(0.95, 0.9, 0.95)), _mat(Color(0.5, 0.5, 0.5)), at + Vector3(0, 0.45, 0))
 			_add(_box(Vector3(0.5, 0.1, 0.35)), _mat(Color(0.75, 0.75, 0.75)), at + Vector3(0, 0.95, 0))
+		"workbench":  # 작업대: 다리 둘, 두꺼운 상판, 바이스와 공구 상자
+			for x in [-0.4, 0.4]:
+				_add(_box(Vector3(0.12, 0.75, 0.6)), _mat(Color(0.3, 0.3, 0.32)), at + Vector3(x, 0.38, 0))
+			_add(_box(Vector3(1.0, 0.14, 0.75)), _mat(Color(0.52, 0.52, 0.53)), at + Vector3(0, 0.82, 0))
+			_add(_box(Vector3(0.22, 0.22, 0.3)), _mat(Color(0.25, 0.25, 0.27)), at + Vector3(-0.28, 1.0, 0.1))
+			_add(_box(Vector3(0.36, 0.2, 0.24)), _mat(Color(0.7, 0.7, 0.72)), at + Vector3(0.24, 0.99, -0.08))
 		"quests":  # 의뢰 게시판: 세운 판과 종이
 			_add(_box(Vector3(1.0, 1.2, 0.08)), _mat(Color(0.4, 0.4, 0.42)), at + Vector3(0, 1.1, 0))
 			_add(_box(Vector3(0.3, 0.4, 0.02)), _mat(Color(0.9, 0.9, 0.9), true), at + Vector3(-0.2, 1.15, 0.05))
@@ -279,8 +290,9 @@ func _build_hud() -> void:
 	_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_stick)
 	_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_stick.home = Vector2(m.left + 130, view.y - m.bottom - 130)
+	var left: bool = _opts.get("left_hand", false)
+	_stick.home = Vector2(view.x - m.right - 130 if left else m.left + 130, view.y - m.bottom - 130)
 	_stick.zone = float(db.rules.controls.walk_zone)
-	_pad = TouchControls.Pad.new("상호작용", 62)
+	_pad = TouchControls.Pad.new("상호작용", 62 * float(_opts.get("button_scale", 1.0)))
 	root.add_child(_pad)
-	_pad.position = Vector2(view.x - m.right - 190, view.y - m.bottom - 190)
+	_pad.position = Vector2(m.left + 128 if left else view.x - m.right - 128, view.y - m.bottom - 128) - _pad.size / 2.0
