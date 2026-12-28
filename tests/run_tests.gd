@@ -2388,6 +2388,39 @@ func _test_windows_023() -> void:
 					least = mini(least, n)
 	check(inside == 0 and vault == 0 and least >= 2, "창은 바깥벽에만, 층마다 %d칸 이상, 잠긴 방에는 없음" % least)
 
+	# 규칙성: 모든 건물의 크기가 BAY의 배수이고, 창은 BAY마다 가운데 두 칸, 위아래 층의 벽·방문·창이 같은 자리
+	# (1층은 출입구와 로비만큼 트인다)
+	var uneven := 0
+	var askew := 0
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		var leaves := {}
+		for d in m.doors:
+			leaves[[d.cell, d.dir]] = true
+			leaves[[d.cell + d.dir, -d.dir]] = true
+		var kind := func(c: Vector2i, dir: Vector2i) -> int: return Grid.DOOR if leaves.has([c, dir]) else Grid.side(m.walls, m.size, c, dir)
+		for b in m.buildings:
+			uneven += 0 if b.rect.size.x % MapGen.BAY == 0 and b.rect.size.y % MapGen.BAY == 0 else 1
+			for dir in MapGen.SIDES:
+				var row := MapGen._face(b.rect, dir)
+				for k in row.size():
+					var top: int = kind.call(row[k] + Vector2i(0, m.rows * (b.floors - 1)), dir)
+					if b.kind != "vault" and b.floors > 1 and not MapGen.in_well(b, row[k]):
+						uneven += 0 if (top == Grid.WINDOW) == (k % MapGen.BAY in [1, 2]) else 1
+			for i in b.rect.get_area():
+				var c: Vector2i = b.rect.position + Vector2i(i % b.rect.size.x, i / b.rect.size.x)
+				if MapGen.in_well(b, c):
+					continue
+				for f in b.floors - 1:
+					for dir in MapGen.SIDES:
+						var low: int = kind.call(c + Vector2i(0, m.rows * f), dir)
+						var high: int = kind.call(c + Vector2i(0, m.rows * (f + 1)), dir)
+						askew += 0 if low == high or (f == 0 and low == Grid.OPEN) else 1
+	check(uneven == 0, "건물 크기는 4m의 배수, 창은 4m마다 2m")
+	check(askew == 0, "위아래 층의 방 벽·방문·창이 같은 자리")
+
 	# 화면: 유리는 칸마다 한 장, 깨지면 그 장만 사라진다
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
 	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)

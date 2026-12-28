@@ -4,7 +4,7 @@
     "enemies": ["scrapper", "rifleman"], "enemy_per_1000_cells": [2.0, 3.0], "enemy_spacing": 10,
     "extract_hold_sec": 5.0,
     "size": [84, 72], "buildings": [6, 9], "two_story": [2, 3], "crate_count": [24, 30],
-    "large": { "count": [1, 2], "floors": 3, "length": [30, 40] },
+    "large": { "count": [1, 2], "floors": 3, "length": [32, 40] },
     "crate_search_sec": 2.0, "body_search_sec": 1.0, "spawn_safe_radius": 24,
     "fences": [10, 16], "cover": [20, 28], "grass": [14, 20],
     "vault": { "key": "key_office", "table": "crate_vault" },

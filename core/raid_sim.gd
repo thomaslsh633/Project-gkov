@@ -709,7 +709,7 @@ func _update_bullets(dt: float) -> void:
 		var stop: Vector2 = b.pos + b.dir * t.dist
 		var through := break_glass(b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
-			# shortcut: 위층 창밖은 허공이라 총알이 창에서 사라진다. 층 사이로 보고 쏘게 되면 여기서 아래층으로 넘긴다
+			# 위층 창밖은 보여 주지 않는다(결정): 허공이라 총알은 창에서 사라진다
 			if t.hit != -2 or not through or floor_of(b.pos) == 0:
 				events.append({"type": "impact", "at": stop, "dir": b.dir, "surface": "wall" if t.hit == -2 else "body"})
 			continue
