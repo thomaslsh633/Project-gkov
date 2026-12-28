@@ -27,6 +27,8 @@ const HOLE_CRATE := 1.2
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
+const SKY := Color(0.05, 0.05, 0.05)
+const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
 const UPPER_DARK := 0.5   # 위층에 있을 때 아래층을 어둡게 하는 정도
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
@@ -42,7 +44,9 @@ var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _fog_span: float     # mask 한 변(m). 나를 따라다닌다
-var _ground_fog: ShaderMaterial
+var _env: Environment
+var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
+var _ground_fog: MeshInstance3D
 var _upper_fog: MeshInstance3D  # 위층의 안개 판. 위층에 있는 동안 아래층을 한 번 더 어둡게 한다
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
@@ -209,9 +213,11 @@ func _process(dt: float) -> void:
 	_fx.draw_bullets(sim.bullets, sim.can_see)
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
-	for f in range(1, sim.layout.size.y / sim.rows):
-		_cam.set_cull_mask_value(f + 1, story >= f)
-	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC)
+	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
+		_cam.set_cull_mask_value(f + 2, story >= f)
+	_surface.visible = story >= 0
+	_env.background_color = VOID if story < 0 else SKY
+	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC, story >= 0)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
@@ -223,22 +229,23 @@ func _process(dt: float) -> void:
 				away.append(p)
 	hud.fx.set_attackers(away)
 	var exit: Vector2 = _state.get("extract_vec", Vector2.ZERO)
-	var exit_seen := exit.length() < 30.0 and view.has_point(_screen(sim.flat(sim.player.pos) + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
-	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized(), ("출구 %dm" if hud.practice else "탈출 %dm") % int(exit.length()))
+	var exit_seen := exit.length() < 30.0 and view.has_point(_screen((sim.flat(sim.player.pos) if story >= 0 else sim.player.pos) + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
+	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized(), ("출구 %dm" if hud.practice else ("탈출 %dm" if story >= 0 else "계단 %dm")) % int(exit.length()))
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
 func _update_fog(dt: float, story: int) -> void:
 	var scale := FOG_MASK_PX / _fog_span
 	var origin := ((sim.flat(sim.player.pos) - Vector2.ONE * _fog_span / 2.0) * scale).floor() / scale  # 픽셀에 맞춰 옮겨야 경계가 떨리지 않는다
-	var lift := Vector2(origin.x, origin.y + story * sim.rows)
+	var lift: Vector2 = origin + sim.player.pos - sim.flat(sim.player.pos)
 	var pts := sim.vision_polygon()
 	for i in pts.size():
 		pts[i] = (pts[i] - lift) * scale
 	_fog_fan.center = (sim.player.pos - lift) * scale
 	_fog_fan.pts = pts
 	_fog_fan.queue_redraw()
-	_ground_fog.set_shader_parameter("origin", origin if story == 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
+	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에 깐다
+	_ground_fog.material_override.set_shader_parameter("origin", origin if story <= 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
 	var m: ShaderMaterial = _upper_fog.material_override
 	m.set_shader_parameter("origin", origin)
 	var dark: float = move_toward(m.get_shader_parameter("darkness"), UPPER_DARK if story > 0 else 0.0, dt * UPPER_DARK / RaidBlocks.FADE_SEC)
@@ -260,9 +267,9 @@ func _hole(p: Vector2, radius: float) -> Vector4:
 	return Vector4(at.x, at.y, at.z, radius)
 
 
-## 내가 있는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다)
+## 내가 있는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도)
 func _on_view(p: Vector2) -> bool:
-	return sim.floor_of(p) <= sim.floor_of(sim.player.pos)
+	return sim.floor_of(p) <= sim.floor_of(sim.player.pos) and not sim.apart(p, sim.player.pos)
 
 
 func _screen(p: Vector2) -> Vector2:
@@ -304,11 +311,12 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var ground := Vector2(L.size.x, sim.rows)  # 한 층의 크기
 	var light: float = sim.cond.get("light", 1.0)
 	var env := WorldEnvironment.new()
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color(0.05, 0.05, 0.05)
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.5, 0.5, 0.5) * light
+	_env = Environment.new()
+	env.environment = _env
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = SKY
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * light
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-60, 30, 0)
@@ -319,10 +327,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_cam.rotation.x = -atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z)
 	add_child(_cam)
 
-	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = ground
-	_add_mesh(floor_mesh, _mat(Color(0.32, 0.32, 0.32)), Vector3(ground.x / 2.0, 0, ground.y / 2.0))
-
+	add_child(_surface)
 	_blocks = RaidBlocks.new()
 	add_child(_blocks)
 	_blocks.setup(L, sim.doors)
@@ -333,10 +338,10 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	zone.bottom_radius = zone.top_radius
 	zone.height = 0.02
 	for c in L.extracts:
-		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5)).add_child(Style.world_sign("출구" if hud.practice else "탈출", Vector3(0, 0.6, 0)))
+		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5), _surface).add_child(Style.world_sign("출구" if hud.practice else "탈출", Vector3(0, 0.6, 0)))
 
 	for n in sim.map_def.get("notes", []):
-		add_child(Style.floor_note(n.text, n.at))
+		_surface.add_child(Style.floor_note(n.text, n.at))
 
 	var mask := SubViewport.new()
 	mask.size = Vector2i(FOG_MASK_PX, FOG_MASK_PX)
@@ -362,7 +367,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 			fog_mat.set_shader_parameter("darkness", 0.0)
 			_upper_fog = fog
 		else:
-			_ground_fog = fog_mat
+			_ground_fog = fog
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
 	_fx = RaidFx.new()
@@ -429,7 +434,7 @@ func _many(mesh: Mesh, at: Array, mat: Material) -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = mat
-	add_child(mi)
+	_surface.add_child(mi)
 
 
 func _character(rig: Dictionary, skin: Texture2D) -> Node3D:
@@ -439,12 +444,12 @@ func _character(rig: Dictionary, skin: Texture2D) -> Node3D:
 	return c
 
 
-func _add_mesh(mesh: Mesh, mat: Material, pos: Vector3) -> MeshInstance3D:
+func _add_mesh(mesh: Mesh, mat: Material, pos: Vector3, parent: Node3D = self) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = pos
-	add_child(mi)
+	parent.add_child(mi)
 	return mi
 
 

@@ -246,7 +246,8 @@ func _blow(dir: Vector3, speed: float, color: Color) -> void:
 	_weather.color = color
 
 
-func follow_weather(at: Vector2, storm: bool) -> void:
+func follow_weather(at: Vector2, storm: bool, outside: bool) -> void:
+	_weather.visible = outside
 	_weather.position = Vector3(at.x - (6.0 if storm else 1.5), 9.0 if not storm else 4.0, at.y - 1.0)
 	if storm and not _storm:
 		_storm = true
@@ -481,7 +482,7 @@ func _splat(at: Vector2, dir: Vector2, size: float) -> void:
 	_next_splat = (_next_splat + 1) % _splats.size()
 	var p := at + dir * 0.3
 	s.position = place.call(p, SPLAT_Y)
-	s.layers = 1 << story.call(p)
+	s.layers = 2 << story.call(p) if story.call(p) >= 0 else 1
 	s.basis = Basis(Vector3.UP, _rng.randf() * TAU)
 	s.scale = Vector3.ONE * size * _rng.randf_range(0.8, 1.2)
 	s.visible = true

@@ -603,7 +603,9 @@ func test_map_gen() -> void:
 		check(MapGen._all_reachable(m), "시드 %d: 모든 목표에 걸어서 도달" % seed)
 		check(not Grid.is_wall(m.walls, m.size, m.spawn) and m.extracts.size() == 2, "시드 %d: 출발점·탈출 지점" % seed)
 		var area: float = map.size[0] * map.size[1] / 1000.0
-		check(m.enemies.size() >= 1 and m.enemies.size() <= roundi(area * float(map.enemy_per_1000_cells[1])) and m.crates.size() > 0, "시드 %d: 적 %d, 상자 %d" % [seed, m.enemies.size(), m.crates.size()])
+		var deep := func(o): return o.cell.y >= m.size.y - m.rows  # 지하의 것
+		var foes: int = m.enemies.size() - m.enemies.filter(deep).size()
+		check(foes >= 1 and foes <= roundi(area * float(map.enemy_per_1000_cells[1])) and m.crates.size() > 0, "시드 %d: 적 %d, 상자 %d" % [seed, foes, m.crates.size()])
 		var apart := true
 		for i in m.enemies.size():
 			for j in range(i + 1, m.enemies.size()):
@@ -738,6 +740,7 @@ func test_raid_sim() -> void:
 	_test_noise_022()
 	_test_doors_023()
 	_test_windows_023()
+	_test_under_024()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -2453,6 +2456,135 @@ func _tower_layout() -> Dictionary:
 	return L
 
 
+## 0.24 지하 시설: 생성 규칙, 계단으로만 드나들기, 소리와 방향 안내, 안쪽 면만 그리는 벽
+func _test_under_024() -> void:
+	var map: Dictionary = db.maps.factory
+	var odd := 0        # 규칙에 어긋난 것
+	var sealed := 0     # 걸어서 못 가는 칸이 있는 지도
+	var leaky := 0      # 계단을 막아도 지하에 가는 지도
+	var faces := 0      # 빈 곳과 맞닿은 면 가운데 판이 없거나 방 안쪽을 보지 않는 것
+	var shapes := {}
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(map, rng)
+		var u: Dictionary = m.under
+		var top: int = m.size.y - m.rows
+		shapes[hash(m.walls.slice(top * m.size.x))] = true
+		var hatches: Array = m.buildings.filter(func(b): return b.kind == "hatch")
+		odd += 0 if u.stairs.size() in [2, 3] and hatches.map(func(b): return b.stairs[0]) == u.stairs and u.rooms.size() >= 4 else 1
+		odd += u.rooms.filter(func(r): return r.size.x % MapGen.BAY != 0 or r.size.y % MapGen.BAY != 0).size()
+		var loot: Array = m.crates.filter(func(o): return o.cell.y >= top)
+		odd += 0 if loot.size() >= 4 and loot.size() <= int(map.under.crates[1]) else 1
+		odd += loot.filter(func(o): return not u.rooms.any(func(r): return r.has_point(o.cell - Vector2i(0, top))) or m.doors.any(func(d): return o.cell in [d.cell, d.cell + d.dir])).size()
+		var foes: Array = m.enemies.filter(func(o): return o.cell.y >= top)
+		odd += 0 if foes.size() >= 1 and foes.size() <= int(map.under.enemies[1]) else 1
+		odd += foes.filter(func(o): return u.stairs.any(func(p): return Rect2i(p, MapGen.WELL).grow(6).has_point(o.cell - Vector2i(0, top)))).size()
+
+		for p in u.stairs:  # 계단에서 나오는 길은 트여 있다
+			for i in MapGen.WELL.x * 3:
+				odd += 0 if Grid.at(m.walls, m.size, p + Vector2i(i % MapGen.WELL.x, MapGen.WELL.y + i / MapGen.WELL.x + top)) == Grid.OPEN else 1
+
+		var probe: Dictionary = m.duplicate(true)
+		probe.enemies = []
+		probe.crates = []
+		var want := {}  # [칸, 방 안쪽 방향] : 판이 있어야 할 자리
+		for i in m.rows * m.size.x:
+			var c := Vector2i(i % m.size.x, i / m.size.x)
+			if MapGen.is_void(m.walls, m.size, u, c, top):
+				continue
+			if Grid.at(m.walls, m.size, c + Vector2i(0, top)) == Grid.OPEN and not u.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c)):
+				probe.crates.append({"cell": c + Vector2i(0, top)})
+			for dir in MapGen.SIDES:
+				if MapGen.is_void(m.walls, m.size, u, c + dir, top):
+					want[[Vector2(c) + Vector2(0.5, 0.5) + Vector2(dir) * 0.5, -dir]] = true
+					odd += 0 if Grid.side(m.walls, m.size, c + Vector2i(0, top), dir) == Grid.OPEN else 1
+		sealed += 0 if MapGen._all_reachable(probe) else 1
+		probe.crates = [loot[0]]
+		for p in u.stairs:
+			for y in MapGen.LANDING:
+				Grid.put_side(probe.walls, m.size, p + Vector2i(2, y), Vector2i.LEFT, Grid.WALL)
+		leaky += 1 if MapGen._all_reachable(probe) else 0
+
+		var blocks := RaidBlocks.new()
+		blocks._layout = m
+		blocks._rows = m.rows
+		blocks._under_row = top
+		for q in blocks._dig(u)[1]:
+			var n: Vector3 = q[0].basis.z
+			faces += 0 if want.erase([Vector2(q[0].origin.x, q[0].origin.z), Vector2i(roundi(n.x), roundi(n.z))]) and q[0].basis.determinant() > 0.0 else 1
+		faces += want.size()
+		blocks.free()
+	check(odd == 0 and shapes.size() == 12, "지하: 계단 2~3, 4m 배수 방, 상자는 방 안, 적은 계단에서 멀리, 빈 곳 쪽에는 벽이 없음 (어긋남 %d)" % odd)
+	check(sealed == 0 and leaky == 0, "지하의 모든 칸에 계단으로만 갈 수 있음")
+	check(faces == 0, "빈 곳과 맞닿은 벽마다 방 안쪽을 보는 판 하나")
+
+	# 걸어서 내려갔다 올라온다. 평면 위치와 화면 높이가 끊기지 않는다
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 3)
+	var foe: Dictionary = _idle_enemy(Vector2.ZERO, Vector2.UP)
+	sim.enemies = []
+	var p := Vector2(sim.layout.under.stairs[0])
+	var blocks := RaidBlocks.new()
+	root.add_child(blocks)
+	blocks.setup(sim.layout, sim.doors)
+	sim.player.pos = p + Vector2(3, 5.5)
+	var jump := 0.0
+	var drop := 0.0
+	for up in [false, true]:
+		for leg in [[Vector2.UP, 1.3], [Vector2.RIGHT if up else Vector2.LEFT, 0.6], [Vector2.DOWN, 1.3]]:
+			for i in int(leg[1] * 30.0):
+				var was: Vector2 = sim.flat(sim.player.pos)
+				var high: float = blocks.height(sim.player.pos)
+				sim.tick(1.0 / 30.0, {"move": leg[0]})
+				jump = maxf(jump, was.distance_to(sim.flat(sim.player.pos)))
+				drop = maxf(drop, absf(high - blocks.height(sim.player.pos)))
+		check(sim.floor_of(sim.player.pos) == (0 if up else -1) and is_equal_approx(blocks.height(sim.player.pos), 0.0 if up else -RaidBlocks.STORY), "계단으로 %s" % ("지상에 올라옴" if up else "지하에 내려감"))
+		if not up:
+			check(sim.hud().extract_vec.is_equal_approx(p + Vector2(1, 5) - sim.flat(sim.player.pos)), "지하에서는 가까운 계단을 가리킴")
+	check(jump < 0.2 and drop < 0.25, "오르내리는 동안 위치와 높이가 이어짐")
+
+	# 다른 건물의 계단실 바로 밑에 있는 지하 칸도 바닥은 평평하다
+	var flat_floor := true
+	for r in sim.layout.under.rooms + sim.layout.under.halls:
+		for i in r.get_area():
+			var at := Vector2(r.position) + Vector2(i % r.size.x + 0.5, i / r.size.x + 0.5)
+			flat_floor = flat_floor and blocks.height(at + Vector2(0, sim.under_row)) == -RaidBlocks.STORY
+	check(flat_floor, "지하 방과 복도의 바닥 높이는 모두 같음")
+
+	# 지상과 지하는 서로 안 들리고, 지하의 상자가 지상 건물의 지붕에 가려진 것으로 치지 않는다
+	foe.pos = sim.player.pos + Vector2(2, 0)
+	sim.enemies = [foe]
+	sim.player.pos = p + Vector2(1, 6) + Vector2(0, sim.under_row)
+	EnemyAI.hear(sim, sim.player.pos)
+	sim.events.clear()
+	sim.noise(foe, "shot")
+	check(foe.state == "patrol" and sim.events.is_empty(), "땅은 소리를 막음")
+	foe.pos = sim.player.pos + Vector2(3, 0)
+	EnemyAI.hear(sim, sim.player.pos)
+	check(foe.state == "search", "지하끼리는 들림")
+	for i in 20:
+		blocks.update(0.05, sim.flat(sim.player.pos), -1, {})
+	check(not blocks._outdoor.visible and blocks._under.visible and blocks._houses.all(func(h): return not h.layers.any(func(l): return l.visible)), "지하에서는 땅 위의 것이 모두 사라짐")
+	check(not blocks.roofed(Vector2(sim.layout.buildings[0].rect.get_center())), "지하에서는 지붕을 따지지 않음")
+	for i in 20:
+		blocks.update(0.05, Vector2(1, 1), 0, {})
+	check(blocks._outdoor.visible and not blocks._under.visible, "계단에서 멀어지면 지하는 그리지 않음")
+	blocks.free()
+
+	# 쫓던 적은 지하까지 따라온다
+	sim.player.pos = p + Vector2(3, 5.5)
+	foe.pos = p + Vector2(2, 9.5)
+	foe.state = "attack"
+	foe.path = []
+	_run(sim, 1.3, {"move": Vector2.UP})
+	_run(sim, 0.6, {"move": Vector2.LEFT})
+	foe.hp = 1000.0
+	var hp: float = sim.player.hp
+	sim.player.hp = 1e6
+	_run(sim, 6.0, {"move": Vector2.DOWN})
+	check(hp > 0.0 and sim.floor_of(sim.player.pos) == -1 and sim.floor_of(foe.pos) == -1, "쫓던 적이 지하까지 따라옴")
+
+
 ## 계단실 앞에서 한 층 오르거나 내려온다: 서쪽 줄로 올라 층계참에서 동쪽으로 돌아 나온다 (내려올 때는 반대)
 func _take_stairs(sim, up: bool) -> float:
 	var jump := 0.0
@@ -2478,10 +2610,10 @@ func _test_buildings() -> void:
 		rng.seed = seed
 		var m := MapGen.generate(map, rng)
 		var large: Array = m.buildings.filter(func(b): return b.kind == "large")
-		range_ok = range_ok and large.size() >= 1 and large.size() <= int(map.large.count[1]) and m.size.y == m.rows * int(map.large.floors) \
+		range_ok = range_ok and large.size() >= 1 and large.size() <= int(map.large.count[1]) and m.size.y == m.rows * (int(map.large.floors) + 1) \
 				and large.all(func(b): return b.floors == int(map.large.floors) and b.stairs.size() == 2 and b.rect.size.x >= int(map.large.length[0])) \
 				and m.buildings.any(func(b): return b.kind == "house" and b.floors == 2)
-		on_steps += (m.crates + m.enemies).filter(func(o): return m.buildings.any(func(b): return MapGen.in_well(b, Vector2i(o.cell.x, o.cell.y % m.rows)))).size()
+		on_steps += (m.crates + m.enemies).filter(func(o): return o.cell.y < m.size.y - m.rows and m.buildings.any(func(b): return MapGen.in_well(b, Vector2i(o.cell.x, o.cell.y % m.rows)))).size()
 		var probe: Dictionary = m.duplicate(true)  # 건물 안의 모든 칸에 걸어서 닿는지 (1층 계단실 안쪽 층계참은 위층으로 이어진 자리라 뺀다)
 		probe.enemies = []
 		probe.crates = []

@@ -184,6 +184,19 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("maps/%s: large는 {count: [최소, 최대], floors: 2 이상, length: [24 이상, 최대]}" % id)
 		elif typeof(m.get("size")) == TYPE_ARRAY and m.size.size() == 2 and int(large.length[1]) + 8 > int(m.size[0]):
 			e.append("maps/%s: large.length가 지도보다 길다" % id)
+		if m.has("under"):
+			for k in ["stairs", "crates", "enemies"]:
+				if not _range_ok(m.under.get(k)):
+					e.append("maps/%s: under.%s는 [최소, 최대]" % [id, k])
+			if _range_ok(m.under.get("stairs")) and (int(m.under.stairs[0]) < 1 or int(m.under.stairs[1]) > 3):
+				e.append("maps/%s: under.stairs는 1~3" % id)
+			if typeof(m.get("size")) == TYPE_ARRAY and m.size.size() == 2 and (int(m.size[0]) < 84 or int(m.size[1]) < 68):
+				e.append("maps/%s: under가 있는 지도의 size는 84×68 이상" % id)
+			if m.under.get("crate_tables", []).is_empty():
+				e.append("maps/%s: under.crate_tables 비어 있음" % id)
+			for t in m.under.get("crate_tables", []):
+				if not db.loot_tables.has(t):
+					e.append("maps/%s: under.crate_tables '%s' 없음" % [id, t])
 		for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec", "spawn_safe_radius", "enemy_spacing"]:
 			if float(m.get(k, 0)) <= 0:
 				e.append("maps/%s: %s 없음 또는 0 이하" % [id, k])

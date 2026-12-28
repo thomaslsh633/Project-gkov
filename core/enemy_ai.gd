@@ -161,8 +161,8 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	e.moving = true
 
 
-## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
+## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 땅은 소리를 막는다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and sim.flat(e.pos).distance_to(sim.flat(at)) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
+		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and not sim.apart(e.pos, at) and sim.flat(e.pos).distance_to(sim.flat(at)) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
 			_investigate(sim, e, at)

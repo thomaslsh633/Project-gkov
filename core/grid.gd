@@ -46,12 +46,12 @@ static func is_wall(walls: PackedByteArray, size: Vector2i, c: Vector2i) -> bool
 	return at(walls, size, c) in [WALL, COVER]
 
 
-## c에서 dir로 한 칸 걸어 닿는 칸. 층계참을 넘으면 위아래층의 칸이다 (한 층 = rows줄). 막혀 있으면 c 그대로
+## c에서 dir로 한 칸 걸어 닿는 칸. 층계참을 넘으면 위아래층의 칸이다 (한 층 = rows줄, 1층의 아래는 맨 끝 줄들인 지하). 막혀 있으면 c 그대로
 static func walk(walls: PackedByteArray, size: Vector2i, rows: int, c: Vector2i, dir: Vector2i, doors_open := false) -> Vector2i:
 	var kind := side(walls, size, c, dir)
 	var n := c + dir
 	if kind == STEP:
-		n.y += rows * dir.x
+		n.y = posmod(n.y + rows * dir.x, size.y)
 	elif kind != OPEN and not (kind == DOOR and doors_open):
 		return c
 	return c if is_wall(walls, size, n) else n

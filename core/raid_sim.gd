@@ -37,6 +37,7 @@ var ctl: Dictionary      # rules.controls
 var rng := RandomNumberGenerator.new()
 var layout: Dictionary
 var rows: int            # 한 층의 줄 수. 2층은 격자에서 rows줄 아래에 있다 (MapGen 참고)
+var under_row := INF     # 지하의 첫 줄 (지하가 없으면 INF)
 var astar := AStar3D.new()  # 길찾기 그물. 점 번호 = 칸 번호(point_id), 벽이 칸 사이에 있어 칸 단위 격자 길찾기로는 안 된다
 
 var loadout: Dictionary  # 출격 사본. 소모·획득·내구도 변화가 여기에 쌓이고 탈출 시 그대로 정산된다
@@ -71,6 +72,8 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	layout = p_layout if not p_layout.is_empty() else MapGen.generate(map_def, rng, float(diff.enemy_count))
 
 	rows = layout.get("rows", layout.size.y)
+	if not layout.get("under", {}).is_empty():
+		under_row = layout.size.y - rows
 	_build_paths()
 
 	for slot in WEAPON_SLOTS:
@@ -180,7 +183,7 @@ func hud() -> Dictionary:
 		"status": _status(),
 		"heal_label": _heal_label(),
 		"throw_label": Throwables.label(self),
-		"extract_vec": _center(near_extract) - flat(player.pos),
+		"extract_vec": (_center(near_extract) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
 	}
@@ -411,11 +414,11 @@ func smoke_between(a: Vector2, b: Vector2) -> bool:
 			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
 
 
-## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고, 비가 오면 서로 덜 들린다
+## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고(땅은 막는다), 비가 오면 서로 덜 들린다
 func noise(e: Dictionary, kind: String) -> void:
 	var reach := float(rules.noise[kind]) * float(cond.get("enemy_hearing", 1.0))
 	var d := flat(e.pos).distance_to(flat(player.pos))
-	if d <= reach and not e.seen and (e.noise_t <= 0.0 or reach > e.noise_r):
+	if d <= reach and not e.seen and not apart(e.pos, player.pos) and (e.noise_t <= 0.0 or reach > e.noise_r):
 		e.noise_t = NOISE_GAP
 		e.noise_r = reach
 		events.append({"type": "noise", "at": e.pos, "kind": kind, "volume": 1.0 - d / reach, "up": signi(floor_of(e.pos) - floor_of(player.pos))})
@@ -826,9 +829,14 @@ func _center(c: Vector2i) -> Vector2:
 	return Vector2(c) + Vector2(0.5, 0.5)
 
 
-## 몇 층인지 (0 = 1층)
+## 몇 층인지 (0 = 1층, -1 = 지하)
 func floor_of(p: Vector2) -> int:
-	return floori(p.y / rows)
+	return -1 if p.y >= under_row else floori(p.y / rows)
+
+
+## 하나는 지하, 하나는 지상인지
+func apart(a: Vector2, b: Vector2) -> bool:
+	return (a.y >= under_row) != (b.y >= under_row)
 
 
 ## 층을 뺀 평면 위치. 층을 넘는 거리(소리, 탈출 지점)는 이것으로 잰다
@@ -843,7 +851,7 @@ func step(actor: Dictionary, delta: Vector2, radius: float) -> bool:
 	var over := Vector2i(Grid.cell_of(actor.pos).x - from.x, 0)
 	if over.x == 0 or Grid.side(layout.walls, layout.size, from, over) != Grid.STEP:
 		return false
-	actor.pos.y += rows * over.x
+	actor.pos.y = fposmod(actor.pos.y + rows * over.x, layout.size.y)
 	return true
 
 
@@ -869,7 +877,7 @@ func _build_paths() -> void:
 			var c := Vector2i(x, y)
 			if not Grid.is_wall(w, size, c):
 				cells.append(c)
-				astar.add_point(point_id(c), Vector3(x, y / rows * 4.0, y % rows))
+				astar.add_point(point_id(c), Vector3(x, floor_of(c) * 4.0, y % rows))
 	for c in cells:
 		var down := Grid.walk(w, size, rows, c, Vector2i.DOWN)
 		if down != c:
@@ -923,6 +931,12 @@ func _nearest_crate() -> int:
 			best = i
 			best_d = d
 	return best
+
+
+## 지하에서 가장 가까운 올라가는 계단 앞 (평면 자리)
+func _way_up() -> Vector2:
+	var at: Array = layout.under.stairs.map(func(p): return Vector2(p) + Vector2(1, MapGen.WELL.y))
+	return at.reduce(func(a, b): return a if a.distance_to(flat(player.pos)) <= b.distance_to(flat(player.pos)) else b)
 
 
 func _nearest_extract() -> Vector2i:
