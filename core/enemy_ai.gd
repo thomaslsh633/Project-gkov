@@ -10,6 +10,7 @@ const SEARCH_WAIT := 3.0
 const REPATH_SEC := 0.5
 const NEAR_SENSE := 2.0  # 이 안은 등 뒤라도 알아챈다
 const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
+const STRIDE := 2.0      # 이만큼(m) 갈 때마다 발소리가 난다
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
@@ -23,6 +24,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	var speed := float(def.move_speed)
 	e.fire_cd -= dt
 	e.say_t -= dt
+	e.noise_t -= dt
 	e.repath_t -= dt
 	e.moving = false
 	if e.reload_left > 0.0:
@@ -35,7 +37,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	var seen := sees(sim, e, sim.player.pos, NEAR_SENSE, sim.hide_mult())
 	if seen:
 		if e.state != "attack":
-			_say(e, "spot")
+			_say(sim, e, "spot")
 		e.state = "attack"
 		e.last_known = sim.player.pos
 		e.aim_t += dt
@@ -63,7 +65,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				follow(sim, e, speed, dt)
 		"attack":
 			if not seen:
-				_say(e, "lost")
+				_say(sim, e, "lost")
 				_investigate(sim, e, e.last_known)
 				return false
 			e.facing = to / maxf(dist, 0.001)
@@ -81,7 +83,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				e.mag -= 1
 				if e.mag <= 0:
 					e.reload_left = float(w.reload_sec)
-					_say(e, "reload")
+					_say(sim, e, "reload")
 				return true
 	return false
 
@@ -105,7 +107,7 @@ static func notice(sim, at: Vector2) -> void:
 
 static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
 	if e.state == "patrol":
-		_say(e, "hear")
+		_say(sim, e, "hear")
 	e.state = "search"
 	e.last_known = at
 	e.wait_t = SEARCH_WAIT
@@ -113,9 +115,10 @@ static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
 
 
 ## 외침: 문구는 enemies.json의 callouts[kind]에서 화면이 고른다
-static func _say(e: Dictionary, kind: String) -> void:
+static func _say(sim, e: Dictionary, kind: String) -> void:
 	e.say = kind
 	e.say_t = SAY_SEC
+	sim.noise(e, "talk")
 
 
 ## goal까지의 길을 e.path에 담는다 (닿을 수 없으면 가장 가까운 데까지). 걸을 수 있는 칸이 아니면 false
@@ -137,7 +140,12 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	if to.length() < 0.1:
 		e.path.pop_front()
 		return
+	var was: Vector2 = sim.flat(e.pos)
 	sim.step(e, to.limit_length(speed * dt), RADIUS)
+	e.stride += was.distance_to(sim.flat(e.pos))
+	if e.stride >= STRIDE:
+		e.stride = 0.0
+		sim.noise(e, "walk" if e.state == "patrol" else "step")  # 순찰은 걷고, 찾거나 쫓을 때는 뛴다
 	e.facing = to.normalized()
 	e.moving = true
 

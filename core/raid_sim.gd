@@ -11,6 +11,7 @@
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름}
 ##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
+##   noise{at, kind: walk|step|talk|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
 
@@ -26,6 +27,7 @@ const Throwables = preload("res://core/throwables.gd")
 const ENEMY_RADIUS := EnemyAI.RADIUS
 const STEP_SEC := 0.5    # 달리는 발소리 간격
 const WEAPON_SLOTS := ["primary", "secondary", "melee"]  # 교체 순서
+const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알린다. 더 큰 소리는 바로 (연사가 파형으로 뒤덮이지 않게)
 const SMOKE_NEAR := 1.5  # 연막 속에서도 이만큼은 보인다 (m)
 
 var db: Dictionary
@@ -101,7 +103,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"id": e.id, "pos": _center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
-			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0,
+			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 		})
 	for c in layout.crates:
@@ -130,6 +132,7 @@ func tick(dt: float, input: Dictionary) -> void:
 			var ew: Dictionary = db.items[db.enemies[e.id].weapon].weapon
 			_shoot(e.pos, e.facing, Combat.with_ammo(ew, db.items[ew.ammo].ammo) if ew.has("ammo") else ew,
 					float(rules.enemy_spread_mult) * float(diff.enemy_spread), i, float(diff.enemy_bullet_speed))
+			noise(e, "shot")
 	_update_bullets(dt)
 	Throwables.update(self, dt)
 	for e in enemies:
@@ -403,6 +406,16 @@ func hide_mult() -> float:
 func smoke_between(a: Vector2, b: Vector2) -> bool:
 	return not smokes.is_empty() and a.distance_to(b) > SMOKE_NEAR \
 			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
+
+
+## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고, 비가 오면 서로 덜 들린다
+func noise(e: Dictionary, kind: String) -> void:
+	var reach := float(rules.noise[kind]) * float(cond.get("enemy_hearing", 1.0))
+	var d := flat(e.pos).distance_to(flat(player.pos))
+	if d <= reach and not e.seen and (e.noise_t <= 0.0 or reach > e.noise_r):
+		e.noise_t = NOISE_GAP
+		e.noise_r = reach
+		events.append({"type": "noise", "at": e.pos, "kind": kind, "volume": 1.0 - d / reach, "up": signi(floor_of(e.pos) - floor_of(player.pos))})
 
 
 ## 시야각의 절반(라디안). 얼굴을 덮는 헬멧은 시야각을 좁힌다

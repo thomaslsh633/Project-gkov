@@ -12,6 +12,7 @@ const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const Grid = preload("res://core/grid.gd")
+const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
@@ -269,6 +270,16 @@ func _screen(p: Vector2) -> Vector2:
 	return _cam.unproject_position(_at(p, AIM_HEIGHT))
 
 
+## 화면 밖의 자리면 그쪽 화면 가장자리의 같은 높이로 당긴다 (소리 파형이 반원으로 걸친다)
+func _edge(at: Vector3) -> Vector3:
+	var view := get_viewport().get_visible_rect()
+	var p := _cam.unproject_position(at)
+	if view.has_point(p):
+		return at
+	p = FxOverlay.edge_point(view, _screen(sim.player.pos), p, 0.0)
+	return Plane(Vector3.UP, at.y).intersects_ray(_cam.project_ray_origin(p), _cam.project_ray_normal(p))
+
+
 func _show_window() -> void:
 	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null)
 
@@ -366,6 +377,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	add_child(_fx)
 	_fx.place = _at
 	_fx.story = sim.floor_of
+	_fx.edge = _edge
 	_fx.setup(_opts.get("fx_low", false))
 	_fx.setup_weather(sim.cond.get("rain", false))
 	_fx.prewarm(sim.player.pos)

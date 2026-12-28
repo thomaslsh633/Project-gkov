@@ -735,6 +735,7 @@ func test_raid_sim() -> void:
 	_test_crafting_018()
 	_test_thin_walls_021()
 	_test_buildings()
+	_test_noise_022()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1400,7 +1401,7 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0}
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -2077,6 +2078,98 @@ func _test_thin_walls_021() -> void:
 	for i in 400:
 		EnemyAI.follow(sim, e, 3.0, 1.0 / 30.0)
 	check(e.pos.distance_to(Vector2(9.5, 3.5)) < 0.2, "적이 문을 지나 도착")
+
+
+## 0.22 소리 파형: 보이지 않는 적의 발걸음·외침·총성이 들리는 거리 안에서만 사건으로 온다
+func _test_noise_022() -> void:
+	var heard := func(sim, sec: float) -> Array:
+		var out := []
+		for i in int(sec * 30.0):
+			sim.tick(1.0 / 30.0, {})
+			out.append_array(sim.events.filter(func(e): return e.type == "noise").map(func(e): return e.duplicate()))
+		return out
+	var walker := func(at: Vector2, state: String) -> Dictionary:  # 나를 등지고 멀어지는 적
+		var e := _idle_enemy(at, Vector2.LEFT)
+		e.state = state
+		e.path = [at + Vector2(-0.5, 0), at + Vector2(-9, 0)]
+		return e
+	var L := _room_layout(60, 24)
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(40.5, 10.5)
+	sim.player.facing = Vector2.RIGHT  # 적은 등 뒤
+	sim.enemies = [walker.call(Vector2(37.5, 10.5), "patrol")]
+	var got: Array = heard.call(sim, 3.0)
+	check(got.size() == 2 and got.all(func(n): return n.kind == "walk" and n.up == 0), "순찰하는 적의 발소리: 2m마다 한 번 (%d번, 8m 밖부터는 안 들림)" % got.size())
+	check(got.size() > 1 and got[0].volume > got[1].volume and got[0].at.x < 37.5, "멀어질수록 작게, 적이 있던 자리에서")
+	sim.enemies = [walker.call(Vector2(34.5, 10.5), "search")]
+	got = heard.call(sim, 1.6)
+	check(got.size() == 3 and got.all(func(n): return n.kind == "step"), "찾아다니는 적은 뛰는 소리")
+	sim.enemies = [walker.call(Vector2(20.5, 10.5), "search")]
+	check(heard.call(sim, 1.6).is_empty(), "들리는 거리 밖은 조용")
+	sim.player.facing = Vector2.LEFT
+	sim.enemies = [walker.call(Vector2(34.5, 10.5), "search")]
+	check(heard.call(sim, 1.6).is_empty(), "보이는 적은 파형이 없음")
+	# 벽 너머에서도 들리고, 외침과 총성도 들린다. 비가 오면 덜 들린다
+	for y in 24:
+		Grid.put_side(L.walls, L.size, Vector2i(38, y), Vector2i.LEFT, Grid.WALL)
+	for rain in [false, true]:
+		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, {}, db.conditions.rain if rain else {})
+		sim.player.pos = Vector2(40.5, 10.5)
+		sim.player.facing = Vector2.LEFT
+		sim.enemies = [walker.call(Vector2(30.5, 10.5), "search")]
+		check((heard.call(sim, 0.6).size() == 1) != rain, "벽 너머 발소리%s" % (": 비가 오면 묻힘" if rain else ""))
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(40.5, 10.5)
+	sim.enemies = [_idle_enemy(Vector2(34.5, 10.5), Vector2.LEFT)]
+	EnemyAI.hear(sim, Vector2(33.5, 10.5))
+	check(sim.events.any(func(e): return e.type == "noise" and e.kind == "talk"), "소리를 들은 적의 혼잣말이 들림")
+	sim.events.clear()
+	sim.noise(sim.enemies[0], "shot")
+	check(sim.events.size() == 1 and sim.events[0].volume > 0.8, "총성은 멀리서도 크게. 혼잣말 직후라도 바로")
+	sim.noise(sim.enemies[0], "shot")
+	sim.noise(sim.enemies[0], "step")
+	check(sim.events.size() == 1, "연사와 그 사이 발소리는 하나로 묶임")
+	_run(sim, RaidSim.NOISE_GAP + 0.1)
+	sim.events.clear()
+	sim.noise(sim.enemies[0], "shot")
+	check(sim.events.size() == 1, "잠시 뒤의 총성은 다시 들림")
+	# 등 뒤에서 쏜 적: 총성 파형이 실제 tick에서 나온다
+	L = _room_layout(60, 24)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(40.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(30.5, 10.5), Vector2.RIGHT)]
+	got = heard.call(sim, 1.5)
+	check(got.any(func(n): return n.kind == "shot") and got.any(func(n): return n.kind == "talk"), "등 뒤에서 발견하고 쏜 적: 외침과 총성")
+	# 다른 층: 위층은 1, 아래층은 -1
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _tower_layout())
+	sim.player.pos = Vector2(12.5, 10.5 + 24)
+	for f in [0, 2]:
+		sim.events.clear()
+		sim.noise(_idle_enemy(Vector2(12.5, 9.5 + 24 * f), Vector2.UP), "step")
+		check(sim.events.size() == 1 and sim.events[0].up == f - 1 and sim.events[0].volume > 0.9, "바로 %s층 발소리: 층을 뺀 거리로 크게" % ("위" if f > 1 else "아래"))
+
+	# 화면: 내가 선 층의 바닥에 뜨고, 멀수록 자리가 빗나가며, 화면 밖이면 가장자리로 당기고, 끝나면 사라진다
+	var fx := RaidFx.new()
+	fx.setup(true)
+	fx.edge = func(at: Vector3) -> Vector3: return Vector3(minf(at.x, 20.0), at.y, at.z)
+	var worst := 0.0
+	for i in 60:
+		fx._wave_list.clear()
+		fx.consume([{"type": "noise", "at": Vector2(2.5, 9.5), "kind": "step", "volume": 0.5, "up": -1}], sim)
+		worst = maxf(worst, Vector2(fx._wave_list[0].at.x, fx._wave_list[0].at.z - 24.0).distance_to(Vector2(2.5, 9.5)))
+	check(worst > 0.2 and worst <= Vector2(2.5, 9.5).distance_to(Vector2(12.5, 10.5)) * RaidFx.WAVE_BLUR + 0.001, "파형 자리는 거리의 10%까지만 빗나감")
+	fx.consume([{"type": "noise", "at": Vector2(52.5, 10.5), "kind": "shot", "volume": 0.1, "up": 0}], sim)
+	check(fx._wave_list.size() == 2 and fx._wave_list[1].at.x == 20.0 and fx._wave_list[1].r > fx._wave_list[0].r, "화면 밖 총성은 가장자리에, 더 크게")
+	fx._process(0.1)
+	check(fx._waves.multimesh.visible_instance_count == 2, "파형을 그림")
+	for i in 40:
+		fx.consume([{"type": "noise", "at": Vector2(12.5, 9.5), "kind": "walk", "volume": 0.5, "up": 0}], sim)
+	check(fx._wave_list.size() == RaidFx.MAX_WAVES, "파형은 한 번에 32개까지")
+	for i in 12:
+		fx._process(0.1)
+	check(fx._wave_list.is_empty() and fx._waves.multimesh.visible_instance_count == 0, "다 퍼지면 사라짐")
+	fx.free()
 
 
 ## 건물 하나(3층)만 있는 고정 지도. 위층은 격자에서 rows줄씩 아래. 계단실은 (6, 5)부터 가로 4 × 세로 5칸

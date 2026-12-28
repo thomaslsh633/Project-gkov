@@ -25,6 +25,7 @@
   "controls": { "move_dead": 0.15, "walk_zone": 0.55, "aim_dead": 0.2,
                 "assist_deg": 15, "focus_sec": 0.6, "move_spread_mult": 2.0, "still_spread_mult": 0.4, "recoil_focus": 0.3,
                 "kick_spread": 1.5, "kick_decay": 8.0 },
+  "noise": { "walk": 8, "step": 14, "talk": 14, "shot": 45 },
   "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5 },
   "xp": { "extract": 100, "levels": [0, 150, 400, 750, 1200, 1800, 2600, 3600, 5000, 7000] },
   "headshot_chance": 0.2,

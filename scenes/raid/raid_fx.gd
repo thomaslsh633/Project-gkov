@@ -13,6 +13,7 @@ const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
 const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
 const SMOKE := Color(0.75, 0.75, 0.73)
 const RAIN := Color(0.7, 0.76, 0.82)
+const NOISE := Color(0.85, 0.93, 1.0)          # 들리는 소리 (총성은 적 총알과 같은 주황)
 
 const HEIGHT := 1.2        # 총구·궤적 높이 (raid.gd AIM_HEIGHT와 같다)
 const MUZZLE := 0.75       # 몸 중심에서 총구 끝까지 (보이는 위치만. 총알은 몸 중심에서 나간다). 더 짧으면 팔·총에 가린다
@@ -29,11 +30,16 @@ const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
 const MAX_THROWS := 8
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
+const WAVE_SEC := 0.9      # 소리 파형이 퍼지는 시간
+const WAVE_R := {"walk": 1.2, "step": 1.7, "talk": 2.2, "shot": 4.0}  # 소리마다 파형의 크기(m)
+const WAVE_BLUR := 0.1     # 소리로는 거리의 이만큼까지 자리가 빗나가 보인다: 어디쯤인지 짐작만 되게
+const MAX_WAVES := 32
 const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려 셰이더를 미리 컴파일한다
 
 ## 지도 좌표와 바닥에서의 높이 -> 월드 (층과 계단은 화면이 안다)
 var place := func(p: Vector2, y: float) -> Vector3: return Vector3(p.x, y, p.y)
 var story := func(_p: Vector2) -> int: return 0  # 몇 층인지. 바닥 자국은 층마다 다른 렌더 층에 둔다: 카메라가 위층 것을 그리지 않게
+var edge := func(at: Vector3) -> Vector3: return at  # 화면 밖의 자리를 화면 가장자리로 당긴다 (카메라는 화면이 안다)
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
@@ -54,6 +60,8 @@ var _pulses: Array[MeshInstance3D] = []
 var _pulse_t: Array[float] = []
 var _pulse_r: Array[float] = []
 var _next_pulse := 0
+var _waves: MultiMeshInstance3D
+var _wave_list: Array = []  # {at: Vector3, r, t, color, up}
 var _throws: MultiMeshInstance3D
 var _smokes: MultiMeshInstance3D
 var _weather: CPUParticles3D
@@ -140,6 +148,10 @@ func setup(p_low: bool) -> void:
 	puff.albedo_color = Color(SMOKE, 0.42)
 	puff.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_smokes = _cubes(1.0, MAX_SMOKES * PUFFS, puff)
+	var wave_mat := ShaderMaterial.new()
+	wave_mat.shader = preload("res://scenes/raid/noise_wave.gdshader")
+	wave_mat.render_priority = 10  # 안개 판보다 나중에
+	_waves = _many(disc, MAX_WAVES, wave_mat, true)
 
 	var chip_mat := StandardMaterial3D.new()  # 입자 색은 이미터의 color로 바꾼다
 	chip_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -179,12 +191,19 @@ func setup(p_low: bool) -> void:
 		_splats.append(s)
 
 
-func _cubes(edge: float, count: int, mat: Material) -> MultiMeshInstance3D:
+func _cubes(size: float, count: int, mat: Material) -> MultiMeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * size
+	return _many(box, count, mat)
+
+
+## data: 하나마다 색과 셰이더 값을 따로 준다
+func _many(mesh: Mesh, count: int, mat: Material, data := false) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var box := BoxMesh.new()
-	box.size = Vector3.ONE * edge
-	mm.mesh = box
+	mm.use_colors = data
+	mm.use_custom_data = data
+	mm.mesh = mesh
 	mm.instance_count = count
 	mm.visible_instance_count = 0
 	var mi := MultiMeshInstance3D.new()
@@ -253,6 +272,7 @@ func prewarm(at: Vector2) -> void:
 	_splats[0].visible = true
 	_pulse(at, 0.1)
 	_pulses[0].position = under
+	_wave_list.append({"at": under, "r": 0.1, "t": 0.0, "color": Color.BLACK, "up": 0})
 	for m in [_throws, _smokes]:
 		m.multimesh.set_instance_transform(0, Transform3D(Basis(), under))
 		m.multimesh.visible_instance_count = 1
@@ -287,6 +307,8 @@ func consume(events: Array, sim) -> void:
 					_light_t = PULSE_SEC
 			"beep":
 				_pulse(e.at, 1.0)
+			"noise":
+				_noise(e, sim)
 
 
 ## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다)
@@ -355,6 +377,14 @@ func _process(dt: float) -> void:
 			_pulses[i].scale = Vector3.ONE * _pulse_r[i] * lerpf(1.0, 0.35, maxf(0.0, _pulse_t[i]) / PULSE_SEC)
 		elif _pulses[i].visible:
 			_pulses[i].visible = false
+	_wave_list = _wave_list.filter(func(w): return w.t < 1.0)
+	for i in _wave_list.size():
+		var w: Dictionary = _wave_list[i]
+		_waves.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * w.r), w.at))
+		_waves.multimesh.set_instance_color(i, w.color)
+		_waves.multimesh.set_instance_custom_data(i, Color(w.t, w.r, w.up, 0.0))
+		w.t += dt / WAVE_SEC
+	_waves.multimesh.visible_instance_count = _wave_list.size()
 	for i in _flashes.size():
 		if _flash_t[i] > 0.0:
 			_flash_t[i] -= dt
@@ -389,6 +419,17 @@ func _pulse(at: Vector2, radius: float) -> void:
 	_pulse_t[_next_pulse] = PULSE_SEC
 	_pulse_r[_next_pulse] = radius
 	_next_pulse = (_next_pulse + 1) % _pulses.size()
+
+
+## 보이지 않는 적의 소리: 내가 선 층의 바닥에 파형을 띄운다. 멀수록 흐리고 자리가 더 빗나간다
+func _noise(e: Dictionary, sim) -> void:
+	var off: Vector2 = sim.flat(e.at) - sim.flat(sim.player.pos)
+	off += Vector2.from_angle(_rng.randf() * TAU) * _rng.randf() * off.length() * WAVE_BLUR
+	var at: Vector3 = place.call(sim.player.pos, 0.05) + Vector3(off.x, 0, off.y).limit_length(30.0)  # 더 먼 소리는 어차피 화면 가장자리에 뜬다
+	if _wave_list.size() == MAX_WAVES:
+		_wave_list.pop_front()
+	_wave_list.append({"at": edge.call(at), "r": WAVE_R[e.kind], "t": 0.0, "up": e.up,
+		"color": Color(TRACER_ENEMY if e.kind == "shot" else NOISE, lerpf(0.45, 1.0, e.volume))})
 
 
 ## 근접 궤적: 실제로 때리는 부채꼴 그대로

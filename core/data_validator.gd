@@ -22,7 +22,7 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "xp"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "xp"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
@@ -33,6 +33,7 @@ const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_visi
 const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
 const VISION_KEYS := ["range", "deg", "near_radius", "grass_mult"]
+const NOISE_KEYS := ["walk", "step", "talk", "shot"]  # 적이 내는 소리 (RaidSim.noise)
 ## 종류마다 더 있어야 하는 필드
 const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure": ["sec"]}
 const CONDITION_KEYS := ["vision", "enemy_vision", "enemy_hearing", "light"]
@@ -216,6 +217,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("rules: vision.%s 없음" % k)
 	if vis.has_all(VISION_KEYS) and not (0.0 < float(vis.near_radius) and vis.near_radius < vis.range and 0.0 < float(vis.deg) and vis.deg <= 360):
 		e.append("rules: vision은 0 < near_radius < range, 0 < deg <= 360")
+	for k in NOISE_KEYS:
+		if float(rules.get("noise", {}).get(k, 0)) <= 0:
+			e.append("rules: noise.%s 없음 또는 0 이하" % k)
 	for entry in rules.get("starter_kit", []):
 		_ref(e, items, "rules: starter_kit", entry.get("id"))
 	for slot in rules.get("equipment_slots", {}):
