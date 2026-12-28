@@ -317,9 +317,9 @@ func _ready() -> void:
 	_pad("fire", "사격", 52, at + Vector2(70, -175 - 44 - 52 - 14) * button_scale)  # 상호작용 바로 위: 누르는 동안 사격
 	_pad("throw", "투척", 40, at + Vector2(-118, -185) * button_scale)  # 치료와 구르기 바깥쪽: 던질 것이 있을 때만
 	_pad("cancel", "취소", 40, Vector2(view.x / 2.0 + 184, view.y - m.bottom - 124 * button_scale))  # 진행 막대 오른쪽. 크게 하면 재장전과 닿지 않게 위로
-	# 탈출 표시는 조작부와 위쪽 정보에 가리지 않는 안쪽에서만 움직인다
+	# 탈출 표시는 조작부, 위쪽 정보, 아래쪽 진행 막대와 취소 버튼에 겹치지 않는 안쪽에서만 움직인다
 	var free := _side(Vector2(l + 130 + TouchControls.STICK_RADIUS + 20.0, m.top + 110.0))
-	fx.exit_area = Rect2(free, _side(Vector2(at.x - 215.0 * button_scale - 20.0, view.y - m.bottom - 30.0)) - free).abs()
+	fx.exit_area = Rect2(free, _side(Vector2(at.x - 215.0 * button_scale - 20.0, view.y - m.bottom - maxf(150.0, 164.0 * button_scale) - 20.0)) - free).abs()
 
 
 ## 왼손 모드면 화면 좌우를 뒤집은 자리
@@ -470,7 +470,7 @@ func _key_edge(key: Key) -> bool:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
-	_hp_text.text = "체력 %d" % ceili(s.hp)
+	_hp_text.text = "체력 %d" % maxi(0, ceili(s.hp))
 	_status.text = s.status
 	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max

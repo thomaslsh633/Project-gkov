@@ -26,6 +26,7 @@ const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
+const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
@@ -61,8 +62,10 @@ func _initialize() -> void:
 		test_map_gen()
 		test_raid_sim()
 		test_architecture()
+		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
 		await test_stash_scroll()
+		await test_hud_layout()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -79,7 +82,6 @@ func test_stash_scroll() -> void:
 	GameState.delete_slot(SAVE)
 	var g := GameState.new()
 	g.setup(db, SAVE)
-	g.profile.facilities.storage = db.facilities.storage.levels.size()  # 스크롤이 생기도록 가장 큰 창고
 	for i in 60:
 		g.profile.stash.append(Inventory.new_stack(db.items, "fuel_can", 1))
 	var h := Hideout.new()
@@ -96,6 +98,32 @@ func test_stash_scroll() -> void:
 	h.free()
 	g.free()
 	GameState.delete_slot(SAVE)
+
+
+## 버튼 크기·왼손 모드마다 버튼이 화면 안에 있고 서로, 진행 막대, 탈출 표시와 겹치지 않는다
+func test_hud_layout() -> void:
+	for left in [false, true]:
+		for scale in GameState.BUTTON_SCALES:
+			var hud := RaidHud.new()
+			hud.db = db
+			hud.left_hand = left
+			hud.button_scale = scale
+			root.add_child(hud)
+			await process_frame
+			var view: Rect2 = hud._root.get_viewport_rect()
+			var bar: Rect2 = hud._progress.get_parent().get_global_rect()
+			var exit_mark: Rect2 = hud.fx.exit_area.grow(10)  # 꺾쇠는 구역 밖으로 10px 나온다
+			var bad := ["진행 막대-탈출 표시"] if exit_mark.intersects(bar) else []
+			var pads: Dictionary = hud._pads
+			for a in pads:
+				var r: Rect2 = pads[a].get_global_rect()
+				if not view.encloses(r) or r.intersects(bar) or r.intersects(exit_mark):
+					bad.append(a)
+				for b in pads:
+					if a < b and r.get_center().distance_to(pads[b].get_global_rect().get_center()) < pads[a].radius + pads[b].radius:
+						bad.append("%s-%s" % [a, b])
+			check(view.size == Vector2(1280, 720) and bad.is_empty(), "버튼 배치 (왼손 %s, %d%%): %s" % [left, scale * 100, bad])
+			hud.free()
 
 
 func test_inventory() -> void:
