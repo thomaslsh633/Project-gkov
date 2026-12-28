@@ -16,8 +16,6 @@ static func build(range_def: Dictionary) -> Dictionary:
 			var ch := str(rows[y])[x]
 			var cell := Vector2i(x, y)
 			match ch:
-				"#":
-					walls[y * size.x + x] = 1
 				"P":
 					out.spawn = cell
 				"E":

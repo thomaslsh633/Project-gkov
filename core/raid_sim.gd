@@ -35,8 +35,7 @@ var ctl: Dictionary      # rules.controls
 var rng := RandomNumberGenerator.new()
 var layout: Dictionary
 var rows: int            # 한 층의 줄 수. 2층은 격자에서 rows줄 아래에 있다 (MapGen 참고)
-var _hops: Dictionary    # 밟으면 층이 바뀌는 계단 칸 -> 더할 줄 수
-var astar := AStarGrid2D.new()
+var astar := AStar3D.new()  # 길찾기 그물. 점 번호 = 칸 번호(point_id), 벽이 칸 사이에 있어 칸 단위 격자 길찾기로는 안 된다
 
 var loadout: Dictionary  # 출격 사본. 소모·획득·내구도 변화가 여기에 쌓이고 탈출 시 그대로 정산된다
 var time_left: float
@@ -47,7 +46,7 @@ var player := {}
 var enemies: Array = []
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
-var doors: Array = []    # 잠긴 문 {cell, key(열쇠 아이템 id), open}
+var doors: Array = []    # 잠긴 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id), open}
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
@@ -70,15 +69,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	layout = p_layout if not p_layout.is_empty() else MapGen.generate(map_def, rng, float(diff.enemy_count))
 
 	rows = layout.get("rows", layout.size.y)
-	_hops = MapGen.hops(layout.get("buildings", []), rows)
-
-	astar.region = Rect2i(Vector2i.ZERO, layout.size)
-	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	astar.update()
-	for y in layout.size.y:
-		for x in layout.size.x:
-			if Grid.is_wall(layout.walls, layout.size, Vector2i(x, y)):
-				astar.set_point_solid(Vector2i(x, y))
+	_build_paths()
 
 	for slot in WEAPON_SLOTS:
 		var st = loadout.equipment.get(slot)
@@ -116,7 +107,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	for c in layout.crates:
 		crates.append({"pos": _center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
 	for d in layout.get("doors", []):
-		doors.append({"cell": d.cell, "key": d.key, "open": false})
+		doors.append({"cell": d.cell, "dir": d.dir, "pos": _center(d.cell) + Vector2(d.dir) * 0.5, "key": d.key, "open": false})
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -217,8 +208,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		events.append({"type": "roll"})
 	if p.roll_left > 0.0:
 		p.roll_left -= dt
-		p.pos = Grid.move_box(layout.walls, layout.size, p.pos, p.roll_dir * float(pr.roll_speed) * dt, float(pr.radius))
-		_climb_player()
+		_step_player(p.roll_dir * float(pr.roll_speed) * dt)
 		p.facing = p.roll_dir
 		p.moving = true
 		p.focus = 0.0
@@ -231,8 +221,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		var speed := float(pr.move_speed) * (1.0 if p.numb_t > 0.0 else Loadout.speed_mult(loadout, db))  # 진통제: 무게를 잊는다
 		speed *= float(pr.walk_mult) if p.walking else 1.0
 		speed *= 0.5 if p.heal_left > 0.0 else 1.0
-		p.pos = Grid.move_box(layout.walls, layout.size, p.pos, move.normalized() * speed * dt, float(pr.radius))
-		_climb_player()
+		_step_player(move.normalized() * speed * dt)
 		p.facing = move.normalized()
 		opened = -1
 		p.step_t -= dt
@@ -478,7 +467,7 @@ func _open_crate(i: int) -> void:
 ## 손이 닿는 잠긴 문의 번호 (-1 없음)
 func _near_door() -> int:
 	for i in doors.size():
-		if not doors[i].open and _center(doors[i].cell).distance_to(player.pos) <= float(rules.interact_range):
+		if not doors[i].open and doors[i].pos.distance_to(player.pos) <= float(rules.interact_range):
 			return i
 	return -1
 
@@ -493,8 +482,8 @@ func _open_door(i: int) -> void:
 		return
 	_remove_carried(d.key, 1)
 	d.open = true
-	layout.walls[d.cell.y * layout.size.x + d.cell.x] = Grid.OPEN
-	astar.set_point_solid(d.cell, false)
+	Grid.put_side(layout.walls, layout.size, d.cell, d.dir, Grid.OPEN)
+	astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
 	events.append({"type": "unlocked", "name": name})
 
 
@@ -762,19 +751,51 @@ func flat(p: Vector2) -> Vector2:
 	return Vector2(p.x, fposmod(p.y, rows))
 
 
-## 계단에서 층이 바뀌는 칸을 밟았으면 위층·아래층의 같은 자리로 옮긴다. 옮겼으면 true
-func climb(actor: Dictionary) -> bool:
-	var hop: int = _hops.get(Grid.cell_of(actor.pos), 0)
-	actor.pos.y += hop
-	return hop != 0
+## 몸을 delta만큼 움직인다. 층계참 한가운데(Grid.STEP)를 넘었으면 위아래층의 같은 자리로 옮기고 true
+func step(actor: Dictionary, delta: Vector2, radius: float) -> bool:
+	var from := Grid.cell_of(actor.pos)
+	actor.pos = Grid.move_box(layout.walls, layout.size, actor.pos, delta, radius)
+	var over := Vector2i(Grid.cell_of(actor.pos).x - from.x, 0)
+	if over.x == 0 or Grid.side(layout.walls, layout.size, from, over) != Grid.STEP:
+		return false
+	actor.pos.y += rows * over.x
+	return true
 
 
 ## 나를 쫓던 적은 내가 오르내린 계단으로 따라온다
-func _climb_player() -> void:
-	if climb(player):
+func _step_player(delta: Vector2) -> void:
+	if step(player, delta, float(rules.player.radius)):
 		for e in enemies:
 			if e.state == "attack":
 				e.last_known = player.pos
+
+
+func point_id(c: Vector2i) -> int:
+	return c.y * layout.size.x + c.x
+
+
+## 걸을 수 있는 칸을 이웃과 잇는다. 대각선은 네 칸 사이에 벽이 하나도 없을 때만. 층은 계단(Grid.walk)이 잇는다
+func _build_paths() -> void:
+	var w: PackedByteArray = layout.walls
+	var size: Vector2i = layout.size
+	var cells: Array[Vector2i] = []
+	for y in size.y:
+		for x in size.x:
+			var c := Vector2i(x, y)
+			if not Grid.is_wall(w, size, c):
+				cells.append(c)
+				astar.add_point(point_id(c), Vector3(x, y / rows * 4.0, y % rows))
+	for c in cells:
+		var down := Grid.walk(w, size, rows, c, Vector2i.DOWN)
+		if down != c:
+			astar.connect_points(point_id(c), point_id(down))
+		for dir in [Vector2i.RIGHT, Vector2i.LEFT]:
+			var side := Grid.walk(w, size, rows, c, dir)
+			if side != c and dir.x > 0:
+				astar.connect_points(point_id(c), point_id(side))
+			var corner: Vector2i = c + dir + Vector2i.DOWN
+			if side == c + dir and down != c and Grid.walk(w, size, rows, side, Vector2i.DOWN) == corner and Grid.walk(w, size, rows, down, dir) == corner:
+				astar.connect_points(point_id(c), point_id(corner))
 
 
 func _melee(ws: Dictionary) -> bool:
@@ -813,7 +834,7 @@ func _nearest_crate() -> int:
 	for i in crates.size():
 		var c: Dictionary = crates[i]
 		var d: float = c.pos.distance_to(player.pos)
-		if d <= best_d and (c.items == null or not c.items.is_empty()):
+		if d <= best_d and (c.items == null or not c.items.is_empty()) and Grid.line_of_sight(layout.walls, layout.size, player.pos, c.pos):  # 얇은 벽 너머로는 손이 안 닿는다
 			best = i
 			best_d = d
 	return best

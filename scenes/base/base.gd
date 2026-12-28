@@ -134,7 +134,6 @@ func _build_world(skin: Texture2D) -> void:
 	var size: Vector2i = layout.size
 	var slab := []
 	var tiles := [[], []]  # 체크 무늬 두 톤
-	var walls := []
 	for y in size.y:
 		for x in size.x:
 			var i := y * size.x + x
@@ -145,15 +144,14 @@ func _build_world(skin: Texture2D) -> void:
 			slab.append(at + Vector3(0, -SLAB_DEPTH / 2.0 - 0.03, 0))  # 타일보다 살짝 아래 (겹침 깜빡임 방지)
 			if layout.tiles[i] == 1:
 				tiles[(x + y) % 2].append(at + Vector3(0, -0.02, 0))
-			if ch == "#":
-				walls.append(at + Vector3(0, WALL_HEIGHT / 2.0, 0))
 	_multi(_box(Vector3(1, SLAB_DEPTH, 1)), _mat(Color(0.16, 0.16, 0.17)), slab, false)
 	_multi(_box(Vector3(0.96, 0.04, 0.96)), _mat(Color(0.34, 0.34, 0.35)), tiles[0], false)
 	_multi(_box(Vector3(0.96, 0.04, 0.96)), _mat(Color(0.30, 0.30, 0.31)), tiles[1], false)
-	_multi(_box(Vector3(1, WALL_HEIGHT, 1)), _mat(Color(0.24, 0.24, 0.26)), walls)
-	# 잘린 면: 벽 꼭대기를 밝게 칠해 단면처럼 보이게
-	var caps := walls.map(func(p): return p + Vector3(0, WALL_HEIGHT / 2.0 + 0.01, 0))
-	_multi(_box(Vector3(1.0, 0.02, 1.0)), _mat(Color(0.82, 0.82, 0.84), true), caps)
+	for q in Grid.runs(layout.walls, size, Rect2i(Vector2i.ZERO, size), Grid.WALL):
+		var c: Vector2 = q.get_center()
+		_add(_box(Vector3(q.size.x, WALL_HEIGHT, q.size.y)), _mat(Color(0.24, 0.24, 0.26)), Vector3(c.x, WALL_HEIGHT / 2.0, c.y))
+		# 잘린 면: 벽 꼭대기를 밝게 칠해 단면처럼 보이게
+		_add(_box(Vector3(q.size.x, 0.02, q.size.y)), _mat(Color(0.82, 0.82, 0.84), true), Vector3(c.x, WALL_HEIGHT + 0.01, c.y))
 
 	for s in layout.stations:
 		_station(s)

@@ -18,14 +18,15 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_FOV := 48.0
-const FOG_MASK_PX := 256  # 시야 mask 해상도 (한 층)
+const FOG_MASK_PX := 320  # 시야 mask 해상도
+const FOG_EDGE := 2.0     # mask가 시야 거리보다 더 덮는 여유(m)
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
 const HOLE_CRATE := 1.2
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
-const UPPER_DARK := 0.5   # 2층에 있을 때 아래층을 어둡게 하는 정도
+const UPPER_DARK := 0.5   # 위층에 있을 때 아래층을 어둡게 하는 정도
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
 const BUZZ_GAP := 0.1     # 연사 중 진동 간격
@@ -39,8 +40,9 @@ var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
-var _fog_scale: Vector2  # 지도 m -> mask 픽셀
-var _upper_fog: MeshInstance3D  # 2층의 안개 판. 2층에 있는 동안 아래층을 한 번 더 어둡게 한다
+var _fog_span: float     # mask 한 변(m). 나를 따라다닌다
+var _ground_fog: ShaderMaterial
+var _upper_fog: MeshInstance3D  # 위층의 안개 판. 위층에 있는 동안 아래층을 한 번 더 어둡게 한다
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
@@ -207,7 +209,8 @@ func _process(dt: float) -> void:
 	_fx.draw_bullets(sim.bullets, sim.can_see)
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
-	_cam.set_cull_mask_value(RaidFx.UPPER_LAYER, story > 0)
+	for f in range(1, sim.layout.size.y / sim.rows):
+		_cam.set_cull_mask_value(f + 1, story >= f)
 	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
@@ -226,20 +229,26 @@ func _process(dt: float) -> void:
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
 func _update_fog(dt: float, story: int) -> void:
+	var scale := FOG_MASK_PX / _fog_span
+	var origin := ((sim.flat(sim.player.pos) - Vector2.ONE * _fog_span / 2.0) * scale).floor() / scale  # 픽셀에 맞춰 옮겨야 경계가 떨리지 않는다
+	var lift := Vector2(origin.x, origin.y + story * sim.rows)
 	var pts := sim.vision_polygon()
 	for i in pts.size():
-		pts[i] *= _fog_scale
-	_fog_fan.center = sim.player.pos * _fog_scale
+		pts[i] = (pts[i] - lift) * scale
+	_fog_fan.center = (sim.player.pos - lift) * scale
 	_fog_fan.pts = pts
 	_fog_fan.queue_redraw()
-	if _upper_fog != null:
-		var m: ShaderMaterial = _upper_fog.material_override
-		var dark: float = move_toward(m.get_shader_parameter("darkness"), UPPER_DARK if story > 0 else 0.0, dt * UPPER_DARK / RaidBlocks.FADE_SEC)
-		m.set_shader_parameter("darkness", dark)
-		_upper_fog.visible = dark > 0.0
+	_ground_fog.set_shader_parameter("origin", origin if story == 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
+	var m: ShaderMaterial = _upper_fog.material_override
+	m.set_shader_parameter("origin", origin)
+	var dark: float = move_toward(m.get_shader_parameter("darkness"), UPPER_DARK if story > 0 else 0.0, dt * UPPER_DARK / RaidBlocks.FADE_SEC)
+	m.set_shader_parameter("darkness", dark)
+	_upper_fog.visible = dark > 0.0
+	if story > 0:
+		_upper_fog.position.y = story * RaidBlocks.STORY + 0.2  # 옆 건물의 지붕보다 위
 
 
-## 지도 좌표 -> 월드. 2층은 격자에서 rows줄 아래에 있지만 화면에서는 1층 바로 위에 놓인다. y는 그 자리 바닥에서의 높이
+## 지도 좌표 -> 월드. 위층은 격자에서 rows줄씩 아래에 있지만 화면에서는 1층 바로 위에 놓인다. y는 그 자리 바닥에서의 높이
 func _at(p: Vector2, y := 0.0) -> Vector3:
 	var f := sim.flat(p)
 	return Vector3(f.x, _blocks.height(p) + y, f.y)
@@ -309,10 +318,11 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_blocks.setup(L)
 	_grass()
 	var door := BoxMesh.new()
-	door.size = Vector3(1, RaidBlocks.STORY - 0.4, 1)  # 문틀 아래까지
+	door.size = Vector3(1, RaidBlocks.STORY - 0.1, Grid.HALF * 1.5)
 	for d in sim.doors:
-		var mi := _add_mesh(door, _mat(Color(0.3, 0.3, 0.3)), Vector3(d.cell.x + 0.5, door.size.y / 2.0, d.cell.y + 0.5))
-		mi.add_child(Style.world_sign("잠김", Vector3(0, 1.8, 0)))
+		var mi := _add_mesh(door, _mat(Color(0.3, 0.3, 0.3)), Vector3(d.pos.x, door.size.y / 2.0, d.pos.y))
+		mi.rotation.y = 0.0 if d.dir.x == 0 else PI / 2.0
+		mi.add_child(Style.world_sign("잠김", Vector3(0, 1.6, 0)))
 		_doors.append(mi)
 
 	var zone := CylinderMesh.new()
@@ -326,8 +336,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 		add_child(Style.floor_note(n.text, n.at))
 
 	var mask := SubViewport.new()
-	mask.size = Vector2i(FOG_MASK_PX, FOG_MASK_PX * L.size.y / sim.rows)
-	_fog_scale = Vector2(mask.size) / Vector2(L.size)
+	mask.size = Vector2i(FOG_MASK_PX, FOG_MASK_PX)
+	_fog_span = 2.0 * (float(db.rules.vision.range) + FOG_EDGE)
 	mask.disable_3d = true
 	mask.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(mask)
@@ -339,21 +349,23 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	mask.add_child(_fog_fan)
 	var fog_mesh := PlaneMesh.new()
 	fog_mesh.size = ground
-	for story in L.size.y / sim.rows:
+	for upper in [false, true]:
 		var fog_mat := ShaderMaterial.new()
 		fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
 		fog_mat.set_shader_parameter("mask", mask.get_texture())
-		fog_mat.set_shader_parameter("map_size", Vector2(L.size))
-		fog_mat.set_shader_parameter("shift", float(story * sim.rows))
-		var fog := _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03 if story == 0 else RaidBlocks.STORY + 0.2, ground.y / 2.0))  # 2층 판은 옆 단층 건물의 지붕보다 위
-		if story > 0:
+		fog_mat.set_shader_parameter("span", _fog_span)
+		var fog := _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
+		if upper:
 			fog_mat.set_shader_parameter("darkness", 0.0)
 			_upper_fog = fog
+		else:
+			_ground_fog = fog_mat
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
 	_fx = RaidFx.new()
 	add_child(_fx)
 	_fx.place = _at
+	_fx.story = sim.floor_of
 	_fx.setup(_opts.get("fx_low", false))
 	_fx.setup_weather(sim.cond.get("rain", false))
 	_fx.prewarm(sim.player.pos)
@@ -391,7 +403,7 @@ func _grass() -> void:
 	var beds := []
 	var at := []
 	for i in sim.layout.walls.size():
-		if sim.layout.walls[i] == Grid.GRASS:
+		if sim.layout.walls[i] & 3 == Grid.GRASS:
 			var c := Vector2(i % sim.layout.size.x, i / sim.layout.size.x)
 			beds.append(Transform3D(Basis.from_scale(Vector3(1, 0.05, 1)), Vector3(c.x + 0.5, 0.025, c.y + 0.5)))
 			for k in 9:

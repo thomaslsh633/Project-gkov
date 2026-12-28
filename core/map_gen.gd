@@ -1,14 +1,19 @@
 ## 레이드 지도 생성 (시드 기반). 지도 데이터를 손으로 그리지 않고 maps.json의 범위 값으로 만든다.
-## 결과: { size, walls(칸 종류는 Grid), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}], doors: [{cell, key}],
-##   rows, buildings: [{rect, stairs(2층 건물만)}] }
-## 2층은 같은 격자의 rows줄 아래에 이어 붙인다: 1층 (x, y)의 바로 위가 (x, y + rows). 사이가 모두 벽이라 시야·총알·연막·수색이
-## 저절로 층마다 나뉜다. 층을 잇는 것은 계단(hops)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
+## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}],
+##   doors: [{cell, dir, key}](cell의 dir 쪽 경계), buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸]}] }
+## 건물의 층은 같은 격자에 rows줄씩 아래로 이어 붙인다: 1층 (x, y)의 바로 위가 (x, y + rows). 층 사이가 모두 막혀 있어
+## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 층을 잇는 것은 층계참(Grid.STEP)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
 ## 플레이어 출발점에서 상자·탈출 지점·적 위치에 모두 걸어갈 수 있는 지도만 돌려준다 (잠긴 문은 열 수 있다고 본다).
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 
-const STAIRS := Vector2i(2, 2)  # 계단 칸. 늘 북쪽으로 오른다 (카메라가 남쪽에서 봐서 잘 보인다)
+## 계단실: 가로 4 × 세로 5칸, 남쪽이 트여 있다. 서쪽 두 칸은 북쪽으로 반 층 오르고, 북쪽 두 줄(층계참)에서 동쪽으로 돌아,
+## 동쪽 두 칸을 남쪽으로 반 층 더 오른다. 층마다 모양이 같아 몇 층이든 같은 자리에 쌓인다
+const WELL := Vector2i(4, 5)
+const LANDING := 2      # 층계참 줄 수
+const CORRIDOR := 2     # 대형 건물의 복도 폭
+const ROOM_DEPTH := 5   # 대형 건물의 방 깊이
 
 
 ## enemy_mult: 난이도의 적 수 배율
@@ -23,248 +28,292 @@ static func generate(map: Dictionary, rng: RandomNumberGenerator, enemy_mult := 
 
 
 static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float) -> Dictionary:
-	var size := Vector2i(int(map.size[0]), int(map.size[1]))
+	var ground := Vector2i(int(map.size[0]), int(map.size[1]))
+	var size := Vector2i(ground.x, ground.y * maxi(int(map.large.floors), 2))
 	var walls := PackedByteArray()
 	walls.resize(size.x * size.y)
-	for x in size.x:
-		_wall(walls, size, Vector2i(x, 0))
-		_wall(walls, size, Vector2i(x, size.y - 1))
-	for y in size.y:
-		_wall(walls, size, Vector2i(0, y))
-		_wall(walls, size, Vector2i(size.x - 1, y))
-
-	# 잠긴 방: 5×5 방 하나, 한 면 가운데에 문 한 칸, 문 맞은편에 좋은 상자 둘. 모서리(출발점·탈출 지점)에서 떨어뜨린다
-	var crates := []
-	var doors := []
-	var taken: Array[Rect2i] = []  # 잠긴 방 + 건물
-	if map.has("vault"):
-		taken.append(Rect2i(rng.randi_range(8, size.x - 13), rng.randi_range(8, size.y - 13), 5, 5))
-		_outline(walls, size, taken[0])
-		var mid := taken[0].position + Vector2i(2, 2)
-		var side: Vector2i = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN][rng.randi_range(0, 3)]
-		doors.append({"cell": mid + side * 2, "key": map.vault.key})
-		walls[doors[0].cell.y * size.x + doors[0].cell.x] = Grid.DOOR
-		for k in [-1, 1]:
-			crates.append({"cell": mid - side + Vector2i(side.y, side.x) * k, "table": map.vault.table})
-
-	# 건물: 벽으로 둘러싼 사각형 + 서로 다른 면에 출입구 2개
-	var rooms: Array[Rect2i] = []
-	var want := rng.randi_range(int(map.buildings[0]), int(map.buildings[1]))
-	var tall := rng.randi_range(int(map.two_story[0]), int(map.two_story[1]))  # 먼저 놓는 건물부터 2층
-	var buildings := taken.map(func(r): return {"rect": r})
-	for i in want * 20:
-		if rooms.size() >= want:
-			break
-		var two: bool = rooms.size() < tall
-		var r := Rect2i(0, 0, rng.randi_range(9 if two else 6, 11), rng.randi_range(8 if two else 6, 10))
-		r.position = Vector2i(rng.randi_range(4, size.x - r.size.x - 4), rng.randi_range(4, size.y - r.size.y - 4))
-		if taken.any(func(o: Rect2i): return o.grow(3).intersects(r)):
-			continue
-		rooms.append(r)
-		taken.append(r)
-		var b := {"rect": r}
-		if two:
-			b.stairs = Rect2i(Vector2i(r.position.x + 1 if rng.randf() < 0.5 else r.end.x - 3, r.position.y + 2), STAIRS)
-		buildings.append(b)
-		_room(walls, size, b, rng)
-		_partition(walls, size, b, rng)
+	for i in range(ground.x * ground.y, walls.size()):  # 위층은 건물 자리만 판다
+		walls[i] = Grid.WALL
 
 	# 출발점과 탈출 지점: 서로 다른 모서리
-	var corners := [Vector2i(3, 3), Vector2i(size.x - 4, 3), Vector2i(3, size.y - 4), Vector2i(size.x - 4, size.y - 4)]
+	var corners := [Vector2i(3, 3), Vector2i(ground.x - 4, 3), Vector2i(3, ground.y - 4), Vector2i(ground.x - 4, ground.y - 4)]
 	var s := rng.randi_range(0, 3)
 	var spawn: Vector2i = corners[s]
 	var extracts := [corners[3 - s], corners[[1, 0, 3, 2][s]]]  # 대각선 반대편 + 옆 모서리
-	for c in [spawn] + extracts:
-		_clear(walls, size, c, 2)
 
-	# 엄폐물: 건물 밖 짧은 벽 조각
-	for i in rooms.size() * 3:
-		var c := Vector2i(rng.randi_range(2, size.x - 3), rng.randi_range(2, size.y - 3))
-		if taken.any(func(o: Rect2i): return o.grow(1).has_point(c)) or _near_any(c, [spawn] + extracts, 4):
-			continue
-		_wall(walls, size, c)
-		_wall(walls, size, c + (Vector2i(1, 0) if rng.randf() < 0.5 else Vector2i(0, 1)))
+	# 건물 자리: 큰 것부터. 서로 3칸, 지도 가장자리에서 4칸, 모서리(출발점·탈출 지점)에서 떨어뜨린다
+	var buildings := []
+	var plans := []
+	for i in rng.randi_range(int(map.large.count[0]), int(map.large.count[1])):
+		plans.append({"kind": "large", "floors": int(map.large.floors)})
+	plans.append({"kind": "vault", "floors": 1})
+	var tall := rng.randi_range(int(map.two_story[0]), int(map.two_story[1]))
+	for i in rng.randi_range(int(map.buildings[0]), int(map.buildings[1])):
+		plans.append({"kind": "house", "floors": 2 if i < tall else 1})
+	for b in plans:
+		for attempt in 40:
+			match b.kind:
+				"large": b.rect = Rect2i(Vector2i.ZERO, Vector2i(rng.randi_range(int(map.large.length[0]), int(map.large.length[1])), ROOM_DEPTH * 2 + CORRIDOR))
+				"vault": b.rect = Rect2i(0, 0, 4, 4)
+				_: b.rect = Rect2i(0, 0, rng.randi_range(9 if b.floors > 1 else 5, 12), rng.randi_range(8 if b.floors > 1 else 5, 10))
+			b.rect.position = Vector2i(rng.randi_range(4, ground.x - b.rect.size.x - 4), rng.randi_range(4, ground.y - b.rect.size.y - 4))
+			if not buildings.any(func(o): return o.rect.grow(3).intersects(b.rect)) and not corners.any(func(c): return b.rect.grow(4).has_point(c)):
+				buildings.append(b)
+				break
 
-	# 낮은 엄폐물(2~3칸 줄)과 풀숲(둥근 덤불): 건물 밖 빈 칸에만
+	var doors := []
+	var crates := []
+	for b in buildings:
+		b.stairs = []
+		match b.kind:
+			"large": _large(walls, size, ground.y, b, rng)
+			"vault": _vault(walls, size, b, map.vault, doors, crates, rng)
+			_: _house(walls, size, ground.y, b, rng)
+
+	# 야외: 얇은 담 조각, 낮은 엄폐물(2~3칸 줄), 풀숲(둥근 덤불). 건물 둘레와 출발점·탈출 지점 둘레는 비워 둔다
+	var taken: Array[Rect2i] = []
+	taken.assign(buildings.map(func(b): return b.rect))
+	for i in rng.randi_range(int(map.fences[0]), int(map.fences[1])):
+		var c := _spot(walls, ground, rng, taken, corners)
+		var across := rng.randf() < 0.5
+		for k in rng.randi_range(2, 4):
+			var at := c + (Vector2i(k, 0) if across else Vector2i(0, k))
+			if _vacant(walls, ground, at, taken, corners):
+				Grid.put_side(walls, size, at, Vector2i.UP if across else Vector2i.LEFT, Grid.WALL)
 	for i in rng.randi_range(int(map.cover[0]), int(map.cover[1])):
-		var c := _spot(walls, size, rng, taken, [spawn] + extracts)
+		var c := _spot(walls, ground, rng, taken, corners)
 		var step := Vector2i.RIGHT if rng.randf() < 0.5 else Vector2i.DOWN
 		for k in rng.randi_range(2, 3):
-			_put(walls, size, c + step * k, Grid.COVER, taken, [spawn] + extracts)
+			if _vacant(walls, ground, c + step * k, taken, corners):
+				Grid.put(walls, size, c + step * k, Grid.COVER)
 	for i in rng.randi_range(int(map.grass[0]), int(map.grass[1])):
-		var c := _spot(walls, size, rng, taken, [spawn] + extracts)
+		var c := _spot(walls, ground, rng, taken, corners)
 		var r := rng.randf_range(1.5, 2.6)
 		for y in range(-2, 3):
 			for x in range(-2, 3):
-				if Vector2(x, y).length() <= r:
-					_put(walls, size, c + Vector2i(x, y), Grid.GRASS, taken, [spawn] + extracts)
+				if Vector2(x, y).length() <= r and _vacant(walls, ground, c + Vector2i(x, y), taken, corners):
+					Grid.put(walls, size, c + Vector2i(x, y), Grid.GRASS)
 
-	# 2층: 격자를 아래로 두 배 늘려 벽으로 채우고 건물 자리만 판다. 바깥 문은 없다
-	var full := size
-	var uppers: Array[Rect2i] = []
-	if tall > 0:
-		full.y *= 2
-		walls.resize(full.x * full.y)
-		for i in range(size.x * size.y, walls.size()):
-			walls[i] = Grid.WALL
+	# 상자: 방 안의 벽에 붙은 칸. 위층마다 하나는 꼭 두고, 나머지는 넓은 건물일수록 많이
+	var floors := []  # 건물의 층마다 상자를 놓을 수 있는 칸들
+	var all := []
 	for b in buildings:
-		if b.has("stairs"):
-			var up := {"rect": _above(b.rect, size.y), "stairs": _above(b.stairs, size.y)}
-			uppers.append(up.rect)
-			_fill(walls, size.x, up.rect.grow(-1), Grid.OPEN)
-			_stairwell(walls, size.x, up, 1)
-			_partition(walls, full, up, rng)
-	var steps := hops(buildings, size.y)
+		if b.kind != "vault":
+			for f in b.floors:
+				var free := _room_cells(walls, size, ground.y, b, f)
+				if f > 0:
+					floors.append(free)
+				all.append_array(free)
+	for i in rng.randi_range(int(map.crate_count[0]), int(map.crate_count[1])):
+		var from: Array = floors[i] if i < floors.size() else all
+		var c: Vector2i = from[rng.randi_range(0, from.size() - 1)]
+		if not crates.any(func(o): return o.cell == c):
+			crates.append({"cell": c, "table": map.crate_tables[rng.randi_range(0, map.crate_tables.size() - 1)]})
 
-	# 상자: 건물 안쪽 빈 칸. 2층마다 하나는 꼭 둔다
-	if not rooms.is_empty():
-		var spots := uppers + rooms
-		for i in rng.randi_range(int(map.crate_count[0]), int(map.crate_count[1])):
-			var c := _inside(walls, full, steps, spots[i if i < uppers.size() else rng.randi_range(0, spots.size() - 1)], rng)
-			if not crates.any(func(o): return o.cell == c):
-				crates.append({"cell": c, "table": map.crate_tables[rng.randi_range(0, map.crate_tables.size() - 1)]})
-
-	# 적: 넓이에 비례한 수만큼, 출발점에서 멀고 서로 enemy_spacing 이상 떨어진 빈 칸
+	# 적: 넓이에 비례한 수만큼, 출발점에서 멀고 서로 enemy_spacing 이상 떨어진 빈 칸. 건물의 위층마다 한 명까지 먼저 둔다
 	# (몰려 있으면 한 번 교전에 총소리를 듣고 줄줄이 몰려온다)
 	var enemies := []
 	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1])) * enemy_mult
-	var count := maxi(1, roundi(size.x * size.y * density / 1000.0))
+	var count := maxi(1, roundi(ground.x * ground.y * density / 1000.0))
 	for i in count * 30:
 		if enemies.size() >= count:
 			break
-		var c := Vector2i(rng.randi_range(1, size.x - 2), rng.randi_range(1, size.y - 2))
-		if i < uppers.size() * 4:  # 처음 몇 번은 2층에 (한 층에 한 명쯤)
-			c = _inside(walls, full, steps, uppers[i % uppers.size()], rng)
-		if Grid.is_wall(walls, full, c) or steps.has(c) or (map.has("vault") and taken[0].has_point(c)) \
-				or Vector2i(c.x, c.y % size.y).distance_to(spawn) < float(map.spawn_safe_radius) \
+		var c := Vector2i(rng.randi_range(1, ground.x - 2), rng.randi_range(1, ground.y - 2))
+		if i < floors.size():
+			var up: Array = floors[i % floors.size()]
+			c = up[rng.randi_range(0, up.size() - 1)]
+		if Grid.is_wall(walls, size, c) or buildings.any(func(b): return (b.kind == "vault" and b.rect.has_point(c)) or in_well(b, Vector2i(c.x, c.y % ground.y))) \
+				or Vector2i(c.x, c.y % ground.y).distance_to(spawn) < float(map.spawn_safe_radius) \
 				or enemies.any(func(o): return o.cell.distance_to(c) < float(map.enemy_spacing)):
 			continue
 		enemies.append({"cell": c, "id": map.enemies[rng.randi_range(0, map.enemies.size() - 1)]})
 
-	return {"size": full, "walls": walls, "spawn": spawn, "extracts": extracts, "crates": crates, "enemies": enemies, "doors": doors,
-		"rows": size.y, "buildings": buildings}
+	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": extracts, "crates": crates, "enemies": enemies,
+		"doors": doors, "buildings": buildings}
 
 
-## 계단이 층을 바꾸는 칸 -> 더할 줄 수. 1층에서는 계단 위 끝 칸, 2층에서는 계단 칸을 밟으면 층이 바뀐다.
-## 평면 위치가 그대로라 화면에서는 끊기지 않고 걸어 올라간다
-static func hops(buildings: Array, rows: int) -> Dictionary:
-	var out := {}
-	for b in buildings:
-		if b.has("stairs"):
-			for x in STAIRS.x:
-				var c: Vector2i = b.stairs.position + Vector2i(x, 0)
-				out[c + Vector2i(0, -1)] = rows
-				out[c + Vector2i(0, rows)] = -rows
+# ---------- 건물 ----------
+
+## 평면의 칸 c가 그 건물의 계단실 안인지
+static func in_well(b: Dictionary, c: Vector2i) -> bool:
+	return b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
+
+
+## 대형 건물: 가운데 복도 양쪽으로 방이 늘어선다. 방 폭은 층마다 새로 나누고 계단실 둘은 같은 자리에 쌓인다.
+## 1층 출입구는 복도 양 끝과 남쪽 로비
+static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary, rng: RandomNumberGenerator) -> void:
+	var r: Rect2i = b.rect
+	var third := r.size.x / 3
+	b.stairs = [r.position + Vector2i(rng.randi_range(3, third - WELL.x), 0), r.position + Vector2i(rng.randi_range(third * 2, r.size.x - WELL.x - 3), 0)]
+	for f in b.floors:
+		var o := Vector2i(0, rows * f)
+		var hall := r.position.y + ROOM_DEPTH  # 복도 첫 줄
+		_shell(walls, size, Rect2i(r.position + o, r.size))
+		_line(walls, size, Vector2i(r.position.x, hall) + o, Vector2i.RIGHT, r.size.x)
+		_line(walls, size, Vector2i(r.position.x, hall + CORRIDOR) + o, Vector2i.RIGHT, r.size.x)
+		for p in b.stairs:
+			_stairwell(walls, size, p + o, f, b.floors)
+		var spans := [[r.position.x, b.stairs[0].x], [b.stairs[0].x + WELL.x, b.stairs[1].x], [b.stairs[1].x + WELL.x, r.end.x]]  # 북쪽: 계단실 사이
+		for span in spans:
+			_rooms(walls, size, span[0], span[1], r.position.y + o.y, hall + o.y, rng)
+		var south := _rooms(walls, size, r.position.x, r.end.x, hall + CORRIDOR + o.y, hall + CORRIDOR + o.y, rng)
+		if f == 0:
+			for k in CORRIDOR:
+				Grid.put_side(walls, size, Vector2i(r.position.x, hall + k), Vector2i.LEFT, Grid.OPEN)
+				Grid.put_side(walls, size, Vector2i(r.end.x - 1, hall + k), Vector2i.RIGHT, Grid.OPEN)
+			var lobby: Array = south[rng.randi_range(1, south.size() - 2)]  # 남쪽 방 하나는 앞뒤가 트인 로비
+			var mid: int = (lobby[0] + lobby[1]) / 2 - 1
+			for x in [mid, mid + 1]:
+				Grid.put_side(walls, size, Vector2i(x, r.end.y - 1), Vector2i.DOWN, Grid.OPEN)
+			for x in range(lobby[0], lobby[1]):
+				Grid.put_side(walls, size, Vector2i(x, hall + CORRIDOR), Vector2i.UP, Grid.OPEN)
+
+
+## from~to 칸을 폭 3~5m 방으로 나누고 칸마다 복도 쪽 벽(front줄의 북쪽 경계)에 1m 문 자리를 낸다. top: 방의 첫 줄. 방의 [처음, 끝) 목록
+static func _rooms(walls: PackedByteArray, size: Vector2i, from: int, to: int, top: int, front: int, rng: RandomNumberGenerator) -> Array:
+	var out := []
+	var x := from
+	while x < to:
+		var wide := rng.randi_range(3, 5)
+		if to - x - wide < 3:  # 자투리는 마지막 방에 붙인다
+			wide = to - x if to - x <= 6 else (to - x) / 2
+		out.append([x, x + wide])
+		if x > from:
+			_line(walls, size, Vector2i(x, top), Vector2i.DOWN, ROOM_DEPTH)
+			if rng.randf() < 0.2:  # 옆방으로 통하는 문
+				Grid.put_side(walls, size, Vector2i(x, top + rng.randi_range(1, 3)), Vector2i.LEFT, Grid.OPEN)
+		var open := rng.randf() < 0.12  # 가끔은 문 없이 복도로 트인 휴게실
+		var gap := x + rng.randi_range(0, wide - 1)
+		for k in range(x, x + wide):
+			if open or k == gap:
+				Grid.put_side(walls, size, Vector2i(k, front), Vector2i.UP, Grid.OPEN)
+		x += wide
 	return out
 
 
-## 계단 칸을 비우고 옆과 아래를 난간(낮은 엄폐물)으로 막는다. 1층은 남쪽에서 올라가고, 2층은 위 끝에서 방으로 나간다
-static func _stairwell(walls: PackedByteArray, width: int, b: Dictionary, story: int) -> void:
-	var s: Rect2i = b.stairs
-	var rail := s.position.x + (STAIRS.x if s.position.x == b.rect.position.x + 1 else -1)
-	_fill(walls, width, Rect2i(rail, s.position.y - (1 - story), 1, STAIRS.y + 1 - story), Grid.COVER)
-	if story == 1:
-		_fill(walls, width, Rect2i(s.position + Vector2i(0, 1), Vector2i(STAIRS.x, 1)), Grid.COVER)
-
-
-## 칸막이: 긴 쪽이 9칸 이상이면 방을 둘로 나누고 두 칸을 튼다. 출입구와 계단 앞은 피한다
-static func _partition(walls: PackedByteArray, size: Vector2i, b: Dictionary, rng: RandomNumberGenerator) -> void:
+## 작은 건물: 출입구 두 곳, 긴 쪽이 8칸 이상이면 칸막이 하나. 2층이면 북쪽 모서리에 계단실
+static func _house(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary, rng: RandomNumberGenerator) -> void:
 	var r: Rect2i = b.rect
-	var axis := 0 if r.size.x >= r.size.y else 1  # 나누는 방향
-	if r.size[axis] < 9:
+	if b.floors > 1:
+		b.stairs = [Vector2i(r.position.x if rng.randf() < 0.5 else r.end.x - WELL.x, r.position.y)]
+	for f in b.floors:
+		var o := Vector2i(0, rows * f)
+		_shell(walls, size, Rect2i(r.position + o, r.size))
+		for p in b.stairs:
+			_stairwell(walls, size, p + o, f, b.floors)
+		if f == 0:
+			var sides := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
+			for i in 2:
+				var dir: Vector2i = sides.pop_at(rng.randi_range(0, sides.size() - 1))
+				var spots := []  # 폭 2칸 출입구를 낼 수 있는 자리: 계단실을 피한다
+				var along := Vector2i(absi(dir.y), absi(dir.x))
+				var first := Vector2i(r.end.x - 1 if dir.x > 0 else r.position.x, r.end.y - 1 if dir.y > 0 else r.position.y)
+				for k in range(1, (r.size.x if dir.x == 0 else r.size.y) - 2):
+					if not in_well(b, first + along * k) and not in_well(b, first + along * (k + 1)):
+						spots.append(first + along * k)
+				var c: Vector2i = spots[rng.randi_range(0, spots.size() - 1)] if not spots.is_empty() else first
+				Grid.put_side(walls, size, c, dir, Grid.OPEN)
+				Grid.put_side(walls, size, c + along, dir, Grid.OPEN)
+		_partition(walls, size, b, o, rng)
+
+
+## 칸막이: 방을 둘로 나누고 1m 문 자리를 낸다. 계단실과 그 앞, 출입구 한가운데는 피한다
+static func _partition(walls: PackedByteArray, size: Vector2i, b: Dictionary, o: Vector2i, rng: RandomNumberGenerator) -> void:
+	var r: Rect2i = b.rect
+	var down := r.size.x >= r.size.y  # 긴 쪽을 나눈다: 가로로 길면 세로 벽
+	var long := maxi(r.size.x, r.size.y)
+	var short := mini(r.size.x, r.size.y)
+	if long < 8:
 		return
-	var keep: Rect2i = b.stairs.grow_individual(2, 2, 2, 1) if b.has("stairs") else Rect2i()
-	var lines := []
-	for i in range(3, r.size[axis] - 3):
-		var line := []
-		for k in r.size[1 - axis]:
-			line.append(r.position + (Vector2i(i, k) if axis == 0 else Vector2i(k, i)))
-		if Grid.at(walls, size, line[0]) == Grid.WALL and Grid.at(walls, size, line[-1]) == Grid.WALL \
-				and not line.slice(1, -1).any(func(c: Vector2i): return keep.has_point(c)):
-			lines.append(line)
-	if lines.is_empty():
+	var step := Vector2i.DOWN if down else Vector2i.RIGHT
+	var over := Vector2i.RIGHT if down else Vector2i.DOWN  # 벽을 넘는 방향
+	var starts := []
+	for i in range(3, long - 2):
+		var c := r.position + o + over * i
+		var clear := true
+		for k in short:
+			for q in [c + step * k, c + step * k - over]:
+				clear = clear and not b.stairs.any(func(p): return Rect2i(p + o, WELL + Vector2i(0, 1)).has_point(q))
+		for end in [[c, -step], [c + step * (short - 1), step]]:
+			clear = clear and not (Grid.side(walls, size, end[0], end[1]) == Grid.OPEN and Grid.side(walls, size, end[0] - over, end[1]) == Grid.OPEN)
+		if clear:
+			starts.append(c)
+	if starts.is_empty():
 		return
-	var line: Array = lines[rng.randi_range(0, lines.size() - 1)]
-	var gap := rng.randi_range(1, line.size() - 3)
-	for k in range(1, line.size() - 1):
-		if k != gap and k != gap + 1:
-			_wall(walls, size, line[k])
+	var c: Vector2i = starts[rng.randi_range(0, starts.size() - 1)]
+	_line(walls, size, c, step, short)
+	Grid.put_side(walls, size, c + step * rng.randi_range(0, short - 1), -over, Grid.OPEN)
 
 
-static func _above(r: Rect2i, rows: int) -> Rect2i:
-	return Rect2i(r.position + Vector2i(0, rows), r.size)
+## 잠긴 방: 4×4 방, 한 면에 문 한 칸, 맞은편 모서리에 좋은 상자 둘
+static func _vault(walls: PackedByteArray, size: Vector2i, b: Dictionary, vault: Dictionary, doors: Array, crates: Array, rng: RandomNumberGenerator) -> void:
+	var r: Rect2i = b.rect
+	_shell(walls, size, r)
+	var dir: Vector2i = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN][rng.randi_range(0, 3)]
+	var along := Vector2i(absi(dir.y), absi(dir.x))
+	var near := r.position + (dir + Vector2i.ONE).clampi(0, 1) * 3 * dir.abs()  # 문이 있는 쪽 첫 칸
+	var far := r.position + (-dir + Vector2i.ONE).clampi(0, 1) * 3 * dir.abs()
+	doors.append({"cell": near + along * rng.randi_range(1, 2), "dir": dir, "key": vault.key})
+	Grid.put_side(walls, size, doors[-1].cell, dir, Grid.DOOR)
+	for k in [0, 3]:
+		crates.append({"cell": far + along * k, "table": vault.table})
 
 
-static func _fill(walls: PackedByteArray, width: int, r: Rect2i, kind: int) -> void:
+## 바깥벽을 두르고 안을 비운다
+static func _shell(walls: PackedByteArray, size: Vector2i, r: Rect2i) -> void:
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
-			walls[y * width + x] = kind
+			Grid.put(walls, size, Vector2i(x, y), Grid.OPEN)
+	_line(walls, size, r.position, Vector2i.RIGHT, r.size.x)
+	_line(walls, size, Vector2i(r.position.x, r.end.y), Vector2i.RIGHT, r.size.x)
+	_line(walls, size, r.position, Vector2i.DOWN, r.size.y)
+	_line(walls, size, Vector2i(r.end.x, r.position.y), Vector2i.DOWN, r.size.y)
 
 
-## 방 안쪽의 빈 칸 하나 (벽·난간·계단 위는 빼고)
-static func _inside(walls: PackedByteArray, size: Vector2i, steps: Dictionary, r: Rect2i, rng: RandomNumberGenerator) -> Vector2i:
-	var free := []
-	for y in range(r.position.y + 1, r.end.y - 1):
-		for x in range(r.position.x + 1, r.end.x - 1):
-			if Grid.at(walls, size, Vector2i(x, y)) == Grid.OPEN and not steps.has(Vector2i(x, y)):
-				free.append(Vector2i(x, y))
-	return free[rng.randi_range(0, free.size() - 1)]
+## 칸 c의 왼쪽 위 모서리에서 dir(오른쪽이나 아래)로 n칸 길이의 벽
+static func _line(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vector2i, n: int, kind := Grid.WALL) -> void:
+	for k in n:
+		Grid.put_side(walls, size, c + dir * k, Vector2i.UP if dir.x > 0 else Vector2i.LEFT, kind)
 
 
-static func _outline(walls: PackedByteArray, size: Vector2i, r: Rect2i) -> void:
-	for x in range(r.position.x, r.end.x):
-		_wall(walls, size, Vector2i(x, r.position.y))
-		_wall(walls, size, Vector2i(x, r.end.y - 1))
-	for y in range(r.position.y, r.end.y):
-		_wall(walls, size, Vector2i(r.position.x, y))
-		_wall(walls, size, Vector2i(r.end.x - 1, y))
+## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고)
+static func _stairwell(walls: PackedByteArray, size: Vector2i, p: Vector2i, story: int, floors: int) -> void:
+	_line(walls, size, p, Vector2i.DOWN, WELL.y)
+	_line(walls, size, p + Vector2i(WELL.x, 0), Vector2i.DOWN, WELL.y)
+	_line(walls, size, p + Vector2i(0, WELL.y), Vector2i.RIGHT, WELL.x, Grid.OPEN)
+	_line(walls, size, p + Vector2i(WELL.x / 2, 0), Vector2i.DOWN, LANDING, Grid.STEP)
+	_line(walls, size, p + Vector2i(WELL.x / 2, LANDING), Vector2i.DOWN, WELL.y - LANDING)
+	if story == 0:  # 1층의 동쪽 줄은 2층으로 오르는 계단의 아래: 막혀 있다
+		for y in range(LANDING, WELL.y):
+			for x in range(WELL.x / 2, WELL.x):
+				Grid.put(walls, size, p + Vector2i(x, y), Grid.WALL)
+	if story == floors - 1:  # 맨 위층의 서쪽 줄은 오를 곳이 없다: 층계참 위는 난간
+		_line(walls, size, p + Vector2i(0, LANDING), Vector2i.RIGHT, WELL.x / 2, Grid.COVER)
 
 
-static func _room(walls: PackedByteArray, size: Vector2i, b: Dictionary, rng: RandomNumberGenerator) -> void:
+## 상자를 놓을 만한 칸: 방 안의 벽에 붙은 자리 (복도와 계단실은 비워 둔다)
+static func _room_cells(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary, story: int) -> Array:
+	var out := []
 	var r: Rect2i = b.rect
-	_outline(walls, size, r)
-	var sides := [0, 1, 2, 3]  # 북 남 서 동
-	var west := 0  # 북쪽 출입구가 비켜 갈 계단·난간 칸 수
-	var east := 0
-	if b.has("stairs"):
-		_stairwell(walls, size.x, b, 0)
-		west = STAIRS.x if b.stairs.position.x == r.position.x + 1 else 0
-		east = STAIRS.x - west
-		sides.erase(2 if west > 0 else 3)
-	for i in sides.size() - 1:  # 시드 RNG로 섞는다 (Array.shuffle은 전역 RNG라 재현 불가)
-		var j := rng.randi_range(i, sides.size() - 1)
-		var tmp = sides[i]
-		sides[i] = sides[j]
-		sides[j] = tmp
-	for side in sides.slice(0, 2):
-		var horizontal: bool = side < 2
-		var along := rng.randi_range(2 + west, r.size.x - 4 - east) if horizontal else rng.randi_range(2, r.size.y - 4)
-		for k in 2:  # 출입구 폭 2칸
-			var c: Vector2i
-			match side:
-				0: c = Vector2i(r.position.x + along + k, r.position.y)
-				1: c = Vector2i(r.position.x + along + k, r.end.y - 1)
-				2: c = Vector2i(r.position.x, r.position.y + along + k)
-				3: c = Vector2i(r.end.x - 1, r.position.y + along + k)
-			walls[c.y * size.x + c.x] = 0
+	for y in range(r.position.y, r.end.y):
+		if b.kind == "large" and y >= r.position.y + ROOM_DEPTH and y < r.position.y + ROOM_DEPTH + CORRIDOR:
+			continue
+		for x in range(r.position.x, r.end.x):
+			var c := Vector2i(x, y + rows * story)
+			if not in_well(b, Vector2i(x, y)) and [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT].any(func(d): return Grid.side(walls, size, c, d) == Grid.WALL):
+				out.append(c)
+	return out
 
 
-static func _wall(walls: PackedByteArray, size: Vector2i, c: Vector2i) -> void:
-	if c.x >= 0 and c.y >= 0 and c.x < size.x and c.y < size.y:
-		walls[c.y * size.x + c.x] = 1
+# ---------- 야외 ----------
 
-
-## 엄폐물·풀을 놓아도 되는 빈 칸: 건물 안과 바로 둘레(출입구 앞), 출발점·탈출 지점 둘레는 비워 둔다
+## 놓아도 되는 빈 칸: 건물 안과 바로 둘레(출입구 앞), 출발점·탈출 지점 둘레는 비워 둔다
 static func _vacant(walls: PackedByteArray, size: Vector2i, c: Vector2i, rooms: Array[Rect2i], keep_clear: Array) -> bool:
-	return Grid.at(walls, size, c) == Grid.OPEN and not _near_any(c, keep_clear, 4) and not rooms.any(func(o: Rect2i): return o.grow(1).has_point(c))
+	return Grid.at(walls, size, c) == Grid.OPEN and not keep_clear.any(func(p: Vector2i): return c.distance_to(p) < 4.0) \
+			and not rooms.any(func(o: Rect2i): return o.grow(2).has_point(c))
 
 
-static func _put(walls: PackedByteArray, size: Vector2i, c: Vector2i, kind: int, rooms: Array[Rect2i], keep_clear: Array) -> void:
-	if _vacant(walls, size, c, rooms, keep_clear):
-		walls[c.y * size.x + c.x] = kind
-
-
-## 놓을 자리 하나. 30번 안에 못 찾으면 마지막 자리 (안 되는 칸은 _put이 거른다)
+## 놓을 자리 하나. 30번 안에 못 찾으면 마지막 자리 (안 되는 칸은 놓을 때 거른다)
 static func _spot(walls: PackedByteArray, size: Vector2i, rng: RandomNumberGenerator, rooms: Array[Rect2i], keep_clear: Array) -> Vector2i:
 	var c := Vector2i.ZERO
 	for i in 30:
@@ -274,30 +323,18 @@ static func _spot(walls: PackedByteArray, size: Vector2i, rng: RandomNumberGener
 	return c
 
 
-static func _clear(walls: PackedByteArray, size: Vector2i, center: Vector2i, radius: int) -> void:
-	for y in range(center.y - radius, center.y + radius + 1):
-		for x in range(center.x - radius, center.x + radius + 1):
-			if x > 0 and y > 0 and x < size.x - 1 and y < size.y - 1:
-				walls[y * size.x + x] = 0
-
-
-static func _near_any(c: Vector2i, points: Array, dist: float) -> bool:
-	return points.any(func(p: Vector2i): return c.distance_to(p) < dist)
-
-
 ## 출발점에서 걸어서 닿는 칸 집합으로 모든 목표가 닿는지 확인
 static func _all_reachable(m: Dictionary) -> bool:
 	var size: Vector2i = m.size
-	var steps := hops(m.buildings, m.rows)
 	var seen := PackedByteArray()
 	seen.resize(size.x * size.y)
 	var stack: Array[Vector2i] = [m.spawn]
 	seen[m.spawn.y * size.x + m.spawn.x] = 1
 	while not stack.is_empty():
 		var c: Vector2i = stack.pop_back()
-		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i(0, steps.get(c, 0))]:
-			var n: Vector2i = c + d
-			if (not Grid.is_wall(m.walls, size, n) or Grid.at(m.walls, size, n) == Grid.DOOR) and seen[n.y * size.x + n.x] == 0:
+		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var n := Grid.walk(m.walls, size, m.rows, c, d, true)
+			if seen[n.y * size.x + n.x] == 0:
 				seen[n.y * size.x + n.x] = 1
 				stack.append(n)
 	var targets: Array = m.extracts + m.crates.map(func(o): return o.cell) + m.enemies.map(func(o): return o.cell)

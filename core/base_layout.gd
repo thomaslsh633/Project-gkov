@@ -1,9 +1,11 @@
 ## 거점 배치: data/base.json의 글자 지도를 격자로 바꾼다. 씬·파일을 모른다.
-## 결과: { size, walls(1 = 막힘: 벽·허공·시설), tiles(1 = 바닥 타일을 깐다), spawn: Vector2,
+## 바닥과 바깥(#, 공백) 사이, 그리고 '|'(칸의 서쪽)·'-'(칸의 북쪽) 자리에 얇은 벽이 선다.
+## 결과: { size, walls(Grid의 칸과 경계. 시설은 COVER, 바깥은 WALL), tiles(1 = 바닥 타일을 깐다), spawn: Vector2,
 ##        stations: [{key, name, page, cell: Vector2i}] }
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const SIDES: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 
 
 static func parse(base: Dictionary) -> Dictionary:
@@ -18,13 +20,22 @@ static func parse(base: Dictionary) -> Dictionary:
 	for y in size.y:
 		for x in size.x:
 			var ch: String = rows[y][x]
-			var i := y * size.x + x
-			walls[i] = 0 if ch in [".", "P"] else 1
-			tiles[i] = 0 if ch in ["#", " "] else 1
-			if ch == "P":
-				spawn = Vector2(x + 0.5, y + 0.5)
+			var c := Vector2i(x, y)
+			tiles[y * size.x + x] = 0 if ch in ["#", " "] else 1
+			if ch in ["#", " "]:
+				Grid.put(walls, size, c, Grid.WALL)
 			elif base.stations.has(ch):
-				stations.append({"key": ch, "name": base.stations[ch].name, "page": base.stations[ch].page, "cell": Vector2i(x, y)})
+				Grid.put(walls, size, c, Grid.COVER)
+				stations.append({"key": ch, "name": base.stations[ch].name, "page": base.stations[ch].page, "cell": c})
+			elif ch == "P":
+				spawn = Vector2(c) + Vector2(0.5, 0.5)
+			elif ch in ["|", "-"]:
+				Grid.put_side(walls, size, c, Vector2i.LEFT if ch == "|" else Vector2i.UP, Grid.WALL)
+	for i in tiles.size():
+		var c := Vector2i(i % size.x, i / size.x)
+		for d in SIDES:
+			if tiles[i] == 1 and Rect2i(Vector2i.ZERO, size).has_point(c + d) and Grid.at(walls, size, c + d) == Grid.WALL:
+				Grid.put_side(walls, size, c, d, Grid.WALL)
 	return {"size": size, "walls": walls, "tiles": tiles, "spawn": spawn, "stations": stations}
 
 
@@ -49,16 +60,13 @@ static func unreachable(layout: Dictionary) -> Array:
 	seen[start] = true
 	while not queue.is_empty():
 		var c: Vector2i = queue.pop_back()
-		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			var n: Vector2i = c + d
-			if not seen.has(n) and not Grid.is_wall(layout.walls, size, n):
+		for d in SIDES:
+			var n := Grid.walk(layout.walls, size, size.y, c, d)
+			if not seen.has(n):
 				seen[n] = true
 				queue.append(n)
 	var out := []
 	for s in layout.stations:
-		var ok := false
-		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			ok = ok or seen.has(s.cell + d)
-		if not ok:
+		if not SIDES.any(func(d): return seen.has(s.cell + d) and Grid.side(layout.walls, size, s.cell, d) == Grid.OPEN):
 			out.append(s.key)
 	return out

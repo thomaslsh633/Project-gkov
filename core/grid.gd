@@ -1,21 +1,82 @@
-## 격자 지도 연산 (1칸 = 1m). walls: 가로*세로 PackedByteArray에 칸 종류. 지도 밖은 벽으로 본다.
+## 격자 지도 연산 (1칸 = 1m, 캐릭터 키 1.8m). 지도 밖은 벽으로 본다.
+## walls: 가로*세로 PackedByteArray. 한 바이트에 칸의 종류와, 그 칸의 북쪽·서쪽 경계에 선 얇은 벽을 함께 담는다
+## (남쪽·동쪽 경계는 이웃 칸의 북쪽·서쪽). 건물의 벽은 모두 경계에 서고, 칸을 통째로 막는 것은 엄폐물과 지도의 빈 곳뿐이다.
 extends RefCounted
 
 const OPEN := 0
 const WALL := 1    # 이동·시야·총알을 모두 막는다
-const COVER := 2   # 낮은 엄폐물: 이동과 총알을 막고 시야는 통과한다
-const DOOR := 3    # 잠긴 문: 열기 전에는 벽과 같다
-const GRASS := 4   # 풀: 아무것도 막지 않는다 (안에 가만히 있으면 숨는다)
+const COVER := 2   # 낮은 엄폐물·난간: 이동과 총알을 막고 시야는 통과한다
+const GRASS := 3   # 풀 (칸에만): 아무것도 막지 않는다 (안에 가만히 있으면 숨는다)
+const DOOR := 4    # 잠긴 문 (경계에만): 열기 전에는 벽과 같다
+const STEP := 5    # 층계참 한가운데 (경계에만): 동쪽으로 넘으면 위층, 서쪽으로 넘으면 아래층. 건너편은 다른 층이라 보이지 않는다
 const OVER_COVER := 1.6  # 쏜 사람에게서 이 거리(m) 안의 엄폐물은 넘겨 쏜다
+const HALF := 0.12       # 경계에 선 벽 두께의 절반 (m)
 
 
+## 칸의 종류
 static func at(walls: PackedByteArray, size: Vector2i, c: Vector2i) -> int:
-	return WALL if c.x < 0 or c.y < 0 or c.x >= size.x or c.y >= size.y else walls[c.y * size.x + c.x]
+	return WALL if c.x < 0 or c.y < 0 or c.x >= size.x or c.y >= size.y else walls[c.y * size.x + c.x] & 3
 
 
-## 걸어서 지나갈 수 없는 칸
+static func put(walls: PackedByteArray, size: Vector2i, c: Vector2i, kind: int) -> void:
+	walls[c.y * size.x + c.x] = walls[c.y * size.x + c.x] & ~3 | kind
+
+
+## 칸 c의 dir 쪽 경계에 선 것 (OPEN이면 트여 있다)
+static func side(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vector2i) -> int:
+	if dir.x > 0 or dir.y > 0:
+		c += dir
+	if c.x < 0 or c.y < 0 or c.x >= size.x or c.y >= size.y:
+		return OPEN
+	return walls[c.y * size.x + c.x] >> (2 if dir.x == 0 else 5) & 7
+
+
+static func put_side(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vector2i, kind: int) -> void:
+	if dir.x > 0 or dir.y > 0:
+		c += dir
+	var i := c.y * size.x + c.x
+	var shift := 2 if dir.x == 0 else 5
+	walls[i] = walls[i] & ~(7 << shift) | kind << shift
+
+
+## 칸 전체가 막혀 있는지
 static func is_wall(walls: PackedByteArray, size: Vector2i, c: Vector2i) -> bool:
-	return not at(walls, size, c) in [OPEN, GRASS]
+	return at(walls, size, c) in [WALL, COVER]
+
+
+## c에서 dir로 한 칸 걸어 닿는 칸. 층계참을 넘으면 위아래층의 칸이다 (한 층 = rows줄). 막혀 있으면 c 그대로
+static func walk(walls: PackedByteArray, size: Vector2i, rows: int, c: Vector2i, dir: Vector2i, doors_open := false) -> Vector2i:
+	var kind := side(walls, size, c, dir)
+	var n := c + dir
+	if kind == STEP:
+		n.y += rows * dir.x
+	elif kind != OPEN and not (kind == DOOR and doors_open):
+		return c
+	return c if is_wall(walls, size, n) else n
+
+
+## 칸 범위 r의 안과 둘레에 선 kind 벽을 곧은 줄마다 하나로 이은 평면 사각형들 (두께 포함). 꺾이는 곳은 모서리까지 채운다
+static func runs(walls: PackedByteArray, size: Vector2i, r: Rect2i, kind: int) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for axis in [0, 1]:  # 0 = 가로로 뻗은 벽(칸의 북쪽 경계), 1 = 세로로 뻗은 벽(칸의 서쪽 경계)
+		var along := Vector2i.RIGHT if axis == 0 else Vector2i.DOWN
+		var over := Vector2i.DOWN if axis == 0 else Vector2i.RIGHT
+		for line in r.size[1 - axis] + 1:
+			var start := -1
+			for k in r.size[axis] + 1:
+				var c := r.position + over * line + along * k
+				var on := k < r.size[axis] and side(walls, size, c, -over) == kind
+				if on and start < 0:
+					start = k
+				elif not on and start >= 0:
+					var a := c - along * (k - start)
+					var ends := []
+					for v in [a, c]:  # 끝에 직각으로 만나는 벽이 있으면 그 두께만큼 더 뻗는다
+						ends.append(HALF if kind in [side(walls, size, v, -along), side(walls, size, v - over, -along)] else 0.0)
+					out.append(Rect2(Vector2(a) - Vector2(along) * ends[0] - Vector2(over) * HALF,
+							Vector2(along) * (k - start + ends[0] + ends[1]) + Vector2(over) * HALF * 2.0))
+					start = -1
+	return out
 
 
 static func cell_of(p: Vector2) -> Vector2i:
@@ -23,59 +84,117 @@ static func cell_of(p: Vector2) -> Vector2i:
 
 
 ## 반지름 r 정사각형 몸체를 축별로 움직이고 벽에 닿으면 접촉면에서 멈춘다.
-## shortcut: 한 번에 1칸 미만 이동을 가정한다 (6m/s, 30fps 이상이면 충분). 더 빠른 이동이 생기면 나눠서 호출.
+## 문설주나 모퉁이에 몸의 끝만 걸렸으면 트인 쪽으로 살짝 밀어 준다: 1m 폭 문을 터치 스틱으로 지나갈 수 있게.
+## shortcut: 한 번에 0.5칸 미만 이동을 가정한다 (9m/s, 30fps 이상이면 충분). 더 빠른 이동이 생기면 나눠서 호출.
 static func move_box(walls: PackedByteArray, size: Vector2i, pos: Vector2, delta: Vector2, r: float) -> Vector2:
 	var p := pos
 	for axis in [0, 1]:
 		var d: float = delta[axis]
 		if d == 0.0:
 			continue
-		var other: int = 1 - axis
-		var lead: float = p[axis] + (r if d > 0 else -r) + d
-		var lead_cell: int = floori(lead)
-		var blocked := false
-		for o in range(floori(p[other] - r), floori(p[other] + r - 0.0001) + 1):
-			var c := Vector2i(lead_cell, o) if axis == 0 else Vector2i(o, lead_cell)
-			if is_wall(walls, size, c):
-				blocked = true
-				break
-		if blocked:
-			p[axis] = (lead_cell - r - 0.001) if d > 0 else (lead_cell + 1 + r + 0.001)
-		else:
-			p[axis] += d
+		var go := _reach(walls, size, p, axis, d, r, r)
+		if go != d and _reach(walls, size, p, axis, d, r, 0.05) == d:  # 몸 한가운데 앞은 트여 있다
+			var other: int = 1 - axis
+			var shift := clampf(floorf(p[other]) + 0.5 - p[other], -absf(d), absf(d))
+			if shift != 0.0:
+				p[other] += _reach(walls, size, p, other, shift, r, r)
+		p[axis] += go
 	return p
 
 
-## 벽까지의 거리 (없으면 max_dist). dir은 정규화된 벡터.
+## 앞뒤 반지름 r, 옆 반폭 wide인 몸이 axis 쪽으로 d만큼 가려 할 때 실제로 갈 수 있는 거리 (부호 있음)
+static func _reach(walls: PackedByteArray, size: Vector2i, p: Vector2, axis: int, d: float, r: float, wide: float) -> float:
+	var s := 1 if d > 0.0 else -1
+	var other := 1 - axis
+	var lo: float = p[other] - wide
+	var hi: float = p[other] + wide
+	var front: float = p[axis] + r * s
+	var room := absf(d)
+	var cell := floori(front + d)                       # 앞면이 들어갈 칸
+	var into: float = ((cell if s > 0 else cell + 1) - front) * s  # 그 칸까지 남은 거리. 이미 들어와 있으면 음수
+	var line := floori(front + d + HALF) if s > 0 else ceili(front + d - HALF)  # 앞을 가로지르는 벽이 설 수 있는 선
+	for k in range(floori(lo), floori(hi - 0.0001) + 1):
+		if into > -0.01 and is_wall(walls, size, Vector2i(cell, k) if axis == 0 else Vector2i(k, cell)):
+			room = minf(room, into - 0.001)
+		if (line - p[axis]) * s > 0.0 and _solid(walls, size, axis, line, k):
+			room = minf(room, (line - front) * s - HALF - 0.001)
+	if into > -0.01:  # 옆으로 뻗은 벽의 끝
+		for k in range(ceili(lo - HALF), floori(hi + HALF) + 1):
+			if _solid(walls, size, other, k, cell):
+				room = minf(room, into - 0.001)
+	return d if room == absf(d) else maxf(0.0, room) * s
+
+
+## axis에 수직인 선 line 위, k번째 칸 자리에 지나갈 수 없는 벽이 서 있는지
+static func _solid(walls: PackedByteArray, size: Vector2i, axis: int, line: int, k: int) -> bool:
+	var c := Vector2i(line, k) if axis == 0 else Vector2i(k, line)
+	return not side(walls, size, c, Vector2i.LEFT if axis == 0 else Vector2i.UP) in [OPEN, STEP]
+
+
+## 벽 앞면까지의 거리 (없으면 max_dist). dir은 정규화된 벡터.
 ## cover_from: 이 거리부터는 낮은 엄폐물에도 막힌다. 시야 = INF(안 막힘), 총알 = OVER_COVER, 폭발 = 0
+## 시야 다각형이 한 프레임에 수백 번 부르므로 at·side를 풀어 썼다
 static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vector2, max_dist: float, cover_from := INF) -> float:
-	var c := cell_of(from)
-	var step := Vector2i(int(signf(dir.x)), int(signf(dir.y)))
-	var t_max := Vector2(INF, INF)
-	var t_delta := Vector2(INF, INF)
-	for i in [0, 1]:
-		if dir[i] != 0.0:
-			t_delta[i] = absf(1.0 / dir[i])
-			t_max[i] = ((c[i] + (1 if dir[i] > 0 else 0)) - from[i]) / dir[i]
-	var t := 0.0
-	while t <= max_dist:
-		var v := at(walls, size, c)
-		if v == WALL or v == DOOR or (v == COVER and t > 0.0 and t >= cover_from):  # 시작 칸의 엄폐물은 이미 넘어온 것
-			return t
-		if t_max.x < t_max.y:
-			c.x += step.x
-			t = t_max.x
-			t_max.x += t_delta.x
+	var x := floori(from.x)
+	var y := floori(from.y)
+	if x < 0 or y < 0 or x >= size.x or y >= size.y or walls[y * size.x + x] & 3 == WALL:
+		return 0.0
+	var dx := absf(1.0 / dir.x) if dir.x != 0.0 else INF
+	var dy := absf(1.0 / dir.y) if dir.y != 0.0 else INF
+	var tx := INF if dx == INF else (x + 1 - from.x if dir.x > 0.0 else from.x - x) * dx
+	var ty := INF if dy == INF else (y + 1 - from.y if dir.y > 0.0 else from.y - y) * dy
+	var i := y * size.x + x
+	while true:
+		var t: float
+		var edge: int
+		var skin: float  # 벽 두께만큼 앞에서 멈춘다
+		if tx < ty:
+			t = tx
+			if t >= max_dist:
+				return max_dist
+			tx += dx
+			skin = HALF * dx
+			if dir.x > 0.0:
+				x += 1
+				i += 1
+				if x >= size.x:
+					return t
+				edge = walls[i] >> 5
+			else:
+				edge = walls[i] >> 5
+				x -= 1
+				i -= 1
+				if x < 0:
+					return t
 		else:
-			c.y += step.y
-			t = t_max.y
-			t_max.y += t_delta.y
+			t = ty
+			if t >= max_dist:
+				return max_dist
+			ty += dy
+			skin = HALF * dy
+			if dir.y > 0.0:
+				y += 1
+				i += size.x
+				if y >= size.y:
+					return t
+				edge = walls[i] >> 2 & 7
+			else:
+				edge = walls[i] >> 2 & 7
+				y -= 1
+				i -= size.x
+				if y < 0:
+					return t
+		if edge != OPEN and (edge != COVER or t >= cover_from):
+			return maxf(0.0, t - skin)
+		var kind := walls[i] & 3
+		if kind == WALL or (kind == COVER and t >= cover_from):
+			return t
 	return max_dist
 
 
 static func line_of_sight(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2, cover_from := INF) -> bool:
 	var d := a.distance_to(b)
-	return d < 0.001 or ray(walls, size, a, (b - a) / d, d, cover_from) >= d
+	return d < 0.001 or ray(walls, size, a, (b - a) / d, d, cover_from) >= d - 0.01
 
 
 ## 광선이 원(중심 c, 반지름 r)에 처음 닿는 거리. 안 닿으면 -1.

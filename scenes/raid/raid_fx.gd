@@ -29,11 +29,11 @@ const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
 const MAX_THROWS := 8
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
-const UPPER_LAYER := 2     # 2층 바닥의 자국은 이 렌더 층에: 1층에 있을 때 카메라가 그리지 않는다
 const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려 셰이더를 미리 컴파일한다
 
 ## 지도 좌표와 바닥에서의 높이 -> 월드 (층과 계단은 화면이 안다)
 var place := func(p: Vector2, y: float) -> Vector3: return Vector3(p.x, y, p.y)
+var story := func(_p: Vector2) -> int: return 0  # 몇 층인지. 바닥 자국은 층마다 다른 렌더 층에 둔다: 카메라가 위층 것을 그리지 않게
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
@@ -432,7 +432,7 @@ func _splat(at: Vector2, dir: Vector2, size: float) -> void:
 	_next_splat = (_next_splat + 1) % _splats.size()
 	var p := at + dir * 0.3
 	s.position = place.call(p, SPLAT_Y)
-	s.layers = 1 << (UPPER_LAYER - 1) if s.position.y > 2.0 else 1
+	s.layers = 1 << story.call(p)
 	s.basis = Basis(Vector3.UP, _rng.randf() * TAU)
 	s.scale = Vector3.ONE * size * _rng.randf_range(0.8, 1.2)
 	s.visible = true

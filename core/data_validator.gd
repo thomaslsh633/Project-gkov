@@ -175,9 +175,14 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for en in m.get("enemies", []):
 			if not db.enemies.has(en):
 				e.append("maps/%s: enemies '%s' 없음" % [id, en])
-		for k in ["enemy_per_1000_cells", "buildings", "two_story", "crate_count", "cover", "grass"]:
+		for k in ["enemy_per_1000_cells", "buildings", "two_story", "crate_count", "fences", "cover", "grass"]:
 			if not _range_ok(m.get(k)):
 				e.append("maps/%s: %s는 [최소, 최대]" % [id, k])
+		var large: Dictionary = m.get("large", {})
+		if not _range_ok(large.get("count")) or not _range_ok(large.get("length")) or int(large.length[0]) < 24 or int(large.get("floors", 0)) < 2:
+			e.append("maps/%s: large는 {count: [최소, 최대], floors: 2 이상, length: [24 이상, 최대]}" % id)
+		elif typeof(m.get("size")) == TYPE_ARRAY and m.size.size() == 2 and int(large.length[1]) + 8 > int(m.size[0]):
+			e.append("maps/%s: large.length가 지도보다 길다" % id)
 		for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec", "spawn_safe_radius", "enemy_spacing"]:
 			if float(m.get(k, 0)) <= 0:
 				e.append("maps/%s: %s 없음 또는 0 이하" % [id, k])
@@ -245,7 +250,7 @@ static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
 		for ch in r:
 			if ch == "P":
 				spawns += 1
-			elif not ch in ["#", ".", " "] and not stations.has(ch):
+			elif not ch in ["#", ".", "|", "-", " "] and not stations.has(ch):
 				e.append("base: '%s' 글자가 stations에 없음" % ch)
 	if spawns != 1:
 		e.append("base: 시작 위치 P는 정확히 하나")

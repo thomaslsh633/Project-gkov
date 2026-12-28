@@ -47,9 +47,10 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 			if e.path.is_empty():
 				e.wait_t -= dt
 				if e.wait_t <= 0.0:
-					var goal := Grid.cell_of(e.pos) + Vector2i(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
-					var first := Vector2i(1, sim.floor_of(e.pos) * sim.rows + 1)  # 순찰은 있던 층 안에서만
-					path_to(sim, e, sim._center(goal.clamp(first, first + Vector2i(sim.layout.size.x, sim.rows) - Vector2i(3, 3))))
+					for k in 8:  # 걸을 수 있는 칸이 나올 때까지 몇 번 고른다. 순찰은 있던 층 안에서만
+						var goal: Vector2 = e.pos + Vector2(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
+						if sim.floor_of(goal) == sim.floor_of(e.pos) and path_to(sim, e, goal):
+							break
 					e.wait_t = sim.rng.randf_range(1.0, 3.0)
 			else:
 				follow(sim, e, speed * 0.5, dt)
@@ -117,38 +118,26 @@ static func _say(e: Dictionary, kind: String) -> void:
 	e.say_t = SAY_SEC
 
 
-static func path_to(sim, e: Dictionary, goal: Vector2) -> void:
+## goal까지의 길을 e.path에 담는다 (닿을 수 없으면 가장 가까운 데까지). 걸을 수 있는 칸이 아니면 false
+static func path_to(sim, e: Dictionary, goal: Vector2) -> bool:
 	e.repath_t = REPATH_SEC
 	e.path = []
-	var from: Vector2i = Grid.cell_of(e.pos)
-	var up: int = sim.floor_of(goal) - sim.floor_of(e.pos)
-	if up != 0:  # 다른 층: 그 건물의 계단까지 간 다음, 층이 바뀐 자리에서 이어 간다. shortcut: 2층까지만, 3층 건물을 만들면 한 층씩 반복
-		var upper := Grid.cell_of(sim.flat(goal if up > 0 else e.pos))
-		for b in sim.layout.buildings:
-			if b.has("stairs") and b.rect.has_point(upper):
-				var step: Vector2i = b.stairs.position + (Vector2i.UP if up > 0 else Vector2i(0, sim.rows))
-				_append_path(sim, e, from, step)
-				from = step + Vector2i(0, up * sim.rows)
-	_append_path(sim, e, from, Grid.cell_of(goal))
-
-
-static func _append_path(sim, e: Dictionary, from: Vector2i, to: Vector2i) -> void:
-	for c in sim.astar.get_id_path(from, to, true).slice(1):
-		e.path.append(sim._center(c))
+	var to := Grid.cell_of(goal)
+	if Grid.is_wall(sim.layout.walls, sim.layout.size, to):
+		return false
+	for id in sim.astar.get_id_path(sim.point_id(Grid.cell_of(e.pos)), sim.point_id(to), true).slice(1):
+		e.path.append(sim._center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
+	return true
 
 
 static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	if e.path.is_empty():
 		return
-	var to: Vector2 = e.path[0] - e.pos
+	var to: Vector2 = sim.flat(e.path[0]) - sim.flat(e.pos)  # 계단 한가운데에서는 다음 점이 다른 층이다
 	if to.length() < 0.1:
 		e.path.pop_front()
 		return
-	var step := to.limit_length(speed * dt)
-	e.pos = Grid.move_box(sim.layout.walls, sim.layout.size, e.pos, step, RADIUS)
-	if sim.climb(e):  # 층이 바뀌었으니 지나온 층의 길은 버린다
-		while not e.path.is_empty() and sim.floor_of(e.path[0]) != sim.floor_of(e.pos):
-			e.path.pop_front()
+	sim.step(e, to.limit_length(speed * dt), RADIUS)
 	e.facing = to.normalized()
 	e.moving = true
 
