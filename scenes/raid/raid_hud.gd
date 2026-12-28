@@ -16,6 +16,8 @@ signal take_all_requested
 signal move_requested(from: String, index: int, to: String, to_index: int)  # 끌어 놓기
 signal drop_requested(from: String, index: int)                           # 창 밖으로 끌어 버리기
 signal abandon_requested
+signal lift_requested(floor: int)  # 층 선택 창: 그 층으로 (지금 층이면 문 열기)
+signal lift_shut_requested
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
@@ -28,6 +30,7 @@ const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
 const THROW_AIM := 0.4   # 투척 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
+const LIFT_W := 260.0    # 층 선택 창의 폭
 const WINDOW_COLS := 6  # 가방·전리품 창 한 줄 칸 수 (장착 칸 6개와 맞춤)
 const WINDOW_W := WINDOW_COLS * (Style.CELL_SIZE + 6) - 6 + 16.0  # 칸 + 간격 + 패널 여백
 
@@ -513,6 +516,8 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_notify("+%s ×%d" % [e.name, e.qty])
 			"bag_full":
 				_notify("배낭이 가득 찼습니다")
+			"lift_blocked":
+				_notify("문간이 비어야 문이 닫힙니다")
 			"locked":
 				_notify("잠겨 있습니다 · %s 필요" % e.name)
 			"unlocked":
@@ -551,15 +556,7 @@ func show_ring(screen_pos, ratio: float) -> void:
 ## 왼쪽 가장자리에 가방(장비·배낭·주머니), 오른쪽 위에 전리품을 따로 띄우고 가운데는 게임 화면을 그대로 보여 준다.
 ## loot가 null이면 열린 상자가 없어 가방만 뜬다. 열려 있으면 내용만 다시 그린다.
 func show_window(loadout: Dictionary, loot) -> void:
-	_release_all()
-	window_open = true
-	if _window:
-		_window.queue_free()
-	_window = DropZone.new()
-	_window.hud = self
-	_root.add_child(_window)
-	_window.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_set_controls_visible(false)
+	_open_window()
 	var view := _root.get_viewport_rect().size
 	var m := Style.safe_margins(_root)
 
@@ -599,6 +596,45 @@ func show_window(loadout: Dictionary, loot) -> void:
 		all.custom_minimum_size = Vector2(0, 52)
 		all.pressed.connect(take_all_requested.emit)
 		right.add_child(all)
+
+
+## 엘리베이터 안의 층 선택: 층 버튼(위층이 위)과 문 열기·닫기. 무엇을 누르든 창은 닫힌다
+func show_lift(floors: int, at: int) -> void:
+	_open_window()
+	var view := _root.get_viewport_rect().size
+	var m := Style.safe_margins(_root)
+	var v := _window_panel(Vector2(view.x - m.right - LIFT_W, m.top), Vector2(LIFT_W, 0))
+	v.add_child(Style.label("엘리베이터 · %d층" % (at + 1), 22))
+	var add := func(parent: Control, text: String, act: Callable) -> Button:
+		var b := Button.new()
+		b.text = text
+		b.custom_minimum_size = Vector2(0, 64)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func():
+			close_window()
+			act.call())
+		parent.add_child(b)
+		return b
+	for f in range(floors - 1, -1, -1):
+		add.call(v, "%d층" % (f + 1), lift_requested.emit.bind(f)).disabled = f == at
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	add.call(row, "문 열기", lift_requested.emit.bind(at))
+	add.call(row, "문 닫기", lift_shut_requested.emit)
+	add.call(v, "돌아가기", func(): pass)
+
+
+func _open_window() -> void:
+	_release_all()
+	window_open = true
+	if _window:
+		_window.queue_free()
+	_window = DropZone.new()
+	_window.hud = self
+	_root.add_child(_window)
+	_window.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_set_controls_visible(false)
 
 
 func close_window() -> void:

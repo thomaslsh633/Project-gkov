@@ -16,6 +16,7 @@ const STEPS := 6             # 반 층을 오르는 계단 단 수
 const DOOR_HEIGHT := 2.0     # 문·창·출입구의 윗선. 그 위는 벽이 이어진다
 const DOOR_THICK := 0.1
 const SWING_SEC := 0.2       # 문짝이 다 열리는 시간
+const SLIDE_SEC := 0.5       # 엘리베이터 문이 다 열리는 시간 (rules.lift.door_sec보다 짧게)
 const SILL_HEIGHT := 0.9     # 창턱
 const CEILING := -0.15       # 지하 벽의 꼭대기: 땅(두께 0.12m) 위로 비치지 않게 그 밑에서 끝낸다
 
@@ -33,6 +34,7 @@ var _rows: int
 var _over: PackedByteArray    # 문·창·출입구 윗선보다 위의 벽: 뚫린 자리 없이 이어진다
 var _houses: Array = []      # {rect, near, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open}
 var _wells: Array = []       # 계단실 [평면 Rect2, 맨 아래층, 맨 위층]
+var _cars: Array = []        # 엘리베이터 칸 [RaidSim.lifts의 항목, 블록 묶음]. 첫 블록은 바닥, 나머지(벽과 닫힌 문)는 나를 태우고 움직일 때만 그린다
 var _outdoor: Node3D         # 땅과 야외
 var _under: Node3D           # 지하 시설 (없으면 null). 지하에 있거나 입구 건물이 열려 있을 때만 그린다
 var _under_signs: Array = []
@@ -43,8 +45,10 @@ var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) ->
 var _holes := {}             # 대상 이름 -> Vector4 (구멍이 서서히 열리고 닫히게)
 
 
-## doors: 여닫는 문들 (RaidSim.doors). 열렸는지를 매 프레임 읽는다
-func setup(layout: Dictionary, doors := []) -> void:
+## doors, lifts: 여닫는 문과 엘리베이터 (RaidSim의 것). 상태를 매 프레임 읽는다
+func setup(layout: Dictionary, doors := [], lifts := []) -> void:
+	for l in lifts:
+		doors = doors + l.doors
 	_layout = layout
 	_rows = layout.get("rows", layout.size.y)
 	_mat.shader = preload("res://scenes/raid/cutaway.gdshader")
@@ -71,6 +75,8 @@ func setup(layout: Dictionary, doors := []) -> void:
 					signs[f].append(Style.world_sign("▲ %d층" % (f + 2), Vector3(p.x + 1, (f + 0.5) * STORY + 0.8, p.y + 1)))
 				if f > _lowest(b):
 					signs[f].append(Style.world_sign("▼ %d층" % f if f > 0 else "▼ 지하", Vector3(p.x + 3, (f - 0.5) * STORY + 0.8, p.y + 1)))
+			if b.has("lift"):
+				signs[f].append(Style.world_sign("엘리베이터", Vector3(b.lift.get_center().x, f * STORY + DOOR_HEIGHT + 0.4, b.lift.end.y + 0.2)))
 			for s in signs[f]:
 				layers[f].add_child(s)
 		for p in b.stairs:
@@ -94,6 +100,10 @@ func setup(layout: Dictionary, doors := []) -> void:
 			Rect2(-thick, 0, thick, ground.size.y), Rect2(ground.size.x, 0, thick, ground.size.y)]:
 		outdoor.append(_box(q, 0.0, WALL_HEIGHT, WALL))
 	_outdoor = _layer(outdoor)
+	for l in lifts:
+		var car := [_box(Rect2(l.rect), -0.12, 0.012, FLOOR.lightened(0.12))]
+		_walls(car, l.rect, 0.0, STORY)
+		_cars.append([l, _layer(car + l.doors.slice(0, 2).map(func(d): return _leaf(d, 0.0)))])
 	if not under.is_empty():
 		_under = _furnish(_dig(under), Rect2i(0, int(_under_row), layout.size.x, _rows), doors)
 		for p in under.stairs:
@@ -102,28 +112,34 @@ func setup(layout: Dictionary, doors := []) -> void:
 
 
 ## at: 플레이어의 평면 위치, story: 플레이어의 층 (-1 = 지하: 땅 위의 것은 모두 걷힌다)
+## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
 ## show: 벽에 가려지면 안 되는 것들. 이름 -> 발밑에서 1m 위의 위치와 구멍 반지름(w). shortcut: 앞에서부터 16개까지만, 한 화면에 더 많아지면 셰이더 배열을 늘린다
-func update(dt: float, at: Vector2, story: int, show: Dictionary) -> void:
-	_ground_fade = move_toward(_ground_fade, 1.0 if story < 0 else 0.0, dt / FADE_SEC)
+func update(dt: float, at: Vector2, story: int, show: Dictionary, ride := -1) -> void:
+	for i in _cars.size():
+		var l: Dictionary = _cars[i][0]
+		_cars[i][1].position.y = l.y * STORY
+		_cars[i][1].visible = ride == i or (ride < 0 and l.y <= story)
+		_cars[i][1].multimesh.visible_instance_count = -1 if ride == i else 1
+	_ground_fade = move_toward(_ground_fade, 1.0 if story < 0 or ride >= 0 else 0.0, dt / FADE_SEC)
 	_outdoor.visible = _ground_fade < 1.0
 	_outdoor.set_instance_shader_parameter("fade", _ground_fade)
 	for h in _houses:
 		h.open = story < 0 or h.rect.has_point(at) or (story == 0 and h.rect.grow(h.near).has_point(at))
 		for f in h.layers.size():
-			h.fades[f] = move_toward(h.fades[f], 1.0 if h.open and f > story else 0.0, dt / FADE_SEC)
+			h.fades[f] = move_toward(h.fades[f], 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
 			h.layers[f].visible = h.fades[f] < 1.0
 			h.layers[f].set_instance_shader_parameter("fade", h.fades[f])
 		for f in h.signs.size():
 			for s in h.signs[f]:
-				s.visible = h.open and f == story
+				s.visible = h.open and f == story and ride < 0
 	if _under:
-		_under.visible = story < 0 or _wells.any(func(w): return w[1] < 0 and w[0].grow(ROOF_NEAR * 2.0).has_point(at))
+		_under.visible = story < 0 or ride < 0 and _wells.any(func(w): return w[1] < 0 and w[0].grow(ROOF_NEAR * 2.0).has_point(at))
 		for s in _under_signs:
 			s.visible = story < 0
 	for l in _leaves:
 		var goal := 1.0 if l.door.open else 0.0
 		if l.swing != goal:
-			l.swing = move_toward(l.swing, goal, dt / SWING_SEC)
+			l.swing = move_toward(l.swing, goal, dt / (SLIDE_SEC if l.door.has("slide") else SWING_SEC))
 			l.blocks.set_instance_transform(l.i, _leaf(l.door, l.swing)[0])
 			if l.sign:
 				l.sign.visible = false
@@ -155,6 +171,9 @@ func roofed(at: Vector2) -> bool:
 func height(pos: Vector2) -> float:
 	var story := _level(pos.y)
 	var flat := Vector2(pos.x, fposmod(pos.y, _rows))
+	for c in _cars:
+		if c[0].at == story and Rect2(c[0].rect).has_point(flat):
+			return c[0].y * STORY
 	for w in _wells:
 		if story >= w[1] and story <= w[2] and w[0].has_point(flat):
 			var half := STORY / 2.0 * clampf((w[0].end.y - flat.y) / (MapGen.WELL.y - MapGen.LANDING), 0.0, 1.0)
@@ -247,8 +266,11 @@ func _story(b: Dictionary, f: int) -> Array:
 	return out
 
 
-## 문짝 블록. swing: 0 닫힘 ~ 1 열림. 방 안으로 반 바퀴 돌아 문 옆의 벽에 붙는다
+## 문짝 블록. swing: 0 닫힘 ~ 1 열림. 방 안으로 반 바퀴 돌아 문 옆의 벽에 붙는다. 엘리베이터 문은 벽 속으로 미끄러져 들어간다
 func _leaf(d: Dictionary, swing: float) -> Array:
+	if d.has("slide"):
+		var low := _level(d.cell.y) * STORY
+		return _box(Rect2(d.cell.x + 0.015 + d.slide * swing, d.cell.y % _rows - DOOR_THICK / 2.0, 0.97, DOOR_THICK), low, low + DOOR_HEIGHT, DOOR)
 	var along := Vector2(absi(d.dir.y), absi(d.dir.x))
 	var axis := Vector2(d.cell.x + 0.5, d.cell.y % _rows + 0.5) + Vector2(d.dir) * (0.5 - swing * (Grid.HALF + DOOR_THICK / 2.0)) + along * 0.5
 	var out := -along * cos(swing * PI) - Vector2(d.dir) * sin(swing * PI)  # 경첩에서 문 끝으로
@@ -270,9 +292,9 @@ func _glass(part: Rect2i) -> Dictionary:
 	return out
 
 
-## 층 바닥이 뚫려 있는 계단 칸인지. 맨 위층의 서쪽 줄은 오를 계단이 없어 바닥을 깐다 (층계참 위만 뚫림)
+## 층 바닥이 뚫려 있는 계단이나 엘리베이터 칸인지. 맨 위층의 서쪽 줄은 오를 계단이 없어 바닥을 깐다 (층계참 위만 뚫림)
 func _shaft(b: Dictionary, f: int, c: Vector2i) -> bool:
-	return f > _lowest(b) and b.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c) and not (f == b.floors - 1 and c.x < p.x + 2 and c.y >= p.y + MapGen.LANDING))
+	return b.get("lift", Rect2i()).has_point(c) or f > _lowest(b) and b.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c) and not (f == b.floors - 1 and c.x < p.x + 2 and c.y >= p.y + MapGen.LANDING))
 
 
 ## 계단 한 줄: 남쪽 끝 높이 south에서 층계참 높이 landing까지. low: 블록의 밑면

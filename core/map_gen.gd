@@ -1,9 +1,10 @@
 ## 레이드 지도 생성 (시드 기반). 지도 데이터를 손으로 그리지 않고 maps.json의 범위 값으로 만든다.
 ## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}],
-##   doors: [{cell, dir, key(빈 글자면 안 잠긴 방문), open}](cell의 dir 쪽 경계. 문짝은 cell 쪽으로 열린다), buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸]}],
+##   doors: [{cell, dir, key(빈 글자면 안 잠긴 방문), open}](cell의 dir 쪽 경계. 문짝은 cell 쪽으로 열린다),
+##   buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸], lift: 엘리베이터 칸의 Rect2i (대형 건물만)}],
 ##   under: {} 또는 지하 시설 {rooms, halls: [Rect2i], stairs: [계단실 왼쪽 위 칸]} (모두 평면 자리) }
 ## 건물의 층은 같은 격자에 rows줄씩 아래로 이어 붙인다: 1층 (x, y)의 바로 위가 (x, y + rows). 층 사이가 모두 막혀 있어
-## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 지하(under)는 맨 끝 rows줄이고 1층의 아래로 이어진다. 층을 잇는 것은 층계참(Grid.STEP)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
+## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 지하(under)는 맨 끝 rows줄이고 1층의 아래로 이어진다. 층을 잇는 것은 층계참(Grid.STEP)과 엘리베이터(core/lift.gd)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
 ## 플레이어 출발점에서 상자·탈출 지점·적 위치에 모두 걸어갈 수 있는 지도만 돌려준다 (잠긴 문은 열 수 있다고 본다).
 extends RefCounted
 
@@ -16,6 +17,7 @@ const BAY := 4          # 건물의 기본 칸(m). 건물 크기·방 폭·계�
 const LANDING := 2      # 층계참 줄 수
 const CORRIDOR := 2     # 대형 건물의 복도 폭
 const ROOM_DEPTH := 5   # 대형 건물의 방 깊이
+const LIFT := Vector2i(BAY, 3)  # 대형 건물의 엘리베이터 칸. 문은 남쪽 가운데 2칸, 그 앞 두 줄은 복도로 트인 자리
 const AJAR := 0.3       # 처음부터 열려 있는 방문의 비율
 const HATCH := Vector2i(4, 8)  # 지하로 내려가는 입구 건물
 const ROOMS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3)]  # 작은 건물과 지하 방의 크기 (BAY 단위)
@@ -151,12 +153,12 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 
 # ---------- 건물 ----------
 
-## 평면의 칸 c가 그 건물의 계단실 안인지
+## 평면의 칸 c가 그 건물의 계단실이나 엘리베이터(문 앞까지)인지
 static func in_well(b: Dictionary, c: Vector2i) -> bool:
-	return b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
+	return Rect2i(b.get("lift", Rect2i()).position, Vector2i(BAY, ROOM_DEPTH) if b.has("lift") else Vector2i.ZERO).has_point(c) or b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
 
 
-## 대형 건물: 가운데 복도 양쪽으로 BAY 폭의 방이 늘어선다. 방 벽·방문·창·계단실이 모든 층에서 같은 자리에 쌓인다.
+## 대형 건물: 가운데 복도 양쪽으로 BAY 폭의 방이 늘어선다. 방 벽·방문·창·계단실·엘리베이터가 모든 층에서 같은 자리에 쌓인다.
 ## 1층 출입구는 복도 양 끝과 남쪽 로비
 static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary, doors: Array, rng: RandomNumberGenerator) -> void:
 	var r: Rect2i = b.rect
@@ -165,6 +167,9 @@ static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 	var well := rng.randi_range(1, 2)
 	var wells := [well, bays - 1 - well]  # 계단실: 양 끝에서 같은 번째 칸
 	b.stairs = wells.map(func(i): return r.position + Vector2i(i * BAY, 0))
+	var lift := bays / 2  # 가운데 칸: 7칸 이상이면 계단실과 겹치지 않는다
+	b.lift = Rect2i(r.position + Vector2i(lift * BAY, 0), LIFT)
+	var shafts := wells + [lift]
 	var lobby := rng.randi_range(1, bays - 2)  # 1층 남쪽 방 하나는 앞뒤가 트인 로비
 	var links := range(bays * 2).filter(func(_k): return rng.randf() < 0.2)  # 옆방으로 통하는 문이 있는 칸 (짝수 북쪽, 홀수 남쪽)
 	for f in b.floors:
@@ -180,11 +185,15 @@ static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 					continue
 				if i > 0:
 					_line(walls, size, Vector2i(x, hall + CORRIDOR if south else r.position.y) + o, Vector2i.DOWN, ROOM_DEPTH)
-					if i * 2 + int(south) in links and (south or not i - 1 in wells):  # 바깥벽 쪽
+					if i * 2 + int(south) in links and (south or not (i in shafts or i - 1 in shafts)):  # 바깥벽 쪽
 						_door(walls, size, doors, Vector2i(x, r.end.y - 2 if south else r.position.y + 1) + o, Vector2i.LEFT, rng)
 				if south and f == 0 and i == lobby:
 					_line(walls, size, Vector2i(x, hall + CORRIDOR), Vector2i.RIGHT, BAY, Grid.OPEN)
 					_line(walls, size, Vector2i(x + 1, r.end.y), Vector2i.RIGHT, 2, Grid.OPEN)
+				elif not south and i == lift:
+					_line(walls, size, Vector2i(x, b.lift.end.y) + o, Vector2i.RIGHT, BAY)
+					_line(walls, size, Vector2i(x + 1, b.lift.end.y) + o, Vector2i.RIGHT, 2, Grid.DOOR)
+					_line(walls, size, Vector2i(x, hall) + o, Vector2i.RIGHT, BAY, Grid.OPEN)
 				else:
 					_door(walls, size, doors, Vector2i(x + 1, hall + CORRIDOR if south else hall - 1) + o, Vector2i.UP if south else Vector2i.DOWN, rng)
 		if f == 0:

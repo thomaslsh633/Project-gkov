@@ -7,10 +7,11 @@
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
-##   throw|explosion|beep|locked|unlocked|glass, ...}
+##   throw|explosion|beep|locked|unlocked|glass|lift, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
+##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
@@ -23,6 +24,7 @@ const Combat = preload("res://core/combat.gd")
 const Loot = preload("res://core/loot.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Throwables = preload("res://core/throwables.gd")
+const Lift = preload("res://core/lift.gd")
 
 const ENEMY_RADIUS := EnemyAI.RADIUS
 const STEP_SEC := 0.5    # 달리는 발소리 간격
@@ -50,6 +52,7 @@ var enemies: Array = []
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
+var lifts: Array = []    # 엘리베이터 (Lift.make)
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
@@ -75,6 +78,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	if not layout.get("under", {}).is_empty():
 		under_row = layout.size.y - rows
 	_build_paths()
+	lifts = layout.get("buildings", []).filter(func(b): return b.has("lift")).map(func(b): return Lift.make(b, rows))
 
 	for slot in WEAPON_SLOTS:
 		var st = loadout.equipment.get(slot)
@@ -112,7 +116,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	for c in layout.crates:
 		crates.append({"pos": _center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
 	for d in layout.get("doors", []):
-		doors.append({"cell": d.cell, "dir": d.dir, "pos": _center(d.cell) + Vector2(d.dir) * 0.5, "key": d.key, "open": d.get("open", false)})
+		doors.append({"cell": d.cell, "dir": d.dir, "pos": door_pos(d), "key": d.key, "open": d.get("open", false)})
 		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
 			astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
 
@@ -125,6 +129,7 @@ func tick(dt: float, input: Dictionary) -> void:
 	if time_left <= 0.0:
 		_end("died")
 		return
+	Lift.update(self, dt)
 	_update_player(dt, input)
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
@@ -154,11 +159,15 @@ func hud() -> Dictionary:
 	var loaded: String = player.ammo.get(player.slot, "")
 	var near_extract := _nearest_extract()
 	var target := _interact_target()
+	var ride := Lift.riding(self)
 	var progress := {}  # cancel: 취소 버튼으로 멈출 수 있음 (탈출은 구역에서 나가면 멈춘다)
 	if player.reload_left > 0.0:
 		progress = {"label": "재장전", "ratio": 1.0 - player.reload_left / float(w.weapon.reload_sec), "cancel": true}
 	elif player.heal_left > 0.0:
 		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / float(db.items[player.heal_item].consumable.use_sec), "cancel": true}
+	elif ride >= 0:
+		var l: Dictionary = lifts[ride]
+		progress = {"label": "%d층으로 이동 중" % (l.goal + 1), "ratio": (l.y - l.at) / (l.goal - l.at)}
 	elif player.extract_t > 0.0:
 		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
@@ -172,10 +181,11 @@ func hud() -> Dictionary:
 		"reserve": _reserve(w.weapon) if w and not melee else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": target.crate >= 0 or target.door >= 0,
+		"can_interact": target.crate >= 0 or target.door >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,
 		"door": target.door,
-		"interact_label": "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
+		"lift": target.lift,
+		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"can_heal": _pick_heal() != "",
@@ -346,6 +356,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		var target := _interact_target()
 		if target.door >= 0:
 			_use_door(target.door)
+		elif target.lift >= 0:
+			Lift.use(self, target.lift)
 		elif target.crate >= 0 and not p.moving:
 			if crates[target.crate].items != null:
 				_open_crate(target.crate)
@@ -414,11 +426,11 @@ func smoke_between(a: Vector2, b: Vector2) -> bool:
 			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
 
 
-## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고(땅은 막는다), 비가 오면 서로 덜 들린다
+## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고(땅은 막는다), 비가 오면 서로 덜 들린다. 움직이는 엘리베이터 안에서는 밖의 소리가 안 들린다
 func noise(e: Dictionary, kind: String) -> void:
 	var reach := float(rules.noise[kind]) * float(cond.get("enemy_hearing", 1.0))
 	var d := flat(e.pos).distance_to(flat(player.pos))
-	if d <= reach and not e.seen and not apart(e.pos, player.pos) and (e.noise_t <= 0.0 or reach > e.noise_r):
+	if d <= reach and not e.seen and not apart(e.pos, player.pos) and Lift.riding(self) < 0 and (e.noise_t <= 0.0 or reach > e.noise_r):
 		e.noise_t = NOISE_GAP
 		e.noise_r = reach
 		events.append({"type": "noise", "at": e.pos, "kind": kind, "volume": 1.0 - d / reach, "up": signi(floor_of(e.pos) - floor_of(player.pos))})
@@ -483,16 +495,21 @@ func _open_crate(i: int) -> void:
 	events.append({"type": "opened", "index": i})
 
 
-## 상호작용 버튼이 쓸 것 하나 {crate, door} (번호, -1 없음): 상자와 문 가운데 가까운 쪽. 움직이는 동안에는 수색을 못 하니 문부터
+## 상호작용 버튼이 쓸 것 하나 {crate, door, lift} (번호, -1 없음): 상자, 문, 엘리베이터 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 func _interact_target() -> Dictionary:
-	var crate := _nearest_crate()
-	var door := _near_door()
-	if crate >= 0 and door >= 0:
-		if player.moving or doors[door].pos.distance_to(player.pos) < crates[crate].pos.distance_to(player.pos):
-			crate = -1
-		else:
-			door = -1
-	return {"crate": crate, "door": door}
+	var found := {"crate": _nearest_crate(), "door": _near_door(), "lift": Lift.near(self)}
+	var best := ""
+	var best_d := INF
+	for k in found:
+		if found[k] >= 0:
+			var d: float = Lift.gap(self, lifts[found[k]]) if k == "lift" else (INF if k == "crate" and player.moving else self[k + "s"][found[k]].pos.distance_to(player.pos))
+			if best == "" or d < best_d:
+				best = k
+				best_d = d
+	for k in found:
+		if k != best:
+			found[k] = -1
+	return found
 
 
 ## 손이 닿는 가장 가까운 문의 번호 (-1 없음). 누가 문간에 서 있는 열린 문은 닫을 수 없으니 뺀다
@@ -502,7 +519,7 @@ func _near_door() -> int:
 	for i in doors.size():
 		var d: Dictionary = doors[i]
 		var gap: float = d.pos.distance_to(player.pos)
-		if gap > best_d or (d.open and _in_doorway(d)):
+		if gap > best_d or (d.open and in_doorway(d.pos, d.dir)):
 			continue
 		var side := signf((player.pos - d.pos).dot(Vector2(d.dir)))
 		if Grid.line_of_sight(layout.walls, layout.size, player.pos, d.pos + Vector2(d.dir) * side * 0.3):  # 문 바로 앞까지 트여 있어야 한다
@@ -511,11 +528,12 @@ func _near_door() -> int:
 	return best
 
 
-func _in_doorway(d: Dictionary) -> bool:
+## 문 한가운데 at, 문이 선 쪽 dir
+func in_doorway(at: Vector2, dir: Vector2i) -> bool:
 	for a in [player] + enemies:
 		var body: float = float(rules.player.radius) if is_same(a, player) else ENEMY_RADIUS
-		var off: Vector2 = (a.pos - d.pos).abs()
-		if d.dir.x == 0:
+		var off: Vector2 = (a.pos - at).abs()
+		if dir.x == 0:
 			off = Vector2(off.y, off.x)
 		if a.hp > 0.0 and off.x < body + Grid.HALF and off.y < 0.5 + body:
 			return true
@@ -544,7 +562,20 @@ func set_door(d: Dictionary, open: bool) -> void:
 	Grid.put_side(layout.walls, layout.size, d.cell, d.dir, Grid.OPEN if open else Grid.DOOR)
 
 
-## 칸 c의 way 쪽 경계에 선 문
+## 찾으러 갈 자리: at이 문 닫힌 엘리베이터 안이면 그 층의 문 앞 (안쪽은 갈 수 없어 건물을 빙 돌아 외벽 뒤로 간다)
+func before_lift(at: Vector2) -> Vector2:
+	var f := floor_of(at)
+	for l in lifts:
+		if f >= 0 and f < l.floors and Rect2(l.rect).has_point(flat(at)) and not (l.open and l.at == f):
+			return Lift.door_pos(self, l, f) + Vector2(0, 0.5)
+	return at
+
+
+func door_pos(d: Dictionary) -> Vector2:
+	return _center(d.cell) + Vector2(d.dir) * 0.5
+
+
+## 칸 c의 way 쪽 경계에 선 문 (엘리베이터 문은 빼고. 없으면 빈 사전)
 func door_at(c: Vector2i, way: Vector2i) -> Dictionary:
 	for d in doors:
 		if d.pos.is_equal_approx(_center(c) + Vector2(way) * 0.5):

@@ -112,7 +112,7 @@ static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
 	e.state = "search"
 	e.last_known = at
 	e.wait_t = SEARCH_WAIT
-	path_to(sim, e, at)
+	path_to(sim, e, sim.before_lift(at))
 
 
 ## 외침: 문구는 enemies.json의 callouts[kind]에서 화면이 고른다
@@ -144,11 +144,15 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	var here := Grid.cell_of(e.pos)
 	var way := Grid.cell_of(e.path[0]) - here
 	if way.length_squared() == 1 and Grid.side(sim.layout.walls, sim.layout.size, here, way) == Grid.DOOR:
+		var door: Dictionary = sim.door_at(here, way)
+		if door.is_empty():  # 닫힌 엘리베이터 문은 열지 못한다
+			e.path = []
+			return
 		e.facing = Vector2(way)
 		e.door_t += dt
 		if e.door_t >= DOOR_SEC:
 			e.door_t = 0.0
-			sim.set_door(sim.door_at(here, way), true)
+			sim.set_door(door, true)
 			sim.noise(e, "door")
 		return
 	var was: Vector2 = sim.flat(e.pos)

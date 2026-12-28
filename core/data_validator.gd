@@ -22,7 +22,7 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "xp"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "xp"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
@@ -180,8 +180,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			if not _range_ok(m.get(k)):
 				e.append("maps/%s: %s는 [최소, 최대]" % [id, k])
 		var large: Dictionary = m.get("large", {})
-		if not _range_ok(large.get("count")) or not _range_ok(large.get("length")) or int(large.length[0]) < 24 or int(large.get("floors", 0)) < 2:
-			e.append("maps/%s: large는 {count: [최소, 최대], floors: 2 이상, length: [24 이상, 최대]}" % id)
+		if not _range_ok(large.get("count")) or not _range_ok(large.get("length")) or int(large.length[0]) < 28 or int(large.get("floors", 0)) < 2:
+			e.append("maps/%s: large는 {count: [최소, 최대], floors: 2 이상, length: [28 이상, 최대]}" % id)
 		elif typeof(m.get("size")) == TYPE_ARRAY and m.size.size() == 2 and int(large.length[1]) + 8 > int(m.size[0]):
 			e.append("maps/%s: large.length가 지도보다 길다" % id)
 		if m.has("under"):
@@ -233,6 +233,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for k in NOISE_KEYS:
 		if float(rules.get("noise", {}).get(k, 0)) <= 0:
 			e.append("rules: noise.%s 없음 또는 0 이하" % k)
+	for k in ["floor_sec", "door_sec"]:  # 한 층을 가는 시간, 문이 닫히는 시간
+		if float(rules.get("lift", {}).get(k, 0)) <= 0:
+			e.append("rules: lift.%s 없음 또는 0 이하" % k)
 	for entry in rules.get("starter_kit", []):
 		_ref(e, items, "rules: starter_kit", entry.get("id"))
 	for slot in rules.get("equipment_slots", {}):

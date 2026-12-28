@@ -19,6 +19,7 @@ const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
+const Lift = preload("res://core/lift.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
@@ -68,6 +69,7 @@ func _initialize() -> void:
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
 		_test_settings_018()
 		_test_view_025()
+		_test_lift_screen_026()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -743,6 +745,7 @@ func test_raid_sim() -> void:
 	_test_doors_023()
 	_test_windows_023()
 	_test_under_024()
+	_test_lift_026()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -2659,6 +2662,230 @@ func _test_under_024() -> void:
 	sim.player.hp = 1e6
 	_run(sim, 6.0, {"move": Vector2.DOWN})
 	check(hp > 0.0 and sim.floor_of(sim.player.pos) == -1 and sim.floor_of(foe.pos) == -1, "쫓던 적이 지하까지 따라옴")
+
+
+## 대형 건물(3층) 하나만 있는 고정 지도. 엘리베이터 칸은 (21, 6)부터 4 × 3칸, 문은 y = 9, 그 앞 두 줄이 문 앞 자리, 복도는 11~12줄
+func _lift_layout() -> Dictionary:
+	var L := _room_layout(44, 72)
+	for i in range(44 * 24, L.walls.size()):
+		L.walls[i] = Grid.WALL
+	L.extracts = [Vector2i(40, 20)]
+	L.rows = 24
+	L.doors = []
+	var b := {"kind": "large", "rect": Rect2i(5, 6, 32, 12), "floors": 3}
+	MapGen._large(L.walls, L.size, 24, b, L.doors, RandomNumberGenerator.new())
+	L.buildings = [b]
+	return L
+
+
+## 0.26 엘리베이터: 자리, 문 열기·닫기, 층 선택과 호출, 이동 중 막힘, 함께 타는 것들
+func _test_lift_026() -> void:
+	var odd := 0
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		for b in m.buildings:
+			odd += 0 if b.has("lift") == (b.kind == "large") else 1
+			if not b.has("lift"):
+				continue
+			odd += 0 if b.stairs.all(func(p): return not Rect2i(p, MapGen.WELL).intersects(b.lift)) else 1
+			for f in b.floors:
+				for i in b.lift.get_area():  # 둘레는 벽, 남쪽 가운데 두 칸만 문
+					var c: Vector2i = b.lift.position + Vector2i(i % b.lift.size.x, i / b.lift.size.x)
+					for dir in MapGen.SIDES:
+						var want := Grid.OPEN if b.lift.has_point(c + dir) else (Grid.DOOR if dir == Vector2i.DOWN and c.x - b.lift.position.x in [1, 2] else Grid.WALL)
+						odd += 0 if Grid.side(m.walls, m.size, c + Vector2i(0, m.rows * f), dir) == want else 1
+				var hall := Vector2i(b.lift.position.x + 1, b.lift.end.y + 1 + m.rows * f)
+				odd += 0 if Grid.side(m.walls, m.size, hall, Vector2i.DOWN) == Grid.OPEN else 1
+	check(odd == 0, "대형 건물마다 엘리베이터: 모든 층이 같은 자리, 남쪽 문만, 복도로 트임 (어긋남 %d)" % odd)
+
+	var dt := 1.0 / 30.0
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _lift_layout())
+	var l: Dictionary = sim.lifts[0]
+	var shut := func(f: int) -> bool: return Grid.side(sim.layout.walls, sim.layout.size, Vector2i(22, 9 + 24 * f), Vector2i.UP) == Grid.DOOR
+	sim.enemies = []
+	sim.player.pos = Vector2(23.0, 9.6)
+	check(sim.hud().can_interact and sim.hud().interact_label == "문 열기" and shut.call(0), "1층 문 앞: '문 열기'")
+	sim.player.pos = Vector2(20.7, 9.6)
+	check(sim.hud().lift == -1, "옆방에서는 벽 너머로 손이 안 닿음")
+	sim.player.pos = Vector2(23.0, 9.6)
+	sim.tick(dt, {"interact": true})
+	check(l.open and not shut.call(0) and shut.call(1) and shut.call(2) and sim.hud().interact_label == "문 닫기", "문이 열리고 다른 층의 문은 닫힌 채")
+	sim.tick(dt, {})
+	sim.tick(dt, {"interact": true})
+	sim.tick(dt, {})
+	check(not l.open and shut.call(0), "밖에서 문 닫기")
+	sim.tick(dt, {"interact": true})
+	_run(sim, 0.4, {"move": Vector2.UP})
+	check(Lift.inside(sim, l, sim.player.pos) and sim.hud().interact_label == "층 선택", "걸어 들어가면 '층 선택'")
+	sim.tick(dt, {"interact": true})
+	check(sim.events.any(func(e): return e.type == "lift" and e.index == 0), "안에서 누르면 층 선택 창")
+
+	# 문간에 서 있으면 닫히지 않고, 비키면 닫혀 움직인다
+	sim.player.pos = Vector2(22.6, 8.8)
+	sim.events.clear()
+	Lift.go(sim, l, 2)
+	check(sim.events.any(func(e): return e.type == "lift_blocked"), "문간에 서 있으면 알림")
+	_run(sim, 1.0)
+	check(l.open and l.y == 0.0, "문간이 막히면 기다림")
+	_run(sim, 0.3, {"move": Vector2.UP})
+	check(not l.open and shut.call(0), "비키면 문이 닫힘")
+	Lift.go(sim, l, 0)
+	check(l.open and l.goal == 0, "움직이기 전에는 다시 열 수 있음")
+
+	# 3층까지: 안에 있는 것은 함께 가고 밖은 그대로. 그동안 밖은 안 보이고 문도 안 열린다
+	sim.player.pos = Vector2(23.0, 7.5)
+	sim.enemies = [_idle_enemy(Vector2(22.0, 7.0), Vector2.RIGHT), _idle_enemy(Vector2(23.0, 11.5), Vector2.UP)]
+	for e in sim.enemies:
+		e.id = "target_dummy"
+	sim.loadout.backpack = [Inventory.new_stack(db.items, "bandage", 1)]
+	sim.drop("backpack", 0)
+	check(sim.can_see(sim.enemies[1].pos) == false or l.open, "문이 열려 있으면 밖이 보임")
+	Lift.go(sim, l, 2)
+	var last := 0.0
+	var smooth := 0.0
+	var seen := false
+	var rode := 0
+	var took := 0.0
+	while l.at == 0 and took < 10.0:
+		sim.tick(dt, {})
+		took += dt
+		smooth = maxf(smooth, absf(l.y - last))
+		last = l.y
+		if Lift.riding(sim) == 0:
+			rode += 1
+			seen = seen or sim.enemies[1].seen or Lift.label(sim, l) != Lift.BUSY
+			Lift.go(sim, l, 1)  # 움직이는 동안에는 듣지 않는다
+	var rule: Dictionary = db.rules.lift
+	check(absf(took - rule.door_sec - rule.floor_sec * 2.0) < 0.1 and rode > 60 and smooth < 0.05, "문 닫힘 + 층당 시간만큼 걸려 고르게 움직임 (%.1f초)" % took)
+	check(not seen, "움직이는 동안 밖의 적은 안 보이고 층 선택도 꺼짐")
+	check(l.at == 2 and l.open and not shut.call(2) and shut.call(0) and shut.call(1), "도착하면 그 층의 문만 열림")
+	check(sim.player.pos == Vector2(23.0, 7.5 + 48) and sim.enemies[0].pos == Vector2(22.0, 7.0 + 48) and sim.crates[-1].pos == Vector2(23.0, 7.5 + 48), "나, 안의 적, 버린 물건이 같은 자리로 함께 이동")
+	check(sim.enemies[1].pos == Vector2(23.0, 11.5), "밖의 적은 그대로")
+	_run(sim, 0.8, {"move": Vector2.DOWN})
+	check(sim.floor_of(sim.player.pos) == 2 and sim.player.pos.y - 48 > 9.5, "3층으로 걸어 나감")
+
+	# 아래층에서 부르면 문을 닫고 내려와 연다. 다른 층의 문은 그동안 막혀 있다
+	sim.player.pos = Vector2(23.0, 9.6 + 24)
+	sim.enemies = []
+	check(sim.hud().interact_label == "호출", "칸이 없는 층: '호출'")
+	sim.tick(dt, {"interact": true})
+	_run(sim, 0.2, {"move": Vector2.UP})
+	check(sim.hud().interact_label == Lift.BUSY and not sim.hud().can_interact and sim.player.pos.y - 24 > 9.0, "오는 동안 문은 막혀 있고 버튼은 꺼짐")
+	_run(sim, 2.5)
+	check(l.at == 1 and l.open, "부른 층에서 문이 열림")
+
+	# 적은 닫힌 엘리베이터 문을 못 연다. 열려 있으면 쫓아 들어온다
+	sim.player.pos = Vector2(23.0, 6.5 + 24)
+	sim.enemies = [_idle_enemy(Vector2(23.0, 11.5 + 24), Vector2.UP)]
+	sim.diff = sim.diff.duplicate()
+	sim.diff.enemy_damage = 0.0
+	check(EnemyAI.path_to(sim, sim.enemies[0], sim.player.pos) and sim.enemies[0].path[-1] == Vector2(23.5, 6.5 + 24), "열린 문으로 길이 이어짐")
+	Lift.shut(sim, l)
+	_run(sim, 2.0)
+	check(not l.open and sim.enemies[0].pos.y - 24 > 9.3 and not sim.can_see(sim.enemies[0].pos), "닫힌 문 앞에서 막힘")
+	sim.enemies = [_idle_enemy(Vector2(23.5, 9.5 + 24), Vector2.UP)]
+	sim.enemies[0].path = [Vector2(23.5, 8.5 + 24)]
+	EnemyAI.follow(sim, sim.enemies[0], 1.0, 3.0)
+	check(sim.enemies[0].path.is_empty() and not l.open, "적은 가다가 닫힌 엘리베이터 문을 만나면 그 길을 버림")
+
+	# 쫓던 적은 문 앞에서 놓치고, 도착 소리를 듣고 계단으로 따라 올라온다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _lift_layout())
+	l = sim.lifts[0]
+	sim.diff = sim.diff.duplicate()
+	sim.diff.enemy_damage = 0.0
+	Lift.go(sim, l, 0)
+	sim.player.pos = Vector2(23.0, 7.5)
+	sim.enemies = [_idle_enemy(Vector2(23.0, 11.5), Vector2.UP)]
+	_run(sim, 1.5)
+	Lift.go(sim, l, 2)
+	_run(sim, 1.0)
+	check(sim.enemies[0].state == "attack" and l.open and l.at == 0, "나를 때리려고 문간에 선 적 때문에 문이 안 닫힘")
+	_run(sim, 0.5, {"move": Vector2.UP})
+	_run(sim, 5.0)
+	check(l.at == 2 and sim.floor_of(sim.enemies[0].pos) == 2, "안쪽으로 물러서면 적이 들어와 함께 올라감")
+	Lift.go(sim, l, 0)
+	sim.enemies = []
+	_run(sim, 5.0)
+	sim.enemies = [_idle_enemy(Vector2(23.0, 12.5), Vector2.UP)]
+	_run(sim, 0.1)
+	check(sim.enemies[0].state == "attack", "열린 문 너머로 적이 나를 봄")
+	Lift.go(sim, l, 2)
+	_run(sim, 2.0)
+	check(sim.enemies[0].state == "search" and sim.enemies[0].pos.distance_to(Vector2(23.0, 9.5)) < 1.0, "문이 닫히면 놓친 적은 문 앞으로 옴")
+	var chase := 0.0
+	while sim.floor_of(sim.enemies[0].pos) < 2 and chase < 40.0:
+		sim.tick(dt, {})
+		chase += dt
+	check(l.at == 2 and sim.floor_of(sim.enemies[0].pos) == 2, "쫓던 적이 계단으로 3층까지 따라옴 (%.0f초, 상태 %s)" % [chase, sim.enemies[0].state])
+	Lift.go(sim, l, 1)
+	sim.enemies = []
+	_run(sim, 3.0)
+
+	# 화면: 움직이는 동안에는 칸만 남고 건물·땅은 모두 걷힌다. 도착하면 그 층까지 돌아온다
+	var blocks := RaidBlocks.new()
+	blocks.setup(sim.layout, sim.doors, sim.lifts)
+	var at := func() -> Vector2: return sim.flat(sim.player.pos)
+	var car: MultiMeshInstance3D = blocks._cars[0][1]
+	var leaf: Dictionary = blocks._leaves.filter(func(o): return o.door == l.doors[2])[0]
+	sim.enemies = []
+	blocks.update(1.0, at.call(), 1, {}, -1)
+	check(car.visible and car.multimesh.visible_instance_count == 1 and is_equal_approx(car.position.y, RaidBlocks.STORY), "서 있을 때는 그 층에 바닥만")
+	check(_bounds(blocks._leaf(leaf.door, 0.0)[0]).get_center().x > 22.4 and _bounds(blocks._leaf(leaf.door, 1.0)[0]).end.x < 22.0, "문짝은 옆의 벽 속으로 미끄러짐")
+	blocks.update(1.0, at.call(), 0, {}, -1)
+	check(not car.visible, "아래층에서는 위에 있는 칸을 그리지 않음")
+	Lift.go(sim, l, 0)
+	_run(sim, float(rule.door_sec) + 0.75)
+	blocks.update(1.0, at.call(), 1, {}, Lift.riding(sim))
+	check(Lift.riding(sim) == 0 and car.visible and car.multimesh.visible_instance_count == -1 and not blocks._outdoor.visible \
+			and blocks._houses.all(func(h): return h.layers.all(func(n): return not n.visible) and h.signs.all(func(row): return row.all(func(n): return not n.visible))), "이동 중에는 엘리베이터 칸만 남음")
+	check(absf(blocks.height(sim.player.pos) - l.y * RaidBlocks.STORY) < 0.001 and l.y > 0.3 and l.y < 0.7, "나도 칸과 같은 높이로 움직임")
+	_run(sim, 1.0)
+	blocks.update(1.0, at.call(), 0, {}, Lift.riding(sim))
+	check(l.at == 0 and Lift.riding(sim) == -1 and blocks._outdoor.visible and blocks._houses[0].layers[0].visible and not blocks._houses[0].layers[1].visible, "도착하면 새 층이 나타남")
+	blocks.free()
+	var bad: Dictionary = db.duplicate(true)
+	bad.rules.lift.floor_sec = 0
+	check("\n".join(DataValidator.validate(bad, func(_p): return true)).contains("lift.floor_sec"), "엘리베이터 시간 데이터 검사")
+
+
+## 0.26 층 선택 창: 층 버튼과 문 열기·닫기가 실제로 엘리베이터를 움직인다
+func _test_lift_screen_026() -> void:
+	var L := _lift_layout()
+	L.map = db.maps.factory
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, L)
+	var sim = raid.sim
+	var l: Dictionary = sim.lifts[0]
+	var hud: RaidHud = raid.hud
+	var tap := func(text: String) -> void:
+		hud._pads.interact.set_held(true)
+		raid._physics_process(1.0 / 30.0)
+		hud._pads.interact.set_held(false)
+		raid._physics_process(1.0 / 30.0)
+		_find_button(hud._window, text).pressed.emit()
+		raid._physics_process(1.0 / 30.0)
+	sim.player.pos = Vector2(23.0, 7.5)
+	Lift.go(sim, l, 0)
+	tap.call("문 닫기")
+	check(not l.open and not hud.window_open, "창의 '문 닫기'")
+	tap.call("문 열기")
+	check(l.open, "창의 '문 열기'")
+	hud.show_lift(3, 0)
+	check(_find_button(hud._window, "1층").disabled and not _find_button(hud._window, "2층").disabled, "지금 층의 버튼은 꺼짐")
+	hud.close_window()
+	tap.call("3층")
+	for i in 60:
+		raid._physics_process(1.0 / 30.0)
+	raid._process(1.0 / 30.0)
+	check(raid._ride == 0 and not raid._surface.visible and raid._env.background_color == Raid.VOID and hud._progress_label.text == "3층으로 이동 중", "이동 중: 바깥은 빈 곳, 진행 표시")
+	for i in 60:
+		raid._physics_process(1.0 / 30.0)
+	raid._process(1.0 / 30.0)
+	check(l.at == 2 and l.open and raid._ride == -1 and raid._surface.visible and sim.floor_of(sim.player.pos) == 2, "3층에 도착해 문이 열림")
+	raid.queue_free()
 
 
 ## 블록이 차지하는 공간

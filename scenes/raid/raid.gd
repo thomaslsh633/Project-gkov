@@ -15,6 +15,7 @@ const Grid = preload("res://core/grid.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
+const Lift = preload("res://core/lift.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
@@ -43,6 +44,8 @@ var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러�
 var _cam: Camera3D
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
+var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 항목)
+var _ride := -1          # 나를 태우고 움직이는 엘리베이터의 번호
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _fog_span: float     # mask 한 변(m). 나를 따라다닌다
 var _env: Environment
@@ -99,6 +102,8 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.drop_requested.connect(func(from: String, index: int):
 		sim.drop(from, index)
 		_after_transfer())
+	hud.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
+	hud.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
 	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
 	_build_world(db, player_skin)
 
@@ -119,6 +124,9 @@ func _physics_process(dt: float) -> void:
 		match e.type:
 			"opened":
 				_show_window()
+			"lift":
+				_lift = sim.lifts[e.index]
+				hud.show_lift(_lift.floors, _lift.at)
 			"enemy_hit":
 				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
 			"player_hit":
@@ -142,14 +150,15 @@ func _physics_process(dt: float) -> void:
 func _process(dt: float) -> void:
 	if sim == null:
 		return
+	_ride = Lift.riding(sim)
 	_place(_player, sim.player, dt, sim.player.aiming or sim.player.trigger)
 	for i in _enemies.size():
 		var e: Dictionary = sim.enemies[i]
 		if e.hp > 0.0:
 			_place(_enemies[i], e, dt, e.state == "attack")
-		elif _enemies[i].rotation.x == 0.0:
+		else:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
-			_enemies[i].position.y += 0.2
+			_enemies[i].position = _at(e.pos, 0.2)
 	while _crates.size() < sim.crates.size():  # 새로 생긴 시체(쓰러진 캐릭터가 대신 보임)나 버린 물건 더미
 		var c: Dictionary = sim.crates[_crates.size()]
 		_crates.append(null if c.body else _add_mesh(_pile_mesh, _mat(Color(0.7, 0.7, 0.7)), _at(c.pos, 0.1)))
@@ -165,9 +174,11 @@ func _process(dt: float) -> void:
 		var full: bool = c.items == null or not c.items.is_empty()
 		if _crates[i] != null:
 			_crates[i].visible = full and _on_view(c.pos)
+			if c.get("pile", false):  # 엘리베이터 안에 버린 것은 함께 움직인다
+				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(sim.flat(c.pos)):
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
-	_blocks.update(dt, sim.flat(sim.player.pos), story, show)
+	_blocks.update(dt, sim.flat(sim.player.pos), story, show, _ride)
 	_update_fog(dt, story)
 	var aim := sim.aim()
 	var target := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
@@ -196,6 +207,8 @@ func _process(dt: float) -> void:
 	var i: int = _state.get("interact_index", -1)
 	if _state.get("door", -1) >= 0:
 		hud.show_ring(_cam.unproject_position(_at(sim.doors[_state.door].pos, 1.0)), -1.0)
+	elif _state.get("lift", -1) >= 0 and _ride < 0:
+		hud.show_ring(_cam.unproject_position(_at(Lift.door_pos(sim, sim.lifts[_state.lift], story), 1.0)), -1.0)
 	elif i >= 0 and i < sim.crates.size():
 		var c: Dictionary = sim.crates[i]
 		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
@@ -218,10 +231,11 @@ func _process(dt: float) -> void:
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
 	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
-		_cam.set_cull_mask_value(f + 2, story >= f)
-	_surface.visible = story >= 0
-	_env.background_color = VOID if story < 0 else SKY
-	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC, story >= 0)
+		_cam.set_cull_mask_value(f + 2, story >= f and _ride < 0)
+	var outside := story >= 0 and _ride < 0
+	_surface.visible = outside
+	_env.background_color = SKY if outside else VOID
+	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
@@ -248,13 +262,14 @@ func _update_fog(dt: float, story: int) -> void:
 	_fog_fan.center = (sim.player.pos - lift) * scale
 	_fog_fan.pts = pts
 	_fog_fan.queue_redraw()
+	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에 깐다
 	_ground_fog.material_override.set_shader_parameter("origin", origin if story <= 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
 	var m: ShaderMaterial = _upper_fog.material_override
 	m.set_shader_parameter("origin", origin)
 	var dark: float = move_toward(m.get_shader_parameter("darkness"), UPPER_DARK if story > 0 else 0.0, dt * UPPER_DARK / RaidBlocks.FADE_SEC)
 	m.set_shader_parameter("darkness", dark)
-	_upper_fog.visible = dark > 0.0
+	_upper_fog.visible = dark > 0.0 and _ride < 0
 	if story > 0:
 		_upper_fog.position.y = story * RaidBlocks.STORY + 0.2  # 옆 건물의 지붕보다 위
 
@@ -271,8 +286,10 @@ func _hole(p: Vector2, radius: float) -> Vector4:
 	return Vector4(at.x, at.y, at.z, radius)
 
 
-## 내가 있는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도)
+## 내가 있는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도). 엘리베이터로 움직이는 동안에는 그 안만
 func _on_view(p: Vector2) -> bool:
+	if _ride >= 0:
+		return Lift.inside(sim, sim.lifts[_ride], p)
 	return sim.floor_of(p) <= sim.floor_of(sim.player.pos) and not sim.apart(p, sim.player.pos)
 
 
@@ -334,7 +351,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	add_child(_surface)
 	_blocks = RaidBlocks.new()
 	add_child(_blocks)
-	_blocks.setup(L, sim.doors)
+	_blocks.setup(L, sim.doors, sim.lifts)
 	_grass()
 
 	var zone := CylinderMesh.new()
