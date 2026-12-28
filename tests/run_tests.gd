@@ -24,6 +24,7 @@ const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
+const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
@@ -608,7 +609,7 @@ func test_map_gen() -> void:
 			for j in range(i + 1, m.enemies.size()):
 				apart = apart and m.enemies[i].cell.distance_to(m.enemies[j].cell) >= float(map.enemy_spacing)
 		check(apart, "시드 %d: 적끼리 떨어져 있음" % seed)
-		check(m.enemies.all(func(e): return e.cell.distance_to(m.spawn) >= float(map.spawn_safe_radius)), "시드 %d: 적은 출발점에서 멀리" % seed)
+		check(m.enemies.all(func(e): return Vector2i(e.cell.x, e.cell.y % m.rows).distance_to(m.spawn) >= float(map.spawn_safe_radius)), "시드 %d: 적은 출발점에서 멀리" % seed)
 	var a := RandomNumberGenerator.new()
 	var b := RandomNumberGenerator.new()
 	a.seed = 42
@@ -732,6 +733,7 @@ func test_raid_sim() -> void:
 	_test_raid_017()
 	_test_growth_018()
 	_test_crafting_018()
+	_test_buildings_020()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -2023,3 +2025,133 @@ func _test_settings_018() -> void:
 	for n in [g, g2, g3]:
 		n.free()
 	GameState.delete_slot(path)
+
+
+## 0.20 건물: 2층은 격자에서 rows줄 아래. 계단으로만 이어지고 시야·총알·폭발은 층을 넘지 않는다
+func _two_story_layout() -> Dictionary:
+	var L := _room_layout(24, 48)
+	for i in range(24 * 24, L.walls.size()):
+		L.walls[i] = Grid.WALL
+	for x in 24:
+		_set_cell(L, x, 23, Grid.WALL)
+	L.extracts = [Vector2i(20, 20)]
+	L.rows = 24
+	var b := {"rect": Rect2i(5, 5, 10, 9), "stairs": Rect2i(6, 7, 2, 2)}
+	L.buildings = [b]
+	MapGen._outline(L.walls, L.size, b.rect)
+	MapGen._stairwell(L.walls, 24, b, 0)
+	_set_cell(L, 10, 13, Grid.OPEN)  # 남쪽 출입구
+	_set_cell(L, 11, 13, Grid.OPEN)
+	var up := {"rect": MapGen._above(b.rect, 24), "stairs": MapGen._above(b.stairs, 24)}
+	MapGen._fill(L.walls, 24, up.rect.grow(-1), Grid.OPEN)
+	MapGen._stairwell(L.walls, 24, up, 1)
+	return L
+
+
+func _test_buildings_020() -> void:
+	# 생성 지도: 2층 건물 1~2동, 막힌 방 없음, 계단을 막으면 2층에 못 감, 계단 위에는 상자·적 없음
+	var range_ok := true
+	var sealed := 0
+	var only_stairs := true
+	var on_steps := 0
+	var upper_loot := true
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		var tall: Array = m.buildings.filter(func(b): return b.has("stairs"))
+		range_ok = range_ok and tall.size() >= int(db.maps.factory.two_story[0]) and tall.size() <= int(db.maps.factory.two_story[1]) and m.size.y == m.rows * 2
+		var hops := MapGen.hops(m.buildings, m.rows)
+		on_steps += (m.crates + m.enemies).filter(func(o): return hops.has(o.cell)).size()
+		upper_loot = upper_loot and tall.all(func(b): return m.crates.any(func(o): return MapGen._above(b.rect, m.rows).has_point(o.cell)))
+		var probe: Dictionary = m.duplicate(true)
+		probe.enemies = []
+		probe.crates = []
+		for i in m.walls.size():
+			var c := Vector2i(i % m.size.x, i / m.size.x)
+			if m.walls[i] == Grid.OPEN and m.buildings.any(func(b): return b.rect.grow(-1).has_point(Vector2i(c.x, c.y % m.rows))):
+				probe.crates.append({"cell": c})
+		sealed += 0 if MapGen._all_reachable(probe) else 1
+		for b in tall:
+			var shut: Dictionary = m.duplicate(true)
+			shut.enemies = []
+			shut.crates = [{"cell": b.rect.position + Vector2i(b.rect.size.x / 2, b.rect.size.y - 2) + Vector2i(0, m.rows)}]
+			if Grid.at(m.walls, m.size, shut.crates[0].cell) != Grid.OPEN:
+				shut.crates[0].cell.x += 1
+			for x in 2:
+				_set_cell(shut, b.stairs.position.x + x, b.stairs.position.y, Grid.WALL)
+			only_stairs = only_stairs and not MapGen._all_reachable(shut)
+	check(range_ok, "2층 건물 수와 격자 크기")
+	check(sealed == 0, "건물 안에 막힌 방이 없음 (칸막이·계단)")
+	check(only_stairs and on_steps == 0 and upper_loot, "2층은 계단으로만, 계단 위는 비움, 2층마다 상자")
+
+	# 계단: 올라가고 내려올 때 평면 위치가 끊기지 않는다
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _two_story_layout())
+	sim.player.pos = Vector2(7.0, 10.5)
+	var jump := 0.0
+	for i in 45:
+		var was: Vector2 = sim.flat(sim.player.pos)
+		sim.tick(1.0 / 30.0, {"move": Vector2.UP})
+		jump = maxf(jump, was.distance_to(sim.flat(sim.player.pos)))
+	check(sim.floor_of(sim.player.pos) == 1 and jump < 0.2, "계단 위 끝을 밟으면 2층 (자리는 그대로)")
+	check(sim.hud().extract_vec.is_equal_approx(Vector2(20.5, 20.5) - sim.flat(sim.player.pos)), "2층에서도 탈출 방향은 평면 기준")
+	_run(sim, 0.8, {"move": Vector2.RIGHT})
+	check(sim.floor_of(sim.player.pos) == 1 and sim.player.pos.x > 9.0, "층계참에서 방으로 나감")
+	sim.player.pos = Vector2(7.0, 6.5 + 24)
+	_run(sim, 1.2, {"move": Vector2.DOWN})
+	check(sim.floor_of(sim.player.pos) == 0 and sim.player.pos.y > 9.0, "계단을 밟고 내려오면 1층")
+	sim.player.pos = Vector2(8.5, 11.5)
+	_run(sim, 1.5, {"move": Vector2.UP})
+	check(sim.floor_of(sim.player.pos) == 0 and sim.player.pos.y > 9.0, "난간이 막아 옆으로는 계단에 못 오름")
+
+	# 층이 다르면 바로 위아래라도 안 보이고, 폭발도 안 닿는다
+	sim.player.pos = Vector2(11.5, 9.5)
+	sim.enemies = [_idle_enemy(Vector2(11.5, 10.5 + 24), Vector2.UP)]
+	sim.enemies[0].id = "target_dummy"
+	check(not sim.can_see(sim.enemies[0].pos) and sim._auto_target(20.0) == -1, "바로 위층의 적은 안 보임")
+	Throwables.explode(sim, sim.player.pos + Vector2(0.5, 0), db.items.throw_frag["throw"])
+	check(sim.enemies[0].hp == 80.0 and sim.player.hp < 100.0, "폭발은 층을 넘지 않음")
+
+	# 소리는 층을 넘는다: 2층 적이 계단으로 내려와 찾는다. 보고 쫓던 적은 계단으로 따라 올라온다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _two_story_layout())
+	sim.player.pos = Vector2(12.5, 11.5)
+	sim.enemies = [_idle_enemy(Vector2(12.5, 7.5 + 24), Vector2.UP)]
+	EnemyAI.hear(sim, sim.player.pos)
+	check(sim.enemies[0].state == "search" and not sim.enemies[0].path.is_empty(), "위층 적이 아래층 소리를 들음")
+	_run(sim, 5.0)
+	check(sim.floor_of(sim.enemies[0].pos) == 0, "위층 적이 계단으로 내려옴")
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _two_story_layout())
+	sim.diff = sim.diff.duplicate()
+	sim.diff.enemy_damage = 0.0
+	sim.player.pos = Vector2(7.0, 9.5)
+	sim.enemies = [_idle_enemy(Vector2(7.0, 12.5), Vector2.UP)]
+	_run(sim, 1.8, {"move": Vector2(0, -0.5)})  # 발소리 없이 걷는다
+	check(sim.floor_of(sim.player.pos) == 1 and sim.enemies[0].state != "patrol", "적이 보는 앞에서 2층으로")
+	_run(sim, 3.0)
+	check(sim.floor_of(sim.enemies[0].pos) == 1 and sim.enemies[0].state == "attack", "쫓던 적이 계단으로 따라옴")
+
+	# 화면: 멀면 지붕이 덮고, 가까우면 2층과 지붕이 걷히고, 2층에 오르면 2층이 켜지고 지붕만 걷힌다
+	var blocks := RaidBlocks.new()
+	blocks.setup(sim.layout)
+	var h: Dictionary = blocks._houses[0]
+	var shown := func(): return h.layers.map(func(l): return l.visible)
+	blocks.update(1.0, Vector2(20, 20), 0, {})
+	check(shown.call() == [true, true, true] and blocks.roofed(Vector2(10, 10)), "멀리서는 지붕이 안을 가림")
+	blocks.update(0.1, Vector2(10, 15.5), 0, {})
+	check(h.fades[2] > 0.0 and h.fades[2] < 1.0, "지붕은 서서히 걷힘")
+	blocks.update(1.0, Vector2(10, 15.5), 0, {})
+	check(shown.call() == [true, false, false] and not blocks.roofed(Vector2(10, 10)), "가까이 가면 2층과 지붕이 걷혀 1층 내부가 보임")
+	blocks.update(1.0, Vector2(10, 10), 1, {})
+	check(shown.call() == [true, true, false], "2층에 오르면 2층이 켜짐")
+	blocks.update(1.0, Vector2(10, 15.5), 1, {})
+	check(shown.call() == [true, true, true], "다른 건물 2층에서 옆 건물은 덮인 그대로")
+	check(blocks.height(Vector2(7, 12)) == 0.0 and is_equal_approx(blocks.height(Vector2(7, 8)), RaidBlocks.STORY / 2.0) \
+		and is_equal_approx(blocks.height(Vector2(7, 7.01)), blocks.height(Vector2(7, 6.99 + 24)) * 0.995), "계단 높이가 1층에서 2층까지 이어짐")
+	var show := {}
+	for i in 30:
+		show["o%d" % i] = Vector4(i, 1, 1, 1.5)
+	blocks.update(1.0, Vector2(10, 10), 0, show)
+	check(blocks._mat.get_shader_parameter("hole_count") == RaidBlocks.MAX_HOLES and blocks._holes.o0.w == 1.5, "컷어웨이 구멍은 16개까지")
+	blocks.update(1.0, Vector2(10, 10), 0, {})
+	check(blocks._holes.is_empty() and blocks._mat.get_shader_parameter("hole_count") == 0, "대상이 없어지면 구멍도 닫힘")
+	blocks.free()

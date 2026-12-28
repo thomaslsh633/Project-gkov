@@ -64,6 +64,18 @@ static func floor_note(text: String, at: Array) -> Label3D:
 	return l
 
 
+## 월드에 떠서 늘 카메라를 보는 이름표 (문, 탈출 지점, 계단)
+static func world_sign(text: String, at: Vector3) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = 48
+	l.pixel_size = 0.008
+	l.outline_size = 10
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.position = at
+	return l
+
+
 ## 제목 + 내용을 담는 패널. 반환값은 내용을 넣을 VBox.
 static func section(parent: Control, title: String) -> VBoxContainer:
 	var panel := PanelContainer.new()

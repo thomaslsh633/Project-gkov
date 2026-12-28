@@ -175,7 +175,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for en in m.get("enemies", []):
 			if not db.enemies.has(en):
 				e.append("maps/%s: enemies '%s' 없음" % [id, en])
-		for k in ["enemy_per_1000_cells", "buildings", "crate_count", "cover", "grass"]:
+		for k in ["enemy_per_1000_cells", "buildings", "two_story", "crate_count", "cover", "grass"]:
 			if not _range_ok(m.get(k)):
 				e.append("maps/%s: %s는 [최소, 최대]" % [id, k])
 		for k in ["time_limit_sec", "extract_hold_sec", "crate_search_sec", "body_search_sec", "spawn_safe_radius", "enemy_spacing"]:

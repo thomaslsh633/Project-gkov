@@ -48,7 +48,8 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				e.wait_t -= dt
 				if e.wait_t <= 0.0:
 					var goal := Grid.cell_of(e.pos) + Vector2i(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
-					path_to(sim, e, sim._center(goal.clamp(Vector2i.ONE, sim.layout.size - Vector2i(2, 2))))
+					var first := Vector2i(1, sim.floor_of(e.pos) * sim.rows + 1)  # 순찰은 있던 층 안에서만
+					path_to(sim, e, sim._center(goal.clamp(first, first + Vector2i(sim.layout.size.x, sim.rows) - Vector2i(3, 3))))
 					e.wait_t = sim.rng.randf_range(1.0, 3.0)
 			else:
 				follow(sim, e, speed * 0.5, dt)
@@ -118,10 +119,22 @@ static func _say(e: Dictionary, kind: String) -> void:
 
 static func path_to(sim, e: Dictionary, goal: Vector2) -> void:
 	e.repath_t = REPATH_SEC
-	var ids: Array = sim.astar.get_id_path(Grid.cell_of(e.pos), Grid.cell_of(goal), true)
 	e.path = []
-	for i in range(1, ids.size()):
-		e.path.append(sim._center(ids[i]))
+	var from: Vector2i = Grid.cell_of(e.pos)
+	var up: int = sim.floor_of(goal) - sim.floor_of(e.pos)
+	if up != 0:  # 다른 층: 그 건물의 계단까지 간 다음, 층이 바뀐 자리에서 이어 간다. shortcut: 2층까지만, 3층 건물을 만들면 한 층씩 반복
+		var upper := Grid.cell_of(sim.flat(goal if up > 0 else e.pos))
+		for b in sim.layout.buildings:
+			if b.has("stairs") and b.rect.has_point(upper):
+				var step: Vector2i = b.stairs.position + (Vector2i.UP if up > 0 else Vector2i(0, sim.rows))
+				_append_path(sim, e, from, step)
+				from = step + Vector2i(0, up * sim.rows)
+	_append_path(sim, e, from, Grid.cell_of(goal))
+
+
+static func _append_path(sim, e: Dictionary, from: Vector2i, to: Vector2i) -> void:
+	for c in sim.astar.get_id_path(from, to, true).slice(1):
+		e.path.append(sim._center(c))
 
 
 static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
@@ -133,6 +146,9 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 		return
 	var step := to.limit_length(speed * dt)
 	e.pos = Grid.move_box(sim.layout.walls, sim.layout.size, e.pos, step, RADIUS)
+	if sim.climb(e):  # 층이 바뀌었으니 지나온 층의 길은 버린다
+		while not e.path.is_empty() and sim.floor_of(e.path[0]) != sim.floor_of(e.pos):
+			e.path.pop_front()
 	e.facing = to.normalized()
 	e.moving = true
 
@@ -140,5 +156,5 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and e.pos.distance_to(at) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
+		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and sim.flat(e.pos).distance_to(sim.flat(at)) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
 			_investigate(sim, e, at)

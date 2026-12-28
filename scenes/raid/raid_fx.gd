@@ -29,8 +29,11 @@ const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
 const MAX_THROWS := 8
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
+const UPPER_LAYER := 2     # 2층 바닥의 자국은 이 렌더 층에: 1층에 있을 때 카메라가 그리지 않는다
 const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려 셰이더를 미리 컴파일한다
 
+## 지도 좌표와 바닥에서의 높이 -> 월드 (층과 계단은 화면이 안다)
+var place := func(p: Vector2, y: float) -> Vector3: return Vector3(p.x, y, p.y)
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
@@ -278,7 +281,7 @@ func consume(events: Array, sim) -> void:
 				for k in 4:
 					_burst(e.at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.2, 1.0), Vector2.ZERO, "ground")
 				if _light:
-					_light.position = Vector3(e.at.x, 1.5, e.at.y)
+					_light.position = place.call(e.at, 1.5)
 					_light.omni_range = float(e.radius) * 2.0
 					_light.visible = true
 					_light_t = PULSE_SEC
@@ -302,7 +305,7 @@ func draw_bullets(bullets: Array, can_see: Callable) -> void:
 		var traveled := float(b.w.range) - float(b.left)
 		var length := clampf(minf(float(b.speed) * TRACER_K * (1.0 if mine else 0.6), traveled), 0.05, TRACER_MAX)
 		var d := Vector3(b.dir.x, 0, b.dir.y)
-		var head := Vector3(b.pos.x, HEIGHT, b.pos.y)
+		var head: Vector3 = place.call(b.pos, HEIGHT)
 		var basis := Basis.looking_at(d).scaled(Vector3(1, 1, length))
 		mm.set_instance_transform(n, Transform3D(basis, head - d * length / 2.0))
 		mm.set_instance_color(n, TRACER if mine else TRACER_ENEMY)
@@ -319,7 +322,7 @@ func draw_throws(throws: Array) -> void:
 		var g: Dictionary = throws[i]
 		var x: float = 1.0 if g.dist <= 0.0 else 1.0 - g.left / g.dist
 		var y := 0.12 + (1.0 - x) * 1.0 + 4.0 * 1.3 * x * (1.0 - x)
-		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), x * 9.0), Vector3(g.pos.x, y, g.pos.y)))
+		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), x * 9.0), place.call(g.pos, y)))
 	_throws.multimesh.visible_instance_count = n
 
 
@@ -334,7 +337,7 @@ func draw_smokes(smokes: Array) -> void:
 			var p: Vector2 = s.pos + Vector2.from_angle(j * 2.4) * s.r * 0.85 * sqrt((j + 0.5) / PUFFS)
 			var size: float = s.r * 0.6 * k * (0.85 + 0.15 * sin(_clock * 1.3 + j * 1.7))
 			_smokes.multimesh.set_instance_transform(n, Transform3D(Basis(Vector3.UP, j * 0.7 + _clock * 0.15).scaled(Vector3.ONE * size),
-					Vector3(p.x, 0.6 + 0.35 * sin(_clock * 0.8 + j), p.y)))
+					place.call(p, 0.6 + 0.35 * sin(_clock * 0.8 + j))))
 			n += 1
 	_smokes.multimesh.visible_instance_count = n
 
@@ -369,7 +372,7 @@ func _flash(from: Vector2, dir: Vector2, mine: bool) -> void:
 	_flash_t[_next_flash] = FLASH_SEC
 	_next_flash = (_next_flash + 1) % _flashes.size()
 	var at := from + dir * MUZZLE
-	f.position = Vector3(at.x, HEIGHT, at.y)
+	f.position = place.call(at, HEIGHT)
 	f.basis = Basis(Vector3.UP, atan2(dir.x, dir.y)).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.2))  # 긴 쪽(z)을 총 방향으로
 	f.visible = true
 	if _light and mine:
@@ -381,7 +384,7 @@ func _flash(from: Vector2, dir: Vector2, mine: bool) -> void:
 
 ## 바닥에 퍼지는 빛 (폭발, 유인기)
 func _pulse(at: Vector2, radius: float) -> void:
-	_pulses[_next_pulse].position = Vector3(at.x, 0.25, at.y)
+	_pulses[_next_pulse].position = place.call(at, 0.25)
 	_pulses[_next_pulse].visible = true
 	_pulse_t[_next_pulse] = PULSE_SEC
 	_pulse_r[_next_pulse] = radius
@@ -399,7 +402,7 @@ func _show_swing(from: Vector2, dir: Vector2, arc: float, reach: float) -> void:
 				var v := Vector3.ZERO if a == null else Vector3(0, 0, reach).rotated(Vector3.UP, deg_to_rad(arc) * (a / 12.0 - 0.5))
 				st.add_vertex(v)
 		_swing.mesh = st.commit()
-	_swing.position = Vector3(from.x, 0.9, from.y)
+	_swing.position = place.call(from, 0.9)
 	_swing.rotation.y = atan2(dir.x, dir.y)
 	_swing.visible = true
 	_swing_t = SWING_SEC
@@ -411,15 +414,15 @@ func _burst(at: Vector2, dir: Vector2, surface: String) -> void:
 	match surface:
 		"body":
 			p.color = BLOOD
-			p.position = Vector3(at.x, 1.0, at.y)
+			p.position = place.call(at, 1.0)
 			p.direction = Vector3(dir.x, 0.4, dir.y)  # 뚫고 나간 쪽으로
 		"wall":
 			p.color = CHIP
-			p.position = Vector3(at.x, HEIGHT, at.y)
+			p.position = place.call(at, HEIGHT)
 			p.direction = Vector3(-dir.x, 0.5, -dir.y)  # 튀어 돌아온다
 		_:
 			p.color = DUST
-			p.position = Vector3(at.x, 0.1, at.y)
+			p.position = place.call(at, 0.1)
 			p.direction = Vector3.UP
 	p.restart()
 
@@ -428,7 +431,8 @@ func _splat(at: Vector2, dir: Vector2, size: float) -> void:
 	var s := _splats[_next_splat]
 	_next_splat = (_next_splat + 1) % _splats.size()
 	var p := at + dir * 0.3
-	s.position = Vector3(p.x, SPLAT_Y, p.y)
+	s.position = place.call(p, SPLAT_Y)
+	s.layers = 1 << (UPPER_LAYER - 1) if s.position.y > 2.0 else 1
 	s.basis = Basis(Vector3.UP, _rng.randf() * TAU)
 	s.scale = Vector3.ONE * size * _rng.randf_range(0.8, 1.2)
 	s.visible = true

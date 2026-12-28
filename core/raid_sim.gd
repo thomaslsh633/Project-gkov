@@ -34,6 +34,8 @@ var rules: Dictionary
 var ctl: Dictionary      # rules.controls
 var rng := RandomNumberGenerator.new()
 var layout: Dictionary
+var rows: int            # 한 층의 줄 수. 2층은 격자에서 rows줄 아래에 있다 (MapGen 참고)
+var _hops: Dictionary    # 밟으면 층이 바뀌는 계단 칸 -> 더할 줄 수
 var astar := AStarGrid2D.new()
 
 var loadout: Dictionary  # 출격 사본. 소모·획득·내구도 변화가 여기에 쌓이고 탈출 시 그대로 정산된다
@@ -66,6 +68,9 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	loadout = p_loadout.duplicate(true)
 	time_left = float(map_def.time_limit_sec)
 	layout = p_layout if not p_layout.is_empty() else MapGen.generate(map_def, rng, float(diff.enemy_count))
+
+	rows = layout.get("rows", layout.size.y)
+	_hops = MapGen.hops(layout.get("buildings", []), rows)
 
 	astar.region = Rect2i(Vector2i.ZERO, layout.size)
 	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
@@ -179,7 +184,7 @@ func hud() -> Dictionary:
 		"status": _status(),
 		"heal_label": _heal_label(),
 		"throw_label": Throwables.label(self),
-		"extract_vec": _center(near_extract) - player.pos,
+		"extract_vec": _center(near_extract) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
 	}
@@ -213,6 +218,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	if p.roll_left > 0.0:
 		p.roll_left -= dt
 		p.pos = Grid.move_box(layout.walls, layout.size, p.pos, p.roll_dir * float(pr.roll_speed) * dt, float(pr.radius))
+		_climb_player()
 		p.facing = p.roll_dir
 		p.moving = true
 		p.focus = 0.0
@@ -226,6 +232,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		speed *= float(pr.walk_mult) if p.walking else 1.0
 		speed *= 0.5 if p.heal_left > 0.0 else 1.0
 		p.pos = Grid.move_box(layout.walls, layout.size, p.pos, move.normalized() * speed * dt, float(pr.radius))
+		_climb_player()
 		p.facing = move.normalized()
 		opened = -1
 		p.step_t -= dt
@@ -745,6 +752,31 @@ func _center(c: Vector2i) -> Vector2:
 	return Vector2(c) + Vector2(0.5, 0.5)
 
 
+## 몇 층인지 (0 = 1층)
+func floor_of(p: Vector2) -> int:
+	return floori(p.y / rows)
+
+
+## 층을 뺀 평면 위치. 층을 넘는 거리(소리, 탈출 지점)는 이것으로 잰다
+func flat(p: Vector2) -> Vector2:
+	return Vector2(p.x, fposmod(p.y, rows))
+
+
+## 계단에서 층이 바뀌는 칸을 밟았으면 위층·아래층의 같은 자리로 옮긴다. 옮겼으면 true
+func climb(actor: Dictionary) -> bool:
+	var hop: int = _hops.get(Grid.cell_of(actor.pos), 0)
+	actor.pos.y += hop
+	return hop != 0
+
+
+## 나를 쫓던 적은 내가 오르내린 계단으로 따라온다
+func _climb_player() -> void:
+	if climb(player):
+		for e in enemies:
+			if e.state == "attack":
+				e.last_known = player.pos
+
+
 func _melee(ws: Dictionary) -> bool:
 	return ws.get("class") == "melee"
 
@@ -790,7 +822,7 @@ func _nearest_crate() -> int:
 func _nearest_extract() -> Vector2i:
 	var best: Vector2i = layout.extracts[0]
 	for c in layout.extracts:
-		if _center(c).distance_to(player.pos) < _center(best).distance_to(player.pos):
+		if _center(c).distance_to(flat(player.pos)) < _center(best).distance_to(flat(player.pos)):
 			best = c
 	return best
 
