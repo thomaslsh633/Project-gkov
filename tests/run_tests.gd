@@ -23,6 +23,7 @@ const BaseLayout = preload("res://core/base_layout.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
+const Raid = preload("res://scenes/raid/raid.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
@@ -66,6 +67,7 @@ func _initialize() -> void:
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
 		_test_settings_018()
+		_test_view_025()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -2271,13 +2273,12 @@ func _test_doors_023() -> void:
 	# 화면: 문짝은 서서히 돌고, 닫히면 문 자리를 막고 열리면 방 안쪽으로 직각. '잠김' 이름표는 열면 사라진다
 	var T := _tower_layout()
 	Grid.put_side(T.walls, T.size, Vector2i(12, 24 + 10), Vector2i.LEFT, Grid.DOOR)
-	Grid.put_side(T.walls, T.size, Vector2i(12, 24 + 10), Vector2i.DOWN, Grid.WALL)
 	T.doors = [{"cell": Vector2i(12, 24 + 10), "dir": Vector2i.LEFT, "key": "key_office", "open": false}]
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
 	var blocks := RaidBlocks.new()
 	blocks.setup(sim.layout, sim.doors)
 	var leaf: Dictionary = blocks._leaves[0]
-	var shape := func() -> AABB: return blocks._leaf(leaf.door, leaf.swing)[0] * AABB(Vector3.ONE * -0.5, Vector3.ONE)
+	var shape := func() -> AABB: return _bounds(blocks._leaf(leaf.door, leaf.swing)[0])
 	var box: AABB = shape.call()
 	check(absf(box.get_center().x - 12.0) < 0.01 and box.size.z > 0.8 and box.position.z >= 10.0 and box.end.z <= 11.0 and is_equal_approx(box.position.y, RaidBlocks.STORY), "닫힌 문짝은 2층 문 자리를 막음")
 	check(leaf.sign != null and leaf.sign.visible, "잠긴 문에는 이름표")
@@ -2287,8 +2288,42 @@ func _test_doors_023() -> void:
 	check(leaf.swing > 0.3 and leaf.swing < 0.7 and not leaf.sign.visible, "문짝은 서서히 열림")
 	blocks.update(1.0, Vector2(12, 10), 1, {})
 	box = shape.call()
-	check(leaf.swing == 1.0 and box.position.x > 11.9 and box.end.x > 12.8 and box.get_center().z > 10.8, "열린 문짝은 방 안쪽 옆벽에 붙음")
+	check(leaf.swing == 1.0 and absf(box.position.x - 12.0 - Grid.HALF) < 0.01 and box.end.x < 12.3 and absf(box.position.z - 11.0) < 0.01, "열린 문짝은 반 바퀴 돌아 문 옆의 벽에 붙음")
 	blocks.free()
+
+	# 문은 벽에 난 ㄷ자 구멍: 양옆은 벽이고, 문 위로는 벽 꼭대기까지 이어진다. 창과 출입구 위도 같다. 문짝이 접히는 칸에는 상자가 없다
+	var corner := 0
+	var gap := 0
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		blocks = RaidBlocks.new()
+		blocks.setup(m, m.doors)
+		var solid := {}  # 층 -> 벽 블록들
+		for b in m.buildings:
+			for f in b.floors:
+				solid.get_or_add(f, []).append_array(blocks._story(b, f).filter(func(q): return q[1] == RaidBlocks.WALL).map(func(q): return _bounds(q[0])))
+		solid[-1] = blocks._dig(m.under).filter(func(q): return q[1] == RaidBlocks.WALL).map(func(q): return _bounds(q[0]))
+		var over := func(cell: Vector2i, dir: Vector2i) -> int:  # 이 경계의 윗선부터 꼭대기까지 벽이 없으면 1
+			var story := blocks._level(cell.y)
+			var top: float = RaidBlocks.CEILING if story < 0 else (story + 1) * RaidBlocks.STORY
+			var at := Vector2(cell.x + 0.5, cell.y % m.rows + 0.5) + Vector2(dir) * 0.5
+			return 0 if [story * RaidBlocks.STORY + RaidBlocks.DOOR_HEIGHT + 0.01, top - 0.01].all(func(y): return solid[story].any(func(w): return w.has_point(Vector3(at.x, y, at.y)))) else 1
+		for o in m.doors:
+			var along := Vector2i(absi(o.dir.y), absi(o.dir.x))
+			for side in [along, -along]:
+				corner += 0 if Grid.side(m.walls, m.size, o.cell + side, o.dir) == Grid.WALL and Grid.side(m.walls, m.size, o.cell, side) == Grid.OPEN else 1
+			corner += m.crates.filter(func(c): return c.cell == o.cell + along).size()
+			gap += over.call(o.cell, o.dir)
+		for b in m.buildings:
+			for f in b.floors:
+				for dir in MapGen.SIDES:
+					for c in MapGen._face(b.rect, dir):
+						gap += over.call(c + Vector2i(0, f * m.rows), dir)
+		blocks.free()
+	check(corner == 0, "문 양옆은 언제나 벽이고 문짝이 접힐 자리가 빔 (어긋남 %d)" % corner)
+	check(gap == 0, "문·창·출입구 위로 벽이 꼭대기까지 이어짐 (끊김 %d)" % gap)
 
 
 ## 0.23 창문: 이동만 막고 시야와 총알은 지나간다. 총알이 지나가면 유리가 깨진다
@@ -2456,13 +2491,54 @@ func _tower_layout() -> Dictionary:
 	return L
 
 
-## 0.24 지하 시설: 생성 규칙, 계단으로만 드나들기, 소리와 방향 안내, 안쪽 면만 그리는 벽
+## 0.25 비스듬한 카메라: 스틱을 민 화면 방향으로 걷고 겨눈다. 피격 표시와 탈출 화살표도 화면 방향이다
+func _test_view_025() -> void:
+	var L := _room_layout(40, 40)
+	L.spawn = Vector2i(20, 20)
+	L.extracts = [Vector2i(37, 4)]
+	L.enemies = [{"cell": Vector2i(20, 28), "id": "target_dummy"}]
+	L.map = db.maps.factory
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, L)
+	var sim = raid.sim
+	var cam: Camera3D = raid._cam
+	check(is_equal_approx(rad_to_deg(cam.rotation.y), 25.0) and is_zero_approx(cam.rotation.z), "카메라는 옆으로 25도, 수평은 유지")
+	var on_screen := func(v: Vector2) -> Vector2:  # 지도 방향 -> 화면 방향 (카메라의 오른쪽 축과 아래쪽)
+		var w := Vector3(v.x, 0, v.y)
+		return Vector2(w.dot(cam.basis.x), w.dot(cam.basis.x.cross(Vector3.UP))).normalized()
+	var off := 0.0
+	for dir in [Vector2.RIGHT, Vector2.DOWN, Vector2(-1, -1).normalized()]:
+		var from: Vector2 = sim.player.pos
+		for s in [raid.hud._stick, raid.hud._aim_stick]:
+			s.press(s.home)
+			s.drag(s.home + dir * TouchControls.STICK_RADIUS)
+		for i in 10:
+			raid._physics_process(1.0 / 30.0)
+		off = maxf(off, maxf(on_screen.call(sim.player.pos - from).distance_to(dir), on_screen.call(sim.player.facing).distance_to(dir)))
+		for s in [raid.hud._stick, raid.hud._aim_stick]:
+			s.release()
+	check(off < 0.02, "스틱을 민 화면 방향 그대로 걷고 겨눔 (어긋남 %.3f)" % off)
+	raid._process(1.0 / 30.0)
+	check(raid.hud.fx.exit_dir != Vector2.ZERO and raid.hud.fx.exit_dir.distance_to(on_screen.call(sim._center(L.extracts[0]) - sim.player.pos)) < 0.01, "탈출 화살표는 화면에서 그쪽을 가리킴")
+	var foe: Dictionary = sim.enemies[0]
+	foe.id = "rifleman"
+	foe.pos = sim.player.pos + Vector2(6, 0)
+	foe.facing = Vector2.LEFT
+	for i in 150:
+		if raid.hud.fx._dirs.is_empty():
+			raid._physics_process(1.0 / 30.0)
+	check(not raid.hud.fx._dirs.is_empty() and absf(angle_difference(raid.hud.fx._dirs[0].angle, on_screen.call(foe.pos - sim.player.pos).angle())) < 0.2, "피격 표시는 화면에서 쏜 적 쪽")
+	raid.queue_free()
+
+
+## 0.24 지하 시설: 생성 규칙, 계단으로만 드나들기, 소리와 방향 안내, 빈 곳을 두르는 벽
 func _test_under_024() -> void:
 	var map: Dictionary = db.maps.factory
 	var odd := 0        # 규칙에 어긋난 것
 	var sealed := 0     # 걸어서 못 가는 칸이 있는 지도
 	var leaky := 0      # 계단을 막아도 지하에 가는 지도
-	var faces := 0      # 빈 곳과 맞닿은 면 가운데 판이 없거나 방 안쪽을 보지 않는 것
+	var bare := 0       # 빈 곳과 맞닿은 경계 가운데 바닥부터 천장까지 벽이 서지 않은 것
 	var shapes := {}
 	for seed in 12:
 		var rng := RandomNumberGenerator.new()
@@ -2488,7 +2564,7 @@ func _test_under_024() -> void:
 		var probe: Dictionary = m.duplicate(true)
 		probe.enemies = []
 		probe.crates = []
-		var want := {}  # [칸, 방 안쪽 방향] : 판이 있어야 할 자리
+		var want := {}  # 바깥벽이 있어야 할 경계의 가운데
 		for i in m.rows * m.size.x:
 			var c := Vector2i(i % m.size.x, i / m.size.x)
 			if MapGen.is_void(m.walls, m.size, u, c, top):
@@ -2497,8 +2573,8 @@ func _test_under_024() -> void:
 				probe.crates.append({"cell": c + Vector2i(0, top)})
 			for dir in MapGen.SIDES:
 				if MapGen.is_void(m.walls, m.size, u, c + dir, top):
-					want[[Vector2(c) + Vector2(0.5, 0.5) + Vector2(dir) * 0.5, -dir]] = true
-					odd += 0 if Grid.side(m.walls, m.size, c + Vector2i(0, top), dir) == Grid.OPEN else 1
+					want[Vector2(c) + Vector2(0.5, 0.5) + Vector2(dir) * 0.5] = true
+					odd += 0 if Grid.side(m.walls, m.size, c + Vector2i(0, top), dir) == Grid.WALL or u.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c)) else 1
 		sealed += 0 if MapGen._all_reachable(probe) else 1
 		probe.crates = [loot[0]]
 		for p in u.stairs:
@@ -2510,14 +2586,14 @@ func _test_under_024() -> void:
 		blocks._layout = m
 		blocks._rows = m.rows
 		blocks._under_row = top
-		for q in blocks._dig(u)[1]:
-			var n: Vector3 = q[0].basis.z
-			faces += 0 if want.erase([Vector2(q[0].origin.x, q[0].origin.z), Vector2i(roundi(n.x), roundi(n.z))]) and q[0].basis.determinant() > 0.0 else 1
-		faces += want.size()
+		blocks._over = m.walls.duplicate()
+		var walls: Array = blocks._dig(u).filter(func(q): return q[1] == RaidBlocks.WALL).map(func(q): return _bounds(q[0]))
+		for y in [0.1 - RaidBlocks.STORY, RaidBlocks.CEILING - 0.05]:
+			bare += want.keys().filter(func(k): return not walls.any(func(w): return w.has_point(Vector3(k.x, y, k.y)))).size()
 		blocks.free()
-	check(odd == 0 and shapes.size() == 12, "지하: 계단 2~3, 4m 배수 방, 상자는 방 안, 적은 계단에서 멀리, 빈 곳 쪽에는 벽이 없음 (어긋남 %d)" % odd)
+	check(odd == 0 and shapes.size() == 12, "지하: 계단 2~3, 4m 배수 방, 상자는 방 안, 적은 계단에서 멀리, 빈 곳 쪽에는 벽 (어긋남 %d)" % odd)
 	check(sealed == 0 and leaky == 0, "지하의 모든 칸에 계단으로만 갈 수 있음")
-	check(faces == 0, "빈 곳과 맞닿은 벽마다 방 안쪽을 보는 판 하나")
+	check(bare == 0, "빈 곳은 모두 바닥부터 천장까지 이어진 벽으로 막힘")
 
 	# 걸어서 내려갔다 올라온다. 평면 위치와 화면 높이가 끊기지 않는다
 	var sim = RaidSim.new(db, "factory", _raid_loadout(), 3)
@@ -2583,6 +2659,11 @@ func _test_under_024() -> void:
 	sim.player.hp = 1e6
 	_run(sim, 6.0, {"move": Vector2.DOWN})
 	check(hp > 0.0 and sim.floor_of(sim.player.pos) == -1 and sim.floor_of(foe.pos) == -1, "쫓던 적이 지하까지 따라옴")
+
+
+## 블록이 차지하는 공간
+func _bounds(t: Transform3D) -> AABB:
+	return t * AABB(Vector3.ONE * -0.5, Vector3.ONE)
 
 
 ## 계단실 앞에서 한 층 오르거나 내려온다: 서쪽 줄로 올라 층계참에서 동쪽으로 돌아 나온다 (내려올 때는 반대)

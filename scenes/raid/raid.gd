@@ -18,6 +18,7 @@ const RaidRules = preload("res://core/raid_rules.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
+const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
 const FOG_MASK_PX := 320  # 시야 mask 해상도
 const FOG_EDGE := 2.0     # mask가 시야 거리보다 더 덮는 여유(m)
@@ -106,6 +107,9 @@ func _physics_process(dt: float) -> void:
 	if sim == null or sim.outcome != "" or hud.paused:
 		return
 	_input = {} if hud.window_open else hud.read_input()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
+	for k in ["move", "aim"]:  # 스틱은 화면 방향이다
+		if _input.has(k):
+			_input[k] = _input[k].rotated(-CAMERA_YAW)
 	sim.tick(dt, _input)
 	_state = sim.hud()
 	hud.show_state(_state, sim.events)
@@ -118,7 +122,7 @@ func _physics_process(dt: float) -> void:
 			"enemy_hit":
 				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
 			"player_hit":
-				hud.fx.hurt(-e.dir)
+				hud.fx.hurt(-e.dir.rotated(CAMERA_YAW))
 				_shake()
 				_buzz(40)
 			"explosion":
@@ -166,7 +170,7 @@ func _process(dt: float) -> void:
 	_blocks.update(dt, sim.flat(sim.player.pos), story, show)
 	_update_fog(dt, story)
 	var aim := sim.aim()
-	var target := _player.position + CAMERA_OFFSET
+	var target := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
 	if aim.get("aiming", false):
 		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * (LOOK_AHEAD + aim.get("look", 0.0))
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
@@ -230,7 +234,7 @@ func _process(dt: float) -> void:
 	hud.fx.set_attackers(away)
 	var exit: Vector2 = _state.get("extract_vec", Vector2.ZERO)
 	var exit_seen := exit.length() < 30.0 and view.has_point(_screen((sim.flat(sim.player.pos) if story >= 0 else sim.player.pos) + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
-	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized(), ("출구 %dm" if hud.practice else ("탈출 %dm" if story >= 0 else "계단 %dm")) % int(exit.length()))
+	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized().rotated(CAMERA_YAW), ("출구 %dm" if hud.practice else ("탈출 %dm" if story >= 0 else "계단 %dm")) % int(exit.length()))
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
@@ -324,7 +328,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	add_child(sun)
 	_cam = Camera3D.new()
 	_cam.fov = CAMERA_FOV
-	_cam.rotation.x = -atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z)
+	_cam.rotation = Vector3(-atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z), CAMERA_YAW, 0)
 	add_child(_cam)
 
 	add_child(_surface)
@@ -375,6 +379,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_fx.place = _at
 	_fx.story = sim.floor_of
 	_fx.edge = _edge
+	_fx.turn = CAMERA_YAW
 	_fx.setup(_opts.get("fx_low", false))
 	_fx.setup_weather(sim.cond.get("rain", false))
 	_fx.prewarm(sim.player.pos)

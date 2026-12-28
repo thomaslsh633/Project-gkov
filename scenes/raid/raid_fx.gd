@@ -62,6 +62,7 @@ var _pulse_t: Array[float] = []
 var _pulse_r: Array[float] = []
 var _next_pulse := 0
 var _waves: MultiMeshInstance3D
+var turn := 0.0  # 카메라가 돌아간 각도. 비와 파형의 세모를 화면에 맞춘다
 var _wave_list: Array = []  # {at: Vector3, r, t, color, up}
 var _throws: MultiMeshInstance3D
 var _smokes: MultiMeshInstance3D
@@ -236,6 +237,7 @@ func setup_weather(rain: bool) -> void:
 	_weather.material_override = mat
 	_blow(Vector3(0.18, -1.0, 0.1), 21.0, Color(RAIN, 0.4))
 	_weather.emitting = rain
+	_weather.rotation.y = turn
 	add_child(_weather)
 
 
@@ -248,7 +250,7 @@ func _blow(dir: Vector3, speed: float, color: Color) -> void:
 
 func follow_weather(at: Vector2, storm: bool, outside: bool) -> void:
 	_weather.visible = outside
-	_weather.position = Vector3(at.x - (6.0 if storm else 1.5), 9.0 if not storm else 4.0, at.y - 1.0)
+	_weather.position = Vector3(at.x, 0, at.y) + Vector3(-6.0 if storm else -1.5, 4.0 if storm else 9.0, -1.0).rotated(Vector3.UP, turn)
 	if storm and not _storm:
 		_storm = true
 		_blow(Vector3(1.0, -0.35, 0.15), 30.0, Color(DUST, 0.55))
@@ -385,7 +387,7 @@ func _process(dt: float) -> void:
 	_wave_list = _wave_list.filter(func(w): return w.t < 1.0)
 	for i in _wave_list.size():
 		var w: Dictionary = _wave_list[i]
-		_waves.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * w.r), w.at))
+		_waves.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * w.r), w.at))
 		_waves.multimesh.set_instance_color(i, w.color)
 		_waves.multimesh.set_instance_custom_data(i, Color(w.t, w.r, w.up, 0.0))
 		w.t += dt / WAVE_SEC

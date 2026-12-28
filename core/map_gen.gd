@@ -105,10 +105,11 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 					Grid.put(walls, size, c + Vector2i(x, y), Grid.GRASS)
 
 	# 상자: 방 안의 벽에 붙은 칸. 위층마다 하나는 꼭 두고, 나머지는 넓은 건물일수록 많이
-	var doorway := {}  # 문 앞뒤 칸은 비워 둔다
+	var doorway := {}  # 문 앞뒤 칸과 열린 문짝이 붙는 칸은 비워 둔다
 	for d in doors:
 		doorway[d.cell] = true
 		doorway[d.cell + d.dir] = true
+		doorway[d.cell + Vector2i(absi(d.dir.y), absi(d.dir.x))] = true
 	var floors := []  # 건물의 층마다 상자를 놓을 수 있는 칸들
 	var all := []
 	for b in buildings:
@@ -179,13 +180,13 @@ static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 					continue
 				if i > 0:
 					_line(walls, size, Vector2i(x, hall + CORRIDOR if south else r.position.y) + o, Vector2i.DOWN, ROOM_DEPTH)
-					if i * 2 + int(south) in links and (south or not i - 1 in wells):  # 바깥벽 쪽 구석
-						_door(walls, size, doors, Vector2i(x, r.end.y - 1 if south else r.position.y) + o, Vector2i.LEFT, rng)
+					if i * 2 + int(south) in links and (south or not i - 1 in wells):  # 바깥벽 쪽
+						_door(walls, size, doors, Vector2i(x, r.end.y - 2 if south else r.position.y + 1) + o, Vector2i.LEFT, rng)
 				if south and f == 0 and i == lobby:
 					_line(walls, size, Vector2i(x, hall + CORRIDOR), Vector2i.RIGHT, BAY, Grid.OPEN)
 					_line(walls, size, Vector2i(x + 1, r.end.y), Vector2i.RIGHT, 2, Grid.OPEN)
 				else:
-					_door(walls, size, doors, Vector2i(x, hall + CORRIDOR if south else hall - 1) + o, Vector2i.UP if south else Vector2i.DOWN, rng)
+					_door(walls, size, doors, Vector2i(x + 1, hall + CORRIDOR if south else hall - 1) + o, Vector2i.UP if south else Vector2i.DOWN, rng)
 		if f == 0:
 			for x in [r.position.x, r.end.x]:
 				_line(walls, size, Vector2i(x, hall), Vector2i.DOWN, CORRIDOR, Grid.OPEN)
@@ -203,10 +204,10 @@ static func _house(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 		_shell(walls, size, Rect2i(r.position + o, r.size))
 		if r.size.x >= r.size.y:
 			_line(walls, size, r.position + o + Vector2i(split, 0), Vector2i.DOWN, r.size.y)
-			_door(walls, size, doors, Vector2i(r.position.x + split, r.end.y - 1) + o, Vector2i.LEFT, rng)  # 계단실에서 먼 남쪽 구석
+			_door(walls, size, doors, Vector2i(r.position.x + split, r.end.y - 2) + o, Vector2i.LEFT, rng)  # 계단실에서 먼 남쪽
 		else:
 			_line(walls, size, r.position + o + Vector2i(0, split), Vector2i.RIGHT, r.size.x)
-			_door(walls, size, doors, Vector2i(r.end.x - 1, r.position.y + split) + o, Vector2i.UP, rng)
+			_door(walls, size, doors, Vector2i(r.end.x - 2, r.position.y + split) + o, Vector2i.UP, rng)
 		for p in b.stairs:
 			_stairwell(walls, size, p + o, f, b.floors)
 		if f == 0:
@@ -236,7 +237,7 @@ static func _face(r: Rect2i, dir: Vector2i) -> Array:
 	return range(r.size.x if dir.x == 0 else r.size.y).map(func(k): return first + Vector2i(absi(dir.y), absi(dir.x)) * k)
 
 
-## 여닫는 문 하나. 문짝은 cell 쪽으로 열린다. key가 있으면 잠겨 있고, 없으면 가끔 처음부터 열려 있다
+## 여닫는 문 하나. 양옆에 벽이 한 칸 이상 있는 자리에 낸다. 문짝은 cell 쪽으로 열려 동쪽(가로 벽)이나 남쪽(세로 벽) 벽에 붙는다. key가 있으면 잠겨 있고, 없으면 가끔 처음부터 열려 있다
 static func _door(walls: PackedByteArray, size: Vector2i, doors: Array, cell: Vector2i, dir: Vector2i, rng: RandomNumberGenerator, key := "") -> void:
 	var open := key == "" and rng.randf() < AJAR
 	doors.append({"cell": cell, "dir": dir, "key": key, "open": open})
@@ -269,7 +270,7 @@ static func _hatch(walls: PackedByteArray, size: Vector2i, b: Dictionary) -> voi
 # ---------- 지하 ----------
 
 ## 지하 시설을 맨 끝 rows줄에 판다. 넓은 가로 복도와 좁은 세로 복도가 고리를 이루고 방이 복도 양옆에 붙는다. 계단은 가로 복도의 북쪽으로 난다.
-## 파지 않은 칸은 빈 곳(Grid.WALL)으로 남는다. 빈 곳과 맞닿은 경계에는 벽을 세우지 않는다 (칸이 막혀 있다. 화면은 안쪽 면만 그린다)
+## 파지 않은 칸은 빈 곳(Grid.WALL)으로 남는다
 static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doors: Array, stair_count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var o := Vector2i(0, size.y - ground.y)
 	var xs := [rng.randi_range(3, 5) * BAY]
@@ -320,7 +321,7 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 				rooms.append(r)
 				_shell(walls, size, Rect2i(r.position + o, s))
 				var dir := (Vector2i.DOWN if across else Vector2i.RIGHT) * (-1 if far else 1)
-				_door(walls, size, doors, r.position + o + dir.max(Vector2i.ZERO) * (s - Vector2i.ONE), dir, rng)
+				_door(walls, size, doors, r.position + o + dir.max(Vector2i.ZERO) * (s - Vector2i.ONE) + (Vector2i.RIGHT if across else Vector2i.DOWN), dir, rng)
 				at += s.x if across else s.y
 
 	for a in rooms + wide:  # 낮은 엄폐물: 벽에서 떨어뜨려 길을 막지 않고, 계단 앞은 비운다
@@ -331,14 +332,7 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 				if inner.has_point(c + Vector2i(k, 0)) and not stairs.any(func(p): return Rect2i(p, WELL).grow(3).has_point(c + Vector2i(k, 0))):
 					Grid.put(walls, size, c + Vector2i(k, 0) + o, Grid.COVER)
 
-	var out := {"rooms": rooms, "halls": halls, "stairs": stairs}
-	for y in range(o.y, size.y):
-		for x in size.x:
-			var c := Vector2i(x, y)
-			for dir in [Vector2i.LEFT, Vector2i.UP]:
-				if Grid.side(walls, size, c, dir) == Grid.WALL and (is_void(walls, size, out, c - o, o.y) or is_void(walls, size, out, c - o + dir, o.y)):
-					Grid.put_side(walls, size, c, dir, Grid.OPEN)
-	return out
+	return {"rooms": rooms, "halls": halls, "stairs": stairs}
 
 
 ## 지하의 칸 c(평면 자리)가 파지 않은 빈 곳인지. 계단 밑의 막힌 칸은 빈 곳이 아니다. top: 지하의 첫 줄

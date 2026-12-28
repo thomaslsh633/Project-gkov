@@ -12,8 +12,12 @@ const float LEFT = 0.12;       // 깎인 자리에 남기는 점의 비율
 const float STUB = 0.35;       // 깎아도 남기는 벽 밑동 높이(m): 어디가 벽인지는 보인다
 
 varying vec3 world;
+varying flat vec2 across;      // 블록의 얇은 쪽: 벽이면 벽을 가로지르는 방향
 
 void vertex() {
+	vec2 x = MODEL_MATRIX[0].xz;
+	vec2 z = MODEL_MATRIX[2].xz;
+	across = normalize(length(x) < length(z) ? x : z);
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -28,7 +32,10 @@ void fragment() {
 	for (int i = 0; i < hole_count; i++) {
 		vec3 to = holes[i].xyz - CAMERA_POSITION_WORLD;
 		float along = dot(to, dir);
-		bool front = world.z > holes[i].z + 0.3 || world.y > holes[i].y + 1.45;  // 남쪽 벽이거나 머리 위 지붕 (옆벽과 뒷벽은 가리지 않으니 둔다)
+		vec2 off = world.xz - holes[i].xz;
+		vec2 near = normalize(CAMERA_POSITION_WORLD.xz - holes[i].xz);
+		// 대상보다 카메라 쪽에 선 벽이거나 머리 위 지붕. 뒤의 벽은 가리지 않으니 둔다
+		bool front = dot(off, across) * dot(near, across) > 0.1 || world.y > holes[i].y + 1.45;
 		if (front && distance(world, CAMERA_POSITION_WORLD) < along && world.y > holes[i].y - 1.0 + STUB) {
 			cut = max(cut, (1.0 - LEFT) * (1.0 - smoothstep(holes[i].w * 0.65, holes[i].w, length(to - dir * along))));
 		}
