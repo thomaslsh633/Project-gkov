@@ -13,21 +13,31 @@ const ROOF_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 지붕이 �
 const FADE_SEC := 0.25
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
+const DOOR_HEIGHT := 2.1
+const DOOR_THICK := 0.1
+const SWING_SEC := 0.2       # 문짝이 다 열리는 시간
+const SILL_HEIGHT := 0.9     # 창턱
+const GLASS_TOP := 2.1
 
 const WALL := Color(0.6, 0.6, 0.6)
 const COVER := Color(0.48, 0.48, 0.48)
 const FLOOR := Color(0.38, 0.38, 0.38)
 const ROOF := Color(0.5, 0.5, 0.5)
+const DOOR := Color(0.85, 0.85, 0.85)  # 벽보다 밝게: 닫힌 문이 뚫린 자리로 보이지 않게
+const GLASS := Color(0.85, 0.85, 0.85, 0.35)
 
 var _mat := ShaderMaterial.new()
 var _layout: Dictionary
 var _rows: int
 var _houses: Array = []      # {rect, near, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open}
 var _wells: Array = []       # 계단실 [평면 Rect2, 건물의 층수]
+var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 층의 블록 묶음, i: 몇 번째 블록, swing: 0 닫힘 ~ 1 열림, sign: '잠김' 이름표나 null}
+var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) -> [블록 묶음, 몇 번째 블록]
 var _holes := {}             # 대상 이름 -> Vector4 (구멍이 서서히 열리고 닫히게)
 
 
-func setup(layout: Dictionary) -> void:
+## doors: 여닫는 문들 (RaidSim.doors). 열렸는지를 매 프레임 읽는다
+func setup(layout: Dictionary, doors := []) -> void:
 	_layout = layout
 	_rows = layout.get("rows", layout.size.y)
 	_mat.shader = preload("res://scenes/raid/cutaway.gdshader")
@@ -36,7 +46,22 @@ func setup(layout: Dictionary) -> void:
 		var layers := []
 		var signs := []  # 계단 이름표: 내가 있는 층 것만 보인다
 		for f in b.floors:
-			layers.append(_layer(_story(b, f)))
+			var boxes := _story(b, f)
+			var fixed := boxes.size()
+			var part := Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size)
+			var here := doors.filter(func(d): return part.has_point(d.cell))
+			boxes.append_array(here.map(func(d): return _leaf(d, 1.0 if d.open else 0.0)))
+			var glass := _glass(part)
+			boxes.append_array(glass.values())
+			layers.append(_layer(boxes))
+			for k in here.size():
+				var sign = null
+				if here[k].key != "":
+					sign = Style.world_sign("잠김", boxes[fixed + k][0].origin + Vector3(0, 1.6, 0))
+					layers[f].add_child(sign)
+				_leaves.append({"door": here[k], "blocks": layers[f].multimesh, "i": fixed + k, "swing": 1.0 if here[k].open else 0.0, "sign": sign})
+			for k in glass.size():
+				_panes[glass.keys()[k]] = [layers[f].multimesh, fixed + here.size() + k]
 			signs.append([])
 			for p in b.stairs:
 				if f < b.floors - 1:
@@ -78,6 +103,13 @@ func update(dt: float, at: Vector2, story: int, show: Dictionary) -> void:
 		for f in h.signs.size():
 			for s in h.signs[f]:
 				s.visible = h.open and f == story
+	for l in _leaves:
+		var goal := 1.0 if l.door.open else 0.0
+		if l.swing != goal:
+			l.swing = move_toward(l.swing, goal, dt / SWING_SEC)
+			l.blocks.set_instance_transform(l.i, _leaf(l.door, l.swing)[0])
+			if l.sign:
+				l.sign.visible = false
 	for k in show.keys() + _holes.keys().filter(func(o): return not show.has(o)):
 		var old: Vector4 = _holes.get(k, Vector4.ZERO)
 		_holes[k] = show.get(k, old)
@@ -88,6 +120,13 @@ func update(dt: float, at: Vector2, story: int, show: Dictionary) -> void:
 	_mat.set_shader_parameter("hole_count", list.size())
 	list.resize(MAX_HOLES)
 	_mat.set_shader_parameter("holes", list)
+
+
+## 창유리 하나가 깨져 사라진다
+func shatter(cell: Vector2i, dir: Vector2i) -> void:
+	var key := Vector3i(cell.x, cell.y, dir.x)
+	_panes[key][0].set_instance_transform(_panes[key][1], Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	_panes.erase(key)
 
 
 ## 지붕이 덮고 있어 안이 보이지 않는 자리인지
@@ -108,15 +147,15 @@ func height(pos: Vector2) -> float:
 	return story * STORY
 
 
-## 건물 한 층의 블록: 벽, 난간, 바닥판, 계단
+## 건물 한 층의 블록: 벽, 난간, 창턱, 바닥판, 계단
 func _story(b: Dictionary, f: int) -> Array:
 	var out := []
 	var base := f * STORY
 	var down := Vector2i(0, f * _rows)
-	for kind in [Grid.WALL, Grid.COVER]:
-		for q in Grid.runs(_layout.walls, _layout.size, Rect2i(b.rect.position + down, b.rect.size), kind):
+	for kind in [[Grid.WALL, STORY, WALL], [Grid.COVER, COVER_HEIGHT, COVER], [Grid.WINDOW, SILL_HEIGHT, WALL]]:
+		for q in Grid.runs(_layout.walls, _layout.size, Rect2i(b.rect.position + down, b.rect.size), kind[0]):
 			q.position -= Vector2(down)
-			out.append(_box(q, base, base + (STORY if kind == Grid.WALL else COVER_HEIGHT), WALL if kind == Grid.WALL else COVER))
+			out.append(_box(q, base, base + kind[1], kind[2]))
 	for y in range(b.rect.position.y, b.rect.end.y):  # 바닥판: 줄마다 계단 구멍에서 끊는다
 		var x: int = b.rect.position.x
 		for k in range(x, b.rect.end.x + 1):
@@ -132,6 +171,33 @@ func _story(b: Dictionary, f: int) -> Array:
 			_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), 0.0, STORY, STORY / 2.0)
 		elif f > 1:
 			_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), base - STORY / 2.0 - 0.2, base, base - STORY / 2.0)
+	return out
+
+
+## 문짝 블록. swing: 0 닫힘 ~ 1 열림. 문이 선 칸의 옆벽 쪽에 경첩을 달아, 열면 그 벽에 붙는다 (옆벽이 없으면 방 안으로 직각)
+func _leaf(d: Dictionary, swing: float) -> Array:
+	var story: int = d.cell.y / _rows
+	var along := Vector2i(absi(d.dir.y), absi(d.dir.x))
+	if Grid.side(_layout.walls, _layout.size, d.cell, along) != Grid.WALL:
+		along = -along
+	var inset := Grid.HALF + DOOR_THICK / 2.0 if Grid.side(_layout.walls, _layout.size, d.cell, along) == Grid.WALL else 0.0
+	var hinge := Vector2(d.cell) + Vector2(0.5, 0.5 - story * _rows) + Vector2(d.dir) * 0.5 + Vector2(along) * (0.5 - inset)
+	var out := -Vector2(along) * cos(swing * PI / 2.0) - Vector2(d.dir) * sin(swing * PI / 2.0)  # 경첩에서 문 끝으로
+	var c := hinge + out * (1.0 - inset) / 2.0
+	return [Transform3D(Basis(Vector3(out.x, 0, out.y) * (1.0 - inset), Vector3(0, DOOR_HEIGHT, 0), Vector3(-out.y, 0, out.x) * DOOR_THICK),
+			Vector3(c.x, story * STORY + DOOR_HEIGHT / 2.0, c.y)), DOOR]
+
+
+## 층 하나(칸 범위 part)의 창유리: Vector3i(칸, LEFT면 -1 UP이면 0) -> 블록
+func _glass(part: Rect2i) -> Dictionary:
+	var out := {}
+	var base := part.position.y / _rows * STORY
+	for y in range(part.position.y, part.end.y + 1):
+		for x in range(part.position.x, part.end.x + 1):
+			for dir in [Vector2i.LEFT, Vector2i.UP]:
+				if Grid.side(_layout.walls, _layout.size, Vector2i(x, y), dir) == Grid.WINDOW:
+					var q := Rect2(x, y % _rows, 0, 1) if dir.x < 0 else Rect2(x, y % _rows, 1, 0)
+					out[Vector3i(x, y, dir.x)] = _box(q.grow_individual(-dir.x * 0.03, -dir.y * 0.03, -dir.x * 0.03, -dir.y * 0.03), base + SILL_HEIGHT, base + GLASS_TOP, GLASS)
 	return out
 
 

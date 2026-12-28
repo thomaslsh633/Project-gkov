@@ -9,6 +9,7 @@ const TRACER_ENEMY := Color(1.0, 0.55, 0.3)    # 적 총알: 주황, 더 짧게
 const FLASH := Color(1.0, 0.85, 0.5)
 const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
+const GLASS := Color(0.8, 0.88, 0.92)          # 창유리 조각
 const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
 const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
 const SMOKE := Color(0.75, 0.75, 0.73)
@@ -31,7 +32,7 @@ const MAX_THROWS := 8
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
 const WAVE_SEC := 0.9      # 소리 파형이 퍼지는 시간
-const WAVE_R := {"walk": 1.2, "step": 1.7, "talk": 2.2, "shot": 4.0}  # 소리마다 파형의 크기(m)
+const WAVE_R := {"walk": 1.2, "step": 1.7, "talk": 2.2, "door": 2.2, "shot": 4.0}  # 소리마다 파형의 크기(m)
 const WAVE_BLUR := 0.1     # 소리로는 거리의 이만큼까지 자리가 빗나가 보인다: 어디쯤인지 짐작만 되게
 const MAX_WAVES := 32
 const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려 셰이더를 미리 컴파일한다
@@ -288,6 +289,9 @@ func consume(events: Array, sim) -> void:
 			"impact":
 				if sim.can_see(e.at):
 					_burst(e.at, e.dir, e.surface)
+			"glass":
+				if sim.can_see(e.at):
+					_burst(e.at, Vector2(e.dir), "glass")
 			"enemy_hit":
 				_splat(e.at, Vector2.ZERO, 0.45)
 			"enemy_died":
@@ -461,6 +465,10 @@ func _burst(at: Vector2, dir: Vector2, surface: String) -> void:
 			p.color = CHIP
 			p.position = place.call(at, HEIGHT)
 			p.direction = Vector3(-dir.x, 0.5, -dir.y)  # 튀어 돌아온다
+		"glass":
+			p.color = GLASS
+			p.position = place.call(at, 1.5)
+			p.direction = Vector3(dir.x, 0.2, dir.y)
 		_:
 			p.color = DUST
 			p.position = place.call(at, 0.1)

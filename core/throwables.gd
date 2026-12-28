@@ -44,6 +44,7 @@ static func update(sim, dt: float) -> void:
 	var live := []
 	for g in sim.throws:
 		var step := minf(float(sim.rules.player.throw_speed) * dt, g.left)
+		sim.break_glass(g.pos, g.pos + g.dir * step, true)
 		g.pos += g.dir * step
 		g.left -= step
 		g.t -= dt
@@ -77,6 +78,12 @@ static func explode(sim, at: Vector2, d: Dictionary) -> void:
 	var mine := _blast(sim, at, sim.player.pos, d)
 	if not mine.is_empty():
 		sim._hit_player(mine, at.direction_to(sim.player.pos))
+	var near := Rect2i(Grid.cell_of(at), Vector2i.ONE).grow(ceili(float(d.radius)))
+	for i in near.get_area():
+		var c := near.position + Vector2i(i % near.size.x, i / near.size.x)
+		for side in [Vector2i.LEFT, Vector2i.UP]:
+			if Grid.side(sim.layout.walls, sim.layout.size, c, side) == Grid.WINDOW and (Vector2(c) + Vector2(0.5, 0.5) + Vector2(side) * 0.5).distance_to(at) <= float(d.radius):
+				sim.shatter(c, side, false)
 	EnemyAI.hear(sim, at)
 
 

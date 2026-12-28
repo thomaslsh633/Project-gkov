@@ -1,5 +1,6 @@
 // 벽·바닥·지붕 재질. 점묘(디더)로 깎아서 뒤를 보여 준다: 반투명과 달리 그리는 순서 문제가 없고, 나중에 3D 모델에 입혀도 그대로 쓴다.
 //  fade  = 층 전체가 사라지는 정도 (지붕 투명화, 위층 숨기기). 노드마다 다르다
+//  색의 알파 = 비치는 정도 (창유리)
 //  holes = 가려지면 안 되는 것들. 카메라와 그 사이에 끼인 부분만 둥글게 깎는다 (벽 컷어웨이)
 shader_type spatial;
 
@@ -22,7 +23,7 @@ float bayer2(vec2 p) {
 }
 
 void fragment() {
-	float cut = fade;
+	float cut = max(fade, 1.0 - COLOR.a);
 	vec3 dir = normalize(world - CAMERA_POSITION_WORLD);
 	for (int i = 0; i < hole_count; i++) {
 		vec3 to = holes[i].xyz - CAMERA_POSITION_WORLD;

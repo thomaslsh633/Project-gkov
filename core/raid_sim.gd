@@ -7,11 +7,11 @@
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
-##   throw|explosion|beep|locked|unlocked, ...}
+##   throw|explosion|beep|locked|unlocked|glass, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
-##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름}
+##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
-##   noise{at, kind: walk|step|talk|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
+##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 transfer()로 칸을 옮긴 뒤 close()한다.
 extends RefCounted
 
@@ -48,7 +48,7 @@ var player := {}
 var enemies: Array = []
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
-var doors: Array = []    # 잠긴 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id), open}
+var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
@@ -103,13 +103,15 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"id": e.id, "pos": _center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
-			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0,
+			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 		})
 	for c in layout.crates:
 		crates.append({"pos": _center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
 	for d in layout.get("doors", []):
-		doors.append({"cell": d.cell, "dir": d.dir, "pos": _center(d.cell) + Vector2(d.dir) * 0.5, "key": d.key, "open": false})
+		doors.append({"cell": d.cell, "dir": d.dir, "pos": _center(d.cell) + Vector2(d.dir) * 0.5, "key": d.key, "open": d.get("open", false)})
+		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
+			astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -148,8 +150,7 @@ func hud() -> Dictionary:
 	var melee: bool = w != null and _melee(w.weapon)
 	var loaded: String = player.ammo.get(player.slot, "")
 	var near_extract := _nearest_extract()
-	var crate := _nearest_crate()
-	var door := _near_door() if crate < 0 else -1
+	var target := _interact_target()
 	var progress := {}  # cancel: 취소 버튼으로 멈출 수 있음 (탈출은 구역에서 나가면 멈춘다)
 	if player.reload_left > 0.0:
 		progress = {"label": "재장전", "ratio": 1.0 - player.reload_left / float(w.weapon.reload_sec), "cancel": true}
@@ -168,9 +169,10 @@ func hud() -> Dictionary:
 		"reserve": _reserve(w.weapon) if w and not melee else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": crate >= 0 or door >= 0,
-		"interact_index": crate,
-		"door": door,
+		"can_interact": target.crate >= 0 or target.door >= 0,
+		"interact_index": target.crate,
+		"door": target.door,
+		"interact_label": "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"can_heal": _pick_heal() != "",
@@ -325,7 +327,7 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	if input.get("throw", false) and p.heal_left <= 0.0:
 		Throwables.launch(self)
 
-	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다.
+	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다. 문은 걸어가면서도 여닫는다
 	var interact: bool = input.get("interact", false)
 	if p.search >= 0:
 		if p.moving or firing or p.heal_left > 0.0 or _nearest_crate() != p.search:
@@ -337,15 +339,16 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	elif p.search == -2:
 		if not interact:
 			p.search = -1  # 버튼을 뗐으니 다시 열 수 있다
-	elif interact and not p.moving and p.heal_left <= 0.0:
-		var i := _nearest_crate()
-		if i >= 0 and crates[i].items != null:
-			_open_crate(i)
-		elif i >= 0:
-			p.search = i
-			p.search_t = 0.0
-		elif _near_door() >= 0:
-			_open_door(_near_door())
+	elif interact and p.heal_left <= 0.0:
+		var target := _interact_target()
+		if target.door >= 0:
+			_use_door(target.door)
+		elif target.crate >= 0 and not p.moving:
+			if crates[target.crate].items != null:
+				_open_crate(target.crate)
+			else:
+				p.search = target.crate
+				p.search_t = 0.0
 
 
 ## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
@@ -477,27 +480,91 @@ func _open_crate(i: int) -> void:
 	events.append({"type": "opened", "index": i})
 
 
-## 손이 닿는 잠긴 문의 번호 (-1 없음)
+## 상호작용 버튼이 쓸 것 하나 {crate, door} (번호, -1 없음): 상자와 문 가운데 가까운 쪽. 움직이는 동안에는 수색을 못 하니 문부터
+func _interact_target() -> Dictionary:
+	var crate := _nearest_crate()
+	var door := _near_door()
+	if crate >= 0 and door >= 0:
+		if player.moving or doors[door].pos.distance_to(player.pos) < crates[crate].pos.distance_to(player.pos):
+			crate = -1
+		else:
+			door = -1
+	return {"crate": crate, "door": door}
+
+
+## 손이 닿는 가장 가까운 문의 번호 (-1 없음). 누가 문간에 서 있는 열린 문은 닫을 수 없으니 뺀다
 func _near_door() -> int:
+	var best := -1
+	var best_d := float(rules.interact_range)
 	for i in doors.size():
-		if not doors[i].open and doors[i].pos.distance_to(player.pos) <= float(rules.interact_range):
-			return i
-	return -1
+		var d: Dictionary = doors[i]
+		var gap: float = d.pos.distance_to(player.pos)
+		if gap > best_d or (d.open and _in_doorway(d)):
+			continue
+		var side := signf((player.pos - d.pos).dot(Vector2(d.dir)))
+		if Grid.line_of_sight(layout.walls, layout.size, player.pos, d.pos + Vector2(d.dir) * side * 0.3):  # 문 바로 앞까지 트여 있어야 한다
+			best = i
+			best_d = gap
+	return best
 
 
-## 잠긴 문: 맞는 열쇠를 하나 쓰고 연다. 없으면 무엇이 필요한지 알린다
-func _open_door(i: int) -> void:
+func _in_doorway(d: Dictionary) -> bool:
+	for a in [player] + enemies:
+		var body: float = float(rules.player.radius) if is_same(a, player) else ENEMY_RADIUS
+		var off: Vector2 = (a.pos - d.pos).abs()
+		if d.dir.x == 0:
+			off = Vector2(off.y, off.x)
+		if a.hp > 0.0 and off.x < body + Grid.HALF and off.y < 0.5 + body:
+			return true
+	return false
+
+
+## 문을 여닫는다. 잠겨 있으면 맞는 열쇠를 하나 쓰고 열고, 열쇠가 없으면 무엇이 필요한지 알린다
+func _use_door(i: int) -> void:
 	var d: Dictionary = doors[i]
-	var name: String = db.items[d.key].name
-	player.search = -2  # 버튼을 뗄 때까지 다시 시도하지 않는다
-	if Inventory.count(loadout.backpack + loadout.pouch, d.key) == 0:
-		events.append({"type": "locked", "name": name})
-		return
-	_remove_carried(d.key, 1)
-	d.open = true
-	Grid.put_side(layout.walls, layout.size, d.cell, d.dir, Grid.OPEN)
-	astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
-	events.append({"type": "unlocked", "name": name})
+	player.search = -2  # 버튼을 뗄 때까지 다시 여닫지 않는다
+	if d.key != "":
+		var name: String = db.items[d.key].name
+		if Inventory.count(loadout.backpack + loadout.pouch, d.key) == 0:
+			events.append({"type": "locked", "name": name})
+			return
+		_remove_carried(d.key, 1)
+		d.key = ""
+		astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
+		events.append({"type": "unlocked", "name": name})
+	set_door(d, not d.open)
+	EnemyAI.hear(self, d.pos, float(rules.player.step_noise_range))
+
+
+func set_door(d: Dictionary, open: bool) -> void:
+	d.open = open
+	Grid.put_side(layout.walls, layout.size, d.cell, d.dir, Grid.OPEN if open else Grid.DOOR)
+
+
+## 칸 c의 way 쪽 경계에 선 문
+func door_at(c: Vector2i, way: Vector2i) -> Dictionary:
+	for d in doors:
+		if d.pos.is_equal_approx(_center(c) + Vector2(way) * 0.5):
+			return d
+	return {}
+
+
+## a에서 b로 지나간 것(총알, 던진 물건, 근접 공격)이 창유리를 깬다. 지나간 창이 있으면 true
+func break_glass(a: Vector2, b: Vector2, mine: bool) -> bool:
+	var through := Grid.windows(layout.walls, layout.size, a, b)
+	for w in through:
+		if Grid.side(layout.walls, layout.size, w[0], w[1]) == Grid.WINDOW:
+			shatter(w[0], w[1], mine)
+	return not through.is_empty()
+
+
+## 창유리 하나를 깬다. 내가 깬 소리는 총소리만큼 크다 (소음기를 달아도 들킨다)
+func shatter(cell: Vector2i, dir: Vector2i, mine: bool) -> void:
+	Grid.put_side(layout.walls, layout.size, cell, dir, Grid.SILL)
+	var at := _center(cell) + Vector2(dir) * 0.5
+	events.append({"type": "glass", "cell": cell, "dir": dir, "at": at})
+	if mine:
+		EnemyAI.hear(self, at)
 
 
 ## 창에서 칸 하나를 누름: 전리품 -> 배낭(가득이면 주머니), 배낭 -> 열린 상자(없으면 주머니), 주머니 -> 배낭
@@ -639,8 +706,12 @@ func _update_bullets(dt: float) -> void:
 			_hit_player(b.w, b.dir)
 		elif t.hit >= 0:
 			_hit_enemy(t.hit, b.w)
+		var stop: Vector2 = b.pos + b.dir * t.dist
+		var through := break_glass(b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
-			events.append({"type": "impact", "at": b.pos + b.dir * t.dist, "dir": b.dir, "surface": "wall" if t.hit == -2 else "body"})
+			# shortcut: 위층 창밖은 허공이라 총알이 창에서 사라진다. 층 사이로 보고 쏘게 되면 여기서 아래층으로 넘긴다
+			if t.hit != -2 or not through or floor_of(b.pos) == 0:
+				events.append({"type": "impact", "at": stop, "dir": b.dir, "surface": "wall" if t.hit == -2 else "body"})
 			continue
 		b.pos += b.dir * step
 		b.left -= step
@@ -660,6 +731,7 @@ func _swing(ws: Dictionary) -> void:
 				and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ws.arc_deg)) / 2.0 \
 				and Grid.line_of_sight(layout.walls, layout.size, player.pos, enemies[i].pos):
 			_hit_enemy(i, ws)
+	break_glass(player.pos, player.pos + player.facing * (Grid.ray(layout.walls, layout.size, player.pos, player.facing, _reach(ws)) + 0.02), true)
 	EnemyAI.hear(self, player.pos, float(rules.player.step_noise_range))
 
 

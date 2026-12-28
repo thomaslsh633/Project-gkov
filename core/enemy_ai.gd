@@ -11,6 +11,7 @@ const REPATH_SEC := 0.5
 const NEAR_SENSE := 2.0  # 이 안은 등 뒤라도 알아챈다
 const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
 const STRIDE := 2.0      # 이만큼(m) 갈 때마다 발소리가 난다
+const DOOR_SEC := 0.4    # 닫힌 문 앞에서 멈춰 문을 여는 시간
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
@@ -139,6 +140,16 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	var to: Vector2 = sim.flat(e.path[0]) - sim.flat(e.pos)  # 계단 한가운데에서는 다음 점이 다른 층이다
 	if to.length() < 0.1:
 		e.path.pop_front()
+		return
+	var here := Grid.cell_of(e.pos)
+	var way := Grid.cell_of(e.path[0]) - here
+	if way.length_squared() == 1 and Grid.side(sim.layout.walls, sim.layout.size, here, way) == Grid.DOOR:
+		e.facing = Vector2(way)
+		e.door_t += dt
+		if e.door_t >= DOOR_SEC:
+			e.door_t = 0.0
+			sim.set_door(sim.door_at(here, way), true)
+			sim.noise(e, "door")
 		return
 	var was: Vector2 = sim.flat(e.pos)
 	sim.step(e, to.limit_length(speed * dt), RADIUS)

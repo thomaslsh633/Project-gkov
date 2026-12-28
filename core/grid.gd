@@ -7,8 +7,10 @@ const OPEN := 0
 const WALL := 1    # 이동·시야·총알을 모두 막는다
 const COVER := 2   # 낮은 엄폐물·난간: 이동과 총알을 막고 시야는 통과한다
 const GRASS := 3   # 풀 (칸에만): 아무것도 막지 않는다 (안에 가만히 있으면 숨는다)
-const DOOR := 4    # 잠긴 문 (경계에만): 열기 전에는 벽과 같다
+const DOOR := 4    # 닫힌 문 (경계에만): 벽과 같다. 열면 OPEN이 된다
 const STEP := 5    # 층계참 한가운데 (경계에만): 동쪽으로 넘으면 위층, 서쪽으로 넘으면 아래층. 건너편은 다른 층이라 보이지 않는다
+const WINDOW := 6  # 유리 있는 창 (경계에만): 이동만 막고 시야와 총알은 지나간다. 총알이 지나가면 SILL이 된다
+const SILL := 7    # 유리가 깨진 창 (경계에만)
 const OVER_COVER := 1.6  # 쏜 사람에게서 이 거리(m) 안의 엄폐물은 넘겨 쏜다
 const HALF := 0.12       # 경계에 선 벽 두께의 절반 (m)
 
@@ -184,7 +186,7 @@ static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vect
 				i -= size.x
 				if y < 0:
 					return t
-		if edge != OPEN and (edge != COVER or t >= cover_from):
+		if edge != OPEN and edge < WINDOW and (edge != COVER or t >= cover_from):
 			return maxf(0.0, t - skin)
 		var kind := walls[i] & 3
 		if kind == WALL or (kind == COVER and t >= cover_from):
@@ -195,6 +197,21 @@ static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vect
 static func line_of_sight(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2, cover_from := INF) -> bool:
 	var d := a.distance_to(b)
 	return d < 0.001 or ray(walls, size, a, (b - a) / d, d, cover_from) >= d - 0.01
+
+
+## 선분 a→b가 넘는 창들(유리가 있든 없든)의 경계 [[칸, LEFT나 UP]]. 벽은 따지지 않는다
+static func windows(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2) -> Array:
+	var out := []
+	for axis in [0, 1]:
+		if a[axis] == b[axis]:
+			continue
+		for line in range(ceili(minf(a[axis], b[axis])), floori(maxf(a[axis], b[axis])) + 1):
+			var p := a.lerp(b, (line - a[axis]) / (b[axis] - a[axis]))
+			var c := Vector2i(line, floori(p.y)) if axis == 0 else Vector2i(floori(p.x), line)
+			var dir := Vector2i.LEFT if axis == 0 else Vector2i.UP
+			if side(walls, size, c, dir) >= WINDOW:
+				out.append([c, dir])
+	return out
 
 
 ## 광선이 원(중심 c, 반지름 r)에 처음 닿는 거리. 안 닿으면 -1.

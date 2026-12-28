@@ -491,6 +491,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.heal.enabled = s.can_heal
 	_pads.heal.text = s.heal_label if s.can_heal else "치료"
 	_pads.interact.enabled = s.can_interact
+	_pads.interact.text = "상호작용" if s.interact_label == "" else s.interact_label
 	_pads.roll.enabled = s.can_roll
 	_pads["throw"].visible = s.throw_label != ""
 	_pads["throw"].text = s.throw_label

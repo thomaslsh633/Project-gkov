@@ -48,7 +48,6 @@ var _blocks: RaidBlocks  # 벽·엄폐물·건물
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
 var _opts := {}                  # 전역 설정 (start 참고)
-var _doors: Array = []           # sim.doors와 같은 순서
 var _throw_mark: MeshInstance3D  # 던질 자리와 범위
 var _lamp: SpotLight3D           # 손전등
 var _shake_t := 0.0
@@ -122,6 +121,8 @@ func _physics_process(dt: float) -> void:
 				if e.at.distance_to(sim.player.pos) < e.radius * 3.0:
 					_shake()
 					_buzz(60)
+			"glass":
+				_blocks.shatter(e.cell, e.dir)
 			"shot":
 				if e.by == -1 and _buzz_t <= 0.0:
 					_buzz(15)
@@ -175,8 +176,6 @@ func _process(dt: float) -> void:
 			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
 			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
-	for k in _doors.size():
-		_doors[k].visible = not sim.doors[k].open
 	_lamp.visible = sim.lit() and not _opts.get("fx_low", false)
 	var spot := Throwables.spot(sim) if hud.throwing() else {}
 	for g in sim.throws:  # 던진 수류탄은 터질 때까지 범위를 보여 준다 (물러설 수 있게)
@@ -188,7 +187,7 @@ func _process(dt: float) -> void:
 		_throw_mark.scale = Vector3(spot.radius, 1.0, spot.radius)
 	var i: int = _state.get("interact_index", -1)
 	if _state.get("door", -1) >= 0:
-		hud.show_ring(_cam.unproject_position(_doors[_state.door].position), -1.0)
+		hud.show_ring(_cam.unproject_position(_at(sim.doors[_state.door].pos, 1.0)), -1.0)
 	elif i >= 0 and i < sim.crates.size():
 		var c: Dictionary = sim.crates[i]
 		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
@@ -326,15 +325,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 
 	_blocks = RaidBlocks.new()
 	add_child(_blocks)
-	_blocks.setup(L)
+	_blocks.setup(L, sim.doors)
 	_grass()
-	var door := BoxMesh.new()
-	door.size = Vector3(1, RaidBlocks.STORY - 0.1, Grid.HALF * 1.5)
-	for d in sim.doors:
-		var mi := _add_mesh(door, _mat(Color(0.3, 0.3, 0.3)), Vector3(d.pos.x, door.size.y / 2.0, d.pos.y))
-		mi.rotation.y = 0.0 if d.dir.x == 0 else PI / 2.0
-		mi.add_child(Style.world_sign("잠김", Vector3(0, 1.6, 0)))
-		_doors.append(mi)
 
 	var zone := CylinderMesh.new()
 	zone.top_radius = float(db.rules.extract_radius)

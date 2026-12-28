@@ -33,7 +33,7 @@ const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_visi
 const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
 	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
 const VISION_KEYS := ["range", "deg", "near_radius", "grass_mult"]
-const NOISE_KEYS := ["walk", "step", "talk", "shot"]  # 적이 내는 소리 (RaidSim.noise)
+const NOISE_KEYS := ["walk", "step", "talk", "door", "shot"]  # 적이 내는 소리 (RaidSim.noise)
 ## 종류마다 더 있어야 하는 필드
 const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure": ["sec"]}
 const CONDITION_KEYS := ["vision", "enemy_vision", "enemy_hearing", "light"]

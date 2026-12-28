@@ -736,6 +736,8 @@ func test_raid_sim() -> void:
 	_test_thin_walls_021()
 	_test_buildings()
 	_test_noise_022()
+	_test_doors_023()
+	_test_windows_023()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1401,7 +1403,7 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0}
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -1749,9 +1751,10 @@ func _test_tiles_017() -> void:
 		rng.seed = seed
 		var m := MapGen.generate(db.maps.factory, rng)
 		var good: Array = m.crates.filter(func(c): return c.table == "crate_vault")
-		check(m.doors.size() == 1 and good.size() == 2 and Grid.side(m.walls, m.size, m.doors[0].cell, m.doors[0].dir) == Grid.DOOR, "시드 %d: 잠긴 방" % seed)
+		var locked: Array = m.doors.filter(func(d): return d.key != "")
+		check(locked.size() == 1 and good.size() == 2 and Grid.side(m.walls, m.size, locked[0].cell, locked[0].dir) == Grid.DOOR, "시드 %d: 잠긴 방" % seed)
 		var closed: Dictionary = m.duplicate(true)
-		Grid.put_side(closed.walls, m.size, m.doors[0].cell, m.doors[0].dir, Grid.WALL)
+		Grid.put_side(closed.walls, m.size, locked[0].cell, locked[0].dir, Grid.WALL)
 		closed.crates = good
 		check(not MapGen._all_reachable(closed), "시드 %d: 문을 열어야만 들어감" % seed)
 		var kinds := [0, 0, 0, 0]
@@ -2170,6 +2173,232 @@ func _test_noise_022() -> void:
 		fx._process(0.1)
 	check(fx._wave_list.is_empty() and fx._waves.multimesh.visible_instance_count == 0, "다 퍼지면 사라짐")
 	fx.free()
+
+
+## x = 10에 세로 벽이 선 방. (10, 10)의 왼쪽 경계만 kind
+func _split_layout(kind: int, key := "") -> Dictionary:
+	var L := _room_layout(30, 20)
+	for y in 20:
+		Grid.put_side(L.walls, L.size, Vector2i(10, y), Vector2i.LEFT, kind if y == 10 else Grid.WALL)
+	if kind == Grid.DOOR:
+		L.doors = [{"cell": Vector2i(10, 10), "dir": Vector2i.LEFT, "key": key, "open": false}]
+	return L
+
+
+## 0.23 여닫는 방문
+func _test_doors_023() -> void:
+	var dt := 1.0 / 30.0
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.DOOR))
+	var d: Dictionary = sim.doors[0]
+	sim.player.pos = Vector2(9.4, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	check(sim.hud().interact_label == "열기" and not sim.can_see(Vector2(14.5, 10.5)), "닫힌 문 앞: '열기', 너머는 안 보임")
+	_run(sim, 0.5, {"move": Vector2.RIGHT})
+	check(sim.player.pos.x < 10.0, "닫힌 문은 몸을 막음")
+	sim.tick(dt, {"interact": true, "move": Vector2.RIGHT})
+	check(d.open and sim.can_see(Vector2(14.5, 10.5)), "걸어가면서도 열리고 너머가 보임")
+	sim.tick(dt, {"interact": true})
+	check(d.open, "누르고 있어도 한 번만")
+	sim.tick(dt, {})
+	check(sim.hud().interact_label == "닫기", "열린 문 앞: '닫기'")
+	sim.tick(dt, {"interact": true})
+	check(not d.open and Grid.side(sim.layout.walls, sim.layout.size, Vector2i(10, 10), Vector2i.LEFT) == Grid.DOOR, "다시 누르면 닫힘")
+	sim.set_door(d, true)
+	sim.player.pos = Vector2(10.2, 10.5)
+	check(sim.hud().door == -1, "내가 문간에 서 있으면 못 닫음")
+	sim.player.pos = Vector2(9.0, 10.5)
+	sim.enemies = [_idle_enemy(Vector2(10.2, 10.6), Vector2.RIGHT)]
+	check(sim.hud().door == -1, "적이 문간에 있어도 못 닫음")
+	sim.enemies[0].hp = 0.0
+	check(sim.hud().door == 0, "시체는 문을 막지 않음")
+	sim.set_door(d, false)
+	Grid.put_side(sim.layout.walls, sim.layout.size, Vector2i(9, 11), Vector2i.UP, Grid.WALL)
+	sim.player.pos = Vector2(9.5, 11.45)
+	check(sim.player.pos.distance_to(d.pos) < float(db.rules.interact_range) and sim.hud().door == -1, "옆방에서는 벽 너머 문에 손이 안 닿음")
+
+	# 상자와 문이 함께 닿으면 가까운 쪽
+	var L := _split_layout(Grid.DOOR)
+	L.crates = [{"cell": Vector2i(8, 10), "table": "crate_common"}]
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(8.8, 10.5)
+	check(sim.hud().interact_index == 0 and sim.hud().door == -1, "상자가 가까우면 상자")
+	sim.player.pos = Vector2(9.5, 10.5)
+	check(sim.hud().interact_index == -1 and sim.hud().door == 0, "문이 가까우면 문")
+
+	# 적: 문소리(6m)를 듣고 와서, 닫힌 문 앞에서 잠깐 멈췄다 열고 들어온다. 여는 소리는 파형으로 들린다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.DOOR))
+	sim.player.pos = Vector2(5.5, 3.5)
+	sim.enemies = [_idle_enemy(Vector2(15.5, 10.5), Vector2.RIGHT), _idle_enemy(Vector2(18.5, 10.5), Vector2.RIGHT)]
+	sim._use_door(0)
+	sim._use_door(0)
+	check(sim.enemies[0].state == "search" and sim.enemies[1].state == "patrol" and not sim.doors[0].open, "문소리는 6m까지 들림")
+	EnemyAI._investigate(sim, sim.enemies[0], Vector2(5.5, 10.5))
+	var waited := 0.0
+	var heard := false
+	for i in 150:
+		sim.tick(dt, {})
+		heard = heard or sim.events.any(func(e): return e.type == "noise" and e.kind == "door")
+		if not sim.doors[0].open and sim.enemies[0].door_t > 0.0:
+			waited += dt
+	check(sim.doors[0].open and heard and waited >= EnemyAI.DOOR_SEC - dt * 2 and sim.enemies[0].pos.x < 9.5, "적이 문 앞에서 %.1f초 멈췄다 열고 들어옴" % waited)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.DOOR, "key_office"))
+	sim.player.pos = Vector2(2.5, 2.5)
+	sim.enemies = [_idle_enemy(Vector2(13.5, 10.5), Vector2.RIGHT)]
+	EnemyAI._investigate(sim, sim.enemies[0], Vector2(5.5, 10.5))
+	_run(sim, 4.0)
+	check(not sim.doors[0].open and sim.enemies[0].pos.x > 10.0, "적은 잠긴 문을 못 엶")
+
+	# 생성 지도: 문의 상태와 경계가 맞고, 방마다 문이 있고, 문 앞뒤에는 상자가 없다
+	var wrong := 0
+	var blocked := 0
+	var few := 999
+	var ajar := 0
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		for o in m.doors:
+			wrong += 0 if Grid.side(m.walls, m.size, o.cell, o.dir) == (Grid.OPEN if o.open else Grid.DOOR) else 1
+			blocked += m.crates.filter(func(c): return c.cell in [o.cell, o.cell + o.dir]).size()
+			ajar += 1 if o.open else 0
+		few = mini(few, m.doors.size())
+	check(wrong == 0 and blocked == 0, "문의 상태와 벽 격자가 일치, 문 앞뒤에 상자 없음")
+	check(few >= 25 and ajar > 0, "지도마다 문 %d개 이상, 일부는 열린 채로" % few)
+
+	# 화면: 문짝은 서서히 돌고, 닫히면 문 자리를 막고 열리면 방 안쪽으로 직각. '잠김' 이름표는 열면 사라진다
+	var T := _tower_layout()
+	Grid.put_side(T.walls, T.size, Vector2i(12, 24 + 10), Vector2i.LEFT, Grid.DOOR)
+	Grid.put_side(T.walls, T.size, Vector2i(12, 24 + 10), Vector2i.DOWN, Grid.WALL)
+	T.doors = [{"cell": Vector2i(12, 24 + 10), "dir": Vector2i.LEFT, "key": "key_office", "open": false}]
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	var blocks := RaidBlocks.new()
+	blocks.setup(sim.layout, sim.doors)
+	var leaf: Dictionary = blocks._leaves[0]
+	var shape := func() -> AABB: return blocks._leaf(leaf.door, leaf.swing)[0] * AABB(Vector3.ONE * -0.5, Vector3.ONE)
+	var box: AABB = shape.call()
+	check(absf(box.get_center().x - 12.0) < 0.01 and box.size.z > 0.8 and box.position.z >= 10.0 and box.end.z <= 11.0 and is_equal_approx(box.position.y, RaidBlocks.STORY), "닫힌 문짝은 2층 문 자리를 막음")
+	check(leaf.sign != null and leaf.sign.visible, "잠긴 문에는 이름표")
+	sim.loadout.pouch = [Inventory.new_stack(db.items, "key_office", 1)]
+	sim._use_door(0)
+	blocks.update(RaidBlocks.SWING_SEC / 2.0, Vector2(12, 10), 1, {})
+	check(leaf.swing > 0.3 and leaf.swing < 0.7 and not leaf.sign.visible, "문짝은 서서히 열림")
+	blocks.update(1.0, Vector2(12, 10), 1, {})
+	box = shape.call()
+	check(leaf.swing == 1.0 and box.position.x > 11.9 and box.end.x > 12.8 and box.get_center().z > 10.8, "열린 문짝은 방 안쪽 옆벽에 붙음")
+	blocks.free()
+
+
+## 0.23 창문: 이동만 막고 시야와 총알은 지나간다. 총알이 지나가면 유리가 깨진다
+func _test_windows_023() -> void:
+	var dt := 1.0 / 30.0
+	var glass := func(s) -> int: return s.events.filter(func(e): return e.type == "glass").size()
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+	var pane := func(s) -> int: return Grid.side(s.layout.walls, s.layout.size, Vector2i(10, 10), Vector2i.LEFT)
+	sim.player.pos = Vector2(8.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.RIGHT)]
+	sim.enemies[0].id = "target_dummy"
+	check(sim.can_see(Vector2(14.5, 10.5)) and not sim.can_see(Vector2(14.5, 13.5)), "창 너머만 보임")
+	var hurt := false
+	var broke := 0
+	for i in 40:
+		sim.tick(dt, {"aim": Vector2.RIGHT, "fire": true})
+		broke += glass.call(sim)
+		hurt = hurt or sim.enemies[0].hp < 80.0
+	check(hurt and broke == 1 and pane.call(sim) == Grid.SILL, "총알이 유리를 한 번 깨고 너머의 적을 맞힘")
+	_run(sim, 1.0, {"move": Vector2.RIGHT})
+	check(sim.player.pos.x < 10.0, "깨진 창도 걸어서는 못 넘음")
+	check(Grid.walk(sim.layout.walls, sim.layout.size, sim.rows, Vector2i(9, 10), Vector2i.RIGHT, true) == Vector2i(9, 10) \
+			and not sim.astar.are_points_connected(sim.point_id(Vector2i(9, 10)), sim.point_id(Vector2i(10, 10))), "창은 길이 아님")
+
+	# 적도 창 너머로 보고 쏜다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+	sim.player.pos = Vector2(8.5, 10.5)
+	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.LEFT), _idle_enemy(Vector2(12.5, 4.5), Vector2.UP)]
+	broke = 0
+	for i in 45:
+		sim.tick(dt, {})
+		broke += glass.call(sim)
+	check(sim.player.hp < 100.0 and broke == 1, "적이 창 너머로 쏘면 유리가 깨지고 맞음")
+	check(sim.enemies[1].state == "patrol", "적이 깬 유리에는 다른 적이 몰려오지 않음")
+	sim.shatter(Vector2i(10, 10), Vector2i.LEFT, true)
+	check(sim.enemies[1].state == "search", "내가 깬 유리 소리는 듣고 찾으러 옴")
+
+	# 투척·근접·폭발
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+	sim.player.pos = Vector2(6.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim.loadout.pouch = [Inventory.new_stack(db.items, "throw_smoke", 1)]
+	sim.tick(dt, {"throw": true})
+	_run(sim, 0.9)
+	check(sim.throws.size() + sim.smokes.size() == 1 and (sim.throws + sim.smokes)[0].pos.x > 12.0 and pane.call(sim) == Grid.SILL, "던진 물건은 유리를 깨고 넘어감")
+	var blast := float(db.items.throw_frag["throw"].radius)
+	for off in [Vector2(1, 0), Vector2(blast, blast) * 0.9]:  # 반경 안, 반경 바로 바깥
+		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+		sim.player.pos = Vector2(2.5, 2.5)
+		Throwables.explode(sim, Vector2(10.0, 10.5) + off, db.items.throw_frag["throw"])
+		var near: bool = off.length() < blast
+		check(pane.call(sim) == (Grid.SILL if near else Grid.WINDOW) and glass.call(sim) == (1 if near else 0), "%.1fm 폭발에 유리가 %s" % [off.length(), "깨짐" if near else "멀쩡함"])
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+	sim.player.pos = Vector2(9.4, 10.5)
+	sim.player.facing = Vector2.RIGHT
+	sim._swing(db.items.melee_pipe.weapon)
+	check(pane.call(sim) == Grid.SILL, "근접 공격으로도 깨짐")
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
+	sim.player.pos = Vector2(9.4, 8.5)
+	sim._shoot(sim.player.pos, Vector2.RIGHT, sim._gun("primary"), 0.0, -1)
+	sim.tick(dt, {})
+	check(pane.call(sim) == Grid.WINDOW and sim.events.any(func(e): return e.type == "impact" and e.surface == "wall"), "옆 벽에 맞은 총알은 창을 안 깸")
+
+	# 위층: 창밖은 허공이라 총알은 유리만 깨고 사라진다
+	var T := _tower_layout()
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	sim.player.pos = Vector2(12.5, 24 + 11.5)
+	sim._shoot(sim.player.pos, Vector2.RIGHT, sim._gun("primary"), 0.0, -1)
+	broke = 0
+	var sparks := 0
+	for i in 20:
+		sim.tick(dt, {})
+		broke += glass.call(sim)
+		sparks += sim.events.filter(func(e): return e.type == "impact").size()
+	check(broke == 1 and sparks == 0 and sim.bullets.is_empty(), "위층 창밖으로 쏜 총알은 유리만 깨고 사라짐")
+
+	# 생성 지도: 창은 건물 바깥벽에만, 잠긴 방에는 없고, 다른 건물에는 층마다 있다
+	var inside := 0
+	var vault := 0
+	var least := 999
+	for seed in 12:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var m := MapGen.generate(db.maps.factory, rng)
+		for b in m.buildings:
+			for f in b.floors:
+				var part := Rect2i(b.rect.position + Vector2i(0, m.rows * f), b.rect.size)
+				var n := 0
+				for i in part.get_area():
+					var c := part.position + Vector2i(i % part.size.x, i / part.size.x)
+					for dir in MapGen.SIDES:
+						if Grid.side(m.walls, m.size, c, dir) == Grid.WINDOW:
+							n += 1
+							inside += 1 if part.has_point(c + dir) else 0
+				if b.kind == "vault":
+					vault += n
+				else:
+					least = mini(least, n)
+	check(inside == 0 and vault == 0 and least >= 2, "창은 바깥벽에만, 층마다 %d칸 이상, 잠긴 방에는 없음" % least)
+
+	# 화면: 유리는 칸마다 한 장, 깨지면 그 장만 사라진다
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 12), Vector2i.RIGHT, Grid.WINDOW)
+	var blocks := RaidBlocks.new()
+	blocks.setup(sim.layout, sim.doors)
+	check(blocks._panes.size() == 2, "창 한 칸에 유리 한 장")
+	sim.shatter(Vector2i(15, 24 + 11), Vector2i.LEFT, false)
+	blocks.shatter(sim.events[-1].cell, sim.events[-1].dir)
+	check(blocks._panes.keys() == [Vector3i(15, 24 + 12, -1)], "깨진 장만 사라짐")
+	blocks.free()
 
 
 ## 건물 하나(3층)만 있는 고정 지도. 위층은 격자에서 rows줄씩 아래. 계단실은 (6, 5)부터 가로 4 × 세로 5칸
