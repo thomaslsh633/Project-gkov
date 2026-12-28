@@ -17,7 +17,6 @@ const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Hideout = preload("res://scenes/hideout/hideout.gd")
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
-const TouchControls = preload("res://scenes/ui/touch_controls.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
@@ -27,6 +26,7 @@ const SaveStore = preload("res://systems/save_store.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
+const TouchControls = preload("res://scenes/ui/touch_controls.gd")
 const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
@@ -64,8 +64,10 @@ func _initialize() -> void:
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
+		_test_settings_018()
 		await test_stash_scroll()
 		await test_hud_layout()
+		await test_controls_editor()
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -95,9 +97,33 @@ func test_stash_scroll() -> void:
 	check(h._scrolls[0].scroll_vertical == 200, "창고 스크롤 유지: %d" % h._scrolls[0].scroll_vertical)
 	h.open_page("gear")
 	check(h._scrolls.all(func(x): return x.scroll_vertical == 0), "다른 탭은 맨 위부터")
+	for dy in [-4.0, -120.0]:
+		await process_frame
+		h.sel = {}
+		var stash: ScrollContainer = h._scrolls[-1]
+		_swipe(stash.find_children("*", "BaseButton", true, false)[8].get_global_rect().get_center(), dy)
+		if dy == -4.0:
+			check(h.sel.get("src") == "stash", "창고 칸을 누르면(손 떨림 4px) 고르기: %s" % h.sel)
+		else:
+			check(h.sel.is_empty() and stash.scroll_vertical > 50, "창고 칸 위에서 끌면 스크롤만: %d" % stash.scroll_vertical)
 	h.free()
 	g.free()
 	GameState.delete_slot(SAVE)
+
+
+## 손가락으로 누른 채 세로로 dy만큼 끌고 뗀다 (기기와 같은 터치 이벤트)
+func _swipe(at: Vector2, dy: float) -> void:
+	var to_window := root.get_final_transform()
+	for step in [[0.0, true], [dy, null], [dy, false]]:
+		var ev = InputEventScreenDrag.new() if step[1] == null else InputEventScreenTouch.new()
+		ev.position = to_window * (at + Vector2(0, step[0]))
+		if step[1] == null:
+			ev.relative = to_window.basis_xform(Vector2(0, dy))
+			ev.screen_relative = ev.relative
+		else:
+			ev.pressed = step[1]
+		Input.parse_input_event(ev)
+		Input.flush_buffered_events()
 
 
 ## 버튼 크기·왼손 모드마다 버튼이 화면 안에 있고 서로, 진행 막대, 탈출 표시와 겹치지 않는다
@@ -106,15 +132,18 @@ func test_hud_layout() -> void:
 		for scale in GameState.BUTTON_SCALES:
 			var hud := RaidHud.new()
 			hud.db = db
-			hud.left_hand = left
-			hud.button_scale = scale
+			hud.settings = {"left_hand": left, "button_scale": scale}
 			root.add_child(hud)
 			await process_frame
 			var view: Rect2 = hud._root.get_viewport_rect()
 			var bar: Rect2 = hud._progress.get_parent().get_global_rect()
 			var exit_mark: Rect2 = hud.fx.exit_area.grow(10)  # 꺾쇠는 구역 밖으로 10px 나온다
 			var bad := ["진행 막대-탈출 표시"] if exit_mark.intersects(bar) else []
-			var pads: Dictionary = hud._pads
+			var pads: Dictionary = hud._pads.duplicate()
+			for id in ["fire2", "swap", "bag"]:  # 처음에는 꺼져 있는 키
+				if view.intersects(pads[id].get_global_rect()):
+					bad.append(id)
+				pads.erase(id)
 			for a in pads:
 				var r: Rect2 = pads[a].get_global_rect()
 				if not view.encloses(r) or r.intersects(bar) or r.intersects(exit_mark):
@@ -124,6 +153,145 @@ func test_hud_layout() -> void:
 						bad.append("%s-%s" % [a, b])
 			check(view.size == Vector2(1280, 720) and bad.is_empty(), "버튼 배치 (왼손 %s, %d%%): %s" % [left, scale * 100, bad])
 			hud.free()
+
+
+## 조작키 편집: 끌기·크기·삭제·추가·되돌리기가 저장되고 레이드 HUD에 그대로 나온다
+func test_controls_editor() -> void:
+	var path := "user://test_controls_019.json"
+	GameState.delete_slot(path)
+	var g := GameState.new()
+	g.load_settings(db, path)
+	var t := Title.new()
+	root.add_child(t)
+	t.bind(g, db, 3)
+	t._settings()
+	check(["화면 · 조작", "난이도", "조작키"].all(func(x): return _find_button(t, x) != null) and _find_button(t, "진동") == null, "설정: 큰 분류 세 개만")
+	await process_frame
+	var list: ScrollContainer = t._overlay.find_children("*", "ScrollContainer", true, false)[0]
+	_swipe(_find_button(t, "난이도").get_global_rect().get_center(), -100)
+	check(list.scroll_vertical > 30 and _find_button(t, "직접 설정") == null, "큰 분류: 버튼 위에서 끌면 스크롤만: %d" % list.scroll_vertical)
+	_find_button(t, "조작키").pressed.emit()
+	var e = t._overlay
+	await process_frame
+	check(e.get_viewport_rect().size == Vector2(1280, 720) and e._keys.size() == 9, "편집기: 처음에는 기본 키 9개")
+
+	# 끌어 옮기기: 살짝 떨린 것은 옮기지 않고, 화면 밖으로 끌면 끝에서 멈춘다
+	var roll: Vector2 = e._keys.roll.at
+	_drag(e, roll, roll + Vector2(4, 3))
+	check(e.selected == "roll" and g.settings.controls.is_empty(), "편집기: 누르기만 하면 고르기")
+	_drag(e, roll + Vector2(5, 5), Vector2(505, 305))
+	check(e._keys.roll.at.is_equal_approx(Vector2(500, 300)) and g.settings.controls.has("roll"), "편집기: 끌어 옮기고 저장: %s" % e._keys.roll.at)
+	_drag(e, e._keys.heal.at, Vector2(3000, -500))
+	check(e._keys.heal.at.is_equal_approx(Vector2(1280 - 16 - 40, 12 + TouchControls.TOP + 40)), "편집기: 화면 안, 위쪽 정보 아래에서 멈춤: %s" % e._keys.heal.at)
+	_drag(e, e._keys.move.at, Vector2(400, 400))
+	check(e._bigger.disabled and e._delete_b.disabled, "편집기: 스틱은 크기·삭제 없음")
+
+	# 크기: 10%씩, 범위 끝에서 멈춤
+	_drag(e, e._keys.roll.at, e._keys.roll.at)
+	for i in 12:
+		if not e._bigger.disabled:
+			e._bigger.pressed.emit()
+	check(is_equal_approx(e._keys.roll.r, 40.0 * TouchControls.SIZES[1]) and e._bigger.disabled and not e._smaller.disabled, "편집기: 크기 범위")
+
+	# 삭제와 추가
+	_drag(e, e._keys.reload.at, e._keys.reload.at)
+	e._delete_b.pressed.emit()
+	check(not e._keys.has("reload") and e._hidden() == ["reload", "fire2", "swap", "bag"], "편집기: 삭제: %s" % [e._hidden()])
+	_drag(e, e._keys.fire.at, e._keys.fire.at)
+	check(e._delete_b.disabled, "편집기: 필수 키는 지울 수 없음")
+	for name in ["사격 2", "무기 교체", "가방"]:
+		e._add_b.pressed.emit()
+		_find_button(e, name).pressed.emit()
+	check(e.selected == "bag" and e._keys.size() == 11 and e._overlaps().is_empty(), "편집기: 추가한 키가 골라지고 겹치지 않음: %s" % [e._overlaps()])
+	_drag(e, e._keys.bag.at, e._keys.fire2.at)
+	check(e._overlaps() == ["사격 2", "가방"] and e._hint.text.begins_with("⚠"), "편집기: 겹침 경고: %s" % [e._overlaps()])
+	_drag(e, e._keys.bag.at, Vector2(300, 260))
+	check(e._overlaps().is_empty(), "편집기: 겹친 키는 고른 것부터 끌린다: %s" % [e._overlaps()])
+
+	# 저장한 배치가 레이드 HUD에 그대로 나온다
+	var g2 := GameState.new()
+	g2.load_settings(db, path)
+	check(g2.settings.controls.size() == g.settings.controls.size() and g2.settings.controls.has_all(g.settings.controls.keys()), "조작키 저장 왕복")
+	var keys: Dictionary = e._keys
+	var hud := RaidHud.new()
+	hud.db = db
+	hud.settings = g2.settings
+	root.add_child(hud)
+	await process_frame
+	var same := keys.keys().all(func(id):
+		if id in ["move", "aim"]:
+			return (hud._stick if id == "move" else hud._aim_stick).home.is_equal_approx(keys[id].at)
+		return hud._pads[id].get_global_rect().get_center().is_equal_approx(keys[id].at) and is_equal_approx(hud._pads[id].radius, keys[id].r))
+	check(same, "편집기와 레이드의 배치가 같음")
+	var mark: Rect2 = hud.fx.exit_area.grow(10)
+	check(mark.has_point(Vector2(640, 360)) and mark.size.x > 300 and mark.size.y > 150, "탈출 표시 영역이 남음: %s" % mark)
+	check(hud._target_at(roll) == "aim" and hud._target_at(Vector2(500, 300)) == "roll" and hud._target_at(keys.move.at) == "stick", "옮긴 자리가 눌린다")
+	_touch(hud, 0, keys.fire2.at, true)
+	_touch(hud, 1, keys.swap.at, true)
+	var input: Dictionary = hud.read_input()
+	check(input.fire and input.swap and not hud.read_input().swap, "추가한 키: 사격 2는 누르는 동안, 무기 교체는 한 번")
+	_touch(hud, 0, keys.fire2.at, false)
+	check(not hud.read_input().fire, "사격 2: 떼면 멈춤")
+	var opened := [0]
+	hud.bag_requested.connect(func(): opened[0] += 1)
+	_touch(hud, 2, keys.bag.at, true)
+	_touch(hud, 2, keys.bag.at, false)
+	check(opened[0] == 1, "추가한 키: 가방")
+	hud.free()
+
+	# 왼손 모드는 옮긴 자리도 좌우로 뒤집고, 그 상태에서 옮겨도 손가락 밑에 놓인다
+	_find_button(e, "왼손 모드").toggled.emit(true)
+	check(e._keys.roll.at.is_equal_approx(Vector2(780, 300)), "왼손 모드: 옮긴 키도 뒤집힘")
+	_drag(e, e._keys.roll.at, Vector2(700, 480))
+	check(e._keys.roll.at.is_equal_approx(Vector2(700, 480)), "왼손 모드에서 옮기기")
+
+	_find_button(e, "전체 크기 : 100%").pressed.emit()
+	check(is_equal_approx(g.settings.button_scale, 1.2) and is_equal_approx(e._keys.fire.r, 52 * 1.2) and _find_button(e, "전체 크기 : 120%") != null, "전체 크기 바꾸기")
+
+	_find_button(e, "처음 배치로").pressed.emit()
+	_find_button(e, "닫기").pressed.emit()
+	check(not g.settings.controls.is_empty(), "되돌리기: 닫으면 그대로")
+	_find_button(e, "처음 배치로").pressed.emit()
+	_find_button(e, "되돌리기").pressed.emit()
+	check(g.settings.controls.is_empty() and e._keys.size() == 9, "되돌리기: 기본 키 9개로")
+
+	# Android 뒤로 가기: 편집기 → 큰 분류 → 닫힘
+	for left in [true, false]:
+		root.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		await process_frame
+		check((_find_button(t, "난이도") != null) == left and (t._overlay != null) == left, "뒤로 가기로 한 단계씩")
+	t.free()
+
+	# 손으로 고친 설정 파일: 형식이 다른 항목은 버리고, 필수 키는 지워도 나오고, 모르는 이름과 화면 밖 자리를 견딘다
+	SaveStore.write_atomic(path, JSON.stringify({"controls": {"fire": [], "roll": "x", "heal": [1, 2], "throw": [9, -9, 99], "zzz": [0.5, 0.5, 1]}}))
+	var g3 := GameState.new()
+	g3.load_settings(db, path)
+	var m := {"left": 16, "top": 12, "right": 16, "bottom": 12}
+	var fixed := TouchControls.layout(Vector2(1280, 720), m, g3.settings)
+	var base := TouchControls.layout(Vector2(1280, 720), m, {})
+	check(fixed.fire == base.fire and fixed.roll == base.roll and fixed.heal == base.heal and not fixed.has("zzz") \
+			and fixed["throw"].r == 60.0 and fixed["throw"].at == Vector2(1280 - 16 - 60, 12 + TouchControls.TOP + 60), "망가진 조작키 설정 정리")
+	for n in [g, g2, g3]:
+		n.free()
+	GameState.delete_slot(path)
+
+
+func _drag(e: Control, from: Vector2, to: Vector2) -> void:
+	for step in [[from, true], [to, null], [to, false]]:
+		var ev = InputEventMouseMotion.new() if step[1] == null else InputEventMouseButton.new()
+		ev.position = step[0]
+		if step[1] != null:
+			ev.button_index = MOUSE_BUTTON_LEFT
+			ev.pressed = step[1]
+		e._gui_input(ev)
+
+
+func _touch(hud: Node, index: int, at: Vector2, pressed: bool) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.position = at
+	ev.pressed = pressed
+	hud._input(ev)
 
 
 func test_inventory() -> void:
@@ -564,7 +732,6 @@ func test_raid_sim() -> void:
 	_test_raid_017()
 	_test_growth_018()
 	_test_crafting_018()
-	_test_settings_018()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1827,6 +1994,7 @@ func _test_settings_018() -> void:
 	root.add_child(t)
 	t.bind(g, db, 3)
 	t._settings()
+	_find_button(t, "난이도").pressed.emit()
 	check(_find_button(t, "+") == null, "보통 난이도에서는 배율 조절이 안 보임")
 	_find_button(t, "직접 설정").pressed.emit()
 	_find_button(t, "+").pressed.emit()
@@ -1834,9 +2002,11 @@ func _test_settings_018() -> void:
 	for i in 30:
 		_find_button(t, "−").pressed.emit()
 	check(is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, float(db.difficulty.custom.limits.enemy_count[0])), "직접 설정: 범위 끝에서 멈춤")
-	_find_button(t, "버튼 크기 : 100%").pressed.emit()
-	check(is_equal_approx(g.settings.button_scale, 1.2) and _find_button(t, "버튼 크기 : 120%") != null, "버튼 크기 바꾸기")
-	_find_button(t, "왼손 모드").toggled.emit(true)
+	_find_button(t, "‹  뒤로").pressed.emit()
+	_find_button(t, "화면 · 조작").pressed.emit()
+	_find_button(t, "저사양 모드").toggled.emit(true)
+	g.set_option("left_hand", true)
+	check(g.settings.fx_low, "화면 설정 바꾸기")
 	t.free()
 	check(not g.set_custom("speed", 1.0) and not g.set_option("custom", {}) and not g.set_option("button_scale", true), "설정: 없는 키·다른 형식 거부")
 	var g2 := GameState.new()

@@ -42,6 +42,12 @@ func _gui_input(event: InputEvent) -> void:
 		_hold = -1.0
 
 
+## 목록을 끄는 동안에는 칸이 손가락을 따라가 움직인 거리로는 알 수 없다: 스크롤이 시작되면 길게 누르기를 그만둔다
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_SCROLL_BEGIN:
+		_hold = -1.0
+
+
 func _process(dt: float) -> void:
 	if _hold < 0.0:
 		set_process(false)

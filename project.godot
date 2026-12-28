@@ -24,6 +24,8 @@ window/handheld/orientation=4
 [gui]
 
 theme/custom_font="res://fonts/NotoSansKR-Regular.ttf"
+; 손 떨림을 스크롤로 보고 누르기를 취소하지 않게
+common/default_scroll_deadzone=12
 
 [input_devices]
 

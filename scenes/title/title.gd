@@ -1,4 +1,4 @@
-## 시작 화면: 새 게임/계속하기, 세이브 슬롯, 설정(난이도·화면·조작), 게임 종료.
+## 시작 화면: 새 게임/계속하기, 세이브 슬롯, 설정(화면·조작, 난이도, 조작키), 게임 종료.
 ## 세이브를 직접 불러오지 않고 start_requested로 알린다 (main이 Game을 슬롯에 연결한다).
 extends Control
 
@@ -8,6 +8,7 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const GameState = preload("res://systems/game_state.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
 const Progress = preload("res://core/progress.gd")
+const ControlsEditor = preload("res://scenes/title/controls_editor.gd")
 
 const SLOTS := 3
 const BUTTON_W := 420.0
@@ -19,6 +20,7 @@ var slot := 1
 var _menu: VBoxContainer
 var _info: Label
 var _overlay: Control
+var _up := Callable()  # Android 뒤로 가기로 돌아갈 곳
 
 
 func bind(p_game: Node, p_db: Dictionary, p_slot: int) -> void:
@@ -83,69 +85,98 @@ func _button(text: String, font: int, height: float, on_press: Callable) -> Butt
 	return b
 
 
-# ---------- 설정: 난이도 / 화면·조작 ----------
+# ---------- 설정: 큰 분류 → 세부 창 ----------
 
 const OPTIONS := [["vibration", "진동"], ["screen_shake", "화면 흔들림"], ["damage_numbers", "데미지 숫자"],
-	["fps60", "레이드 60프레임"], ["fx_low", "저사양 모드"], ["left_hand", "왼손 모드"]]
+	["fps60", "레이드 60프레임"], ["fx_low", "저사양 모드"]]
 const CUSTOM_NAMES := {"enemy_count": "적의 수", "enemy_hp": "적의 체력", "enemy_damage": "적의 피해", "enemy_vision": "적의 시야",
 	"enemy_hearing": "적의 청력", "enemy_reaction": "적 반응 시간", "enemy_spread": "적 탄 퍼짐", "enemy_bullet_speed": "적 총알 속도"}
 const CUSTOM_STEP := 0.1
 
 func _settings() -> void:
-	var box := _modal("설정")
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 12)
-	box.add_child(cols)
-	var left := Style.section(cols, "난이도 · 다음 출격부터 적용")
-	left.get_parent().custom_minimum_size.x = 580
+	var box := _modal("설정", _close)
+	var m := Style.safe_margins(self)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(760, minf(540.0, get_viewport_rect().size.y - m.top - m.bottom - 140.0))  # 140 = 제목과 닫기
+	box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 12)
+	list.size_flags_horizontal = SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	_category(list, "화면 · 조작", "진동, 화면 흔들림, 데미지 숫자\n프레임, 저사양 모드", _settings_screen)
+	_category(list, "난이도", "지금 : %s" % db.difficulty[game.settings.difficulty].name, _settings_difficulty)
+	_category(list, "조작키", "위치와 크기, 추가와 삭제\n왼손 모드", _settings_controls)
+	_close_button(box, "닫기", _close)
+
+
+## 큰 분류 버튼: 가운데 이름, 아래에 들어 있는 것
+func _category(list: Control, title: String, text: String, open: Callable) -> void:
+	var b := Button.new()
+	b.text = title
+	b.custom_minimum_size = Vector2(0, 190)
+	b.add_theme_font_size_override("font_size", 32)
+	b.pressed.connect(open)
+	b.mouse_filter = MOUSE_FILTER_PASS  # 버튼 위에서 끌어도 목록이 스크롤되게
+	list.add_child(b)
+	var l := Style.label(text, 16, Style.DIM)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_child(l)
+	l.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	l.set_anchor_and_offset(SIDE_TOP, 0.66, 0)
+
+
+func _settings_screen() -> void:
+	var box := _modal("화면 · 조작", _settings)
+	var grid := _grid2(box)
+	for o in OPTIONS:
+		var key: String = o[0]
+		var t := CheckButton.new()
+		t.text = o[1]
+		t.button_pressed = game.settings[key]
+		t.custom_minimum_size = Vector2(0, 64)
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t.toggled.connect(func(on: bool): game.set_option(key, on))
+		grid.add_child(t)
+	var note := Style.label("저사양: 그림자를 끄고 3D 해상도와 효과를 낮춥니다. 메뉴와 거점은 늘 30프레임입니다.", 14, Style.DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(note)
+	_close_button(box, "‹  뒤로", _settings)
+
+
+func _settings_difficulty() -> void:
+	var box := _modal("난이도", _settings)
+	box.add_child(Style.label("다음 출격부터 적용됩니다.", 15, Style.DIM))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	left.add_child(row)
+	box.add_child(row)
 	var detail := VBoxContainer.new()
 	detail.custom_minimum_size.y = 232  # 난이도를 바꿔도 창 크기가 그대로이게
-	left.add_child(detail)
+	box.add_child(detail)
 	var group := ButtonGroup.new()
 	for id in db.difficulty:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = group
 		b.text = db.difficulty[id].name
-		b.custom_minimum_size = Vector2(132, 64)
+		b.custom_minimum_size = Vector2(150, 64)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		b.button_pressed = id == game.settings.difficulty
 		b.pressed.connect(func():
 			game.set_difficulty(id)
 			_show_difficulty(detail, id))
 		row.add_child(b)
 	_show_difficulty(detail, game.settings.difficulty)
-
-	var right := Style.section(cols, "화면 · 조작")
-	right.get_parent().custom_minimum_size.x = 540
-	var grid := _grid2(right)
-	for o in OPTIONS:
-		var key: String = o[0]
-		var t := CheckButton.new()
-		t.text = o[1]
-		t.button_pressed = game.settings[key]
-		t.custom_minimum_size = Vector2(0, 56)
-		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t.toggled.connect(func(on: bool): game.set_option(key, on))
-		grid.add_child(t)
-	var size_b := Button.new()
-	size_b.text = _button_size_text()
-	size_b.custom_minimum_size = Vector2(0, 56)
-	size_b.pressed.connect(func():
-		var bigger := GameState.BUTTON_SCALES.filter(func(s): return s > game.settings.button_scale + 0.01)
-		game.set_option("button_scale", GameState.BUTTON_SCALES[0] if bigger.is_empty() else bigger[0])
-		size_b.text = _button_size_text())
-	right.add_child(size_b)
-	var note := Style.label("저사양: 그림자를 끄고 3D 해상도와 효과를 낮춥니다. 메뉴와 거점은 늘 30프레임입니다.\n왼손: 이동 스틱은 오른쪽, 조준과 버튼은 왼쪽으로 갑니다.", 14, Style.DIM)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(note)
-	_close_button(box, "확인")
+	_close_button(box, "‹  뒤로", _settings)
 
 
-func _button_size_text() -> String:
-	return "버튼 크기 : %d%%" % roundi(game.settings.button_scale * 100.0)
+func _settings_controls() -> void:
+	_close()
+	var editor := ControlsEditor.new()
+	_overlay = editor
+	add_child(editor)
+	editor.bind(game)
+	editor.closed.connect(_settings)
 
 
 func _grid2(parent: Control) -> GridContainer:
@@ -206,7 +237,7 @@ func _difficulty_text(id: String) -> String:
 # ---------- 창 ----------
 
 func _confirm(text: String, ok_text: String, on_ok: Callable) -> void:
-	var box := _modal("확인")
+	var box := _modal("확인", _close)
 	var l := Style.label(text, 18)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(l)
@@ -226,22 +257,30 @@ func _confirm(text: String, ok_text: String, on_ok: Callable) -> void:
 		row.add_child(b)
 
 
-func _close_button(box: VBoxContainer, text: String) -> void:
+func _close_button(box: VBoxContainer, text: String, on_press: Callable) -> void:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(0, 56)
-	b.pressed.connect(_close)
+	b.pressed.connect(on_press)
 	box.add_child(b)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and _up.is_valid():
+		_up.call_deferred()
+
+
 func _close() -> void:
+	_up = Callable()
 	if _overlay:
+		remove_child(_overlay)
 		_overlay.queue_free()
 		_overlay = null
 
 
-func _modal(title: String) -> VBoxContainer:
+func _modal(title: String, up: Callable) -> VBoxContainer:
 	_close()
+	_up = up
 	_overlay = ColorRect.new()
 	_overlay.color = Color(0.04, 0.04, 0.04)  # 불투명: 반투명 창 뒤로 큰 메뉴 글자가 비치면 읽기 어렵다
 	add_child(_overlay)

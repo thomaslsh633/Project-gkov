@@ -39,7 +39,7 @@ var _near := -1
 var _opts := {}
 
 
-## settings: 전역 설정 사전 (여기서는 fx_low, left_hand, button_scale)
+## settings: 전역 설정 사전 (여기서는 fx_low와 조작키 설정)
 func build(p_db: Dictionary, skin: Texture2D, settings := {}) -> void:
 	db = p_db
 	_opts = settings
@@ -91,7 +91,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _pad.hit(event.position):
 				_finger[event.index] = "pad"
 				_pad.set_held(true)
-			elif (event.position.x < get_viewport().get_visible_rect().size.x * 0.5) != _opts.get("left_hand", false):
+			elif _on_right(event.position) == _on_right(_stick.home):
 				_finger[event.index] = "stick"
 				_stick.press(event.position)
 		else:
@@ -103,6 +103,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_finger.erase(event.index)
 	elif event is InputEventScreenDrag and _finger.get(event.index) == "stick":
 		_stick.drag(event.position)
+
+
+func _on_right(p: Vector2) -> bool:
+	return p.x > get_viewport().get_visible_rect().size.x * 0.5
 
 
 func _cam_offset() -> Vector3:
@@ -290,9 +294,8 @@ func _build_hud() -> void:
 	_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_stick)
 	_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var left: bool = _opts.get("left_hand", false)
-	_stick.home = Vector2(view.x - m.right - 130 if left else m.left + 130, view.y - m.bottom - 130)
+	_stick.home = TouchControls.layout(view, m, _opts).move.at
 	_stick.zone = float(db.rules.controls.walk_zone)
 	_pad = TouchControls.Pad.new("상호작용", 62 * float(_opts.get("button_scale", 1.0)))
 	root.add_child(_pad)
-	_pad.position = Vector2(m.left + 128 if left else view.x - m.right - 128, view.y - m.bottom - 128) - _pad.size / 2.0
+	_pad.position = Vector2(m.left + 128 if _on_right(_stick.home) else view.x - m.right - 128, view.y - m.bottom - 128) - _pad.size / 2.0

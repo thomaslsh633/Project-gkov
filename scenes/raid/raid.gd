@@ -71,8 +71,7 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.condition = condition.get("name", "")
 	hud.vibration = settings.get("vibration", true)
 	hud.damage_numbers = settings.get("damage_numbers", true)
-	hud.left_hand = settings.get("left_hand", false)
-	hud.button_scale = settings.get("button_scale", 1.0)
+	hud.settings = settings
 	add_child(hud)
 	hud.bag_requested.connect(_show_window)
 	hud.transfer_requested.connect(func(from: String, index: int): sim.transfer(from, index); _after_transfer())

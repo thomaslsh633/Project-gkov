@@ -193,6 +193,9 @@ func refresh() -> void:
 		"deploy":
 			_deploy_page(profile)
 	_fill_bar(profile)
+	for s in _scrolls:  # 칸 위에서 끌어도 목록이 스크롤되게
+		for b in s.find_children("*", "BaseButton", true, false):
+			b.mouse_filter = MOUSE_FILTER_PASS
 	# 다시 그려도 보던 자리를 지킨다. 스크롤 범위는 정렬이 끝나야 정해지므로 바로 정렬시킨 뒤 넣는다
 	_body.propagate_notification(Container.NOTIFICATION_SORT_CHILDREN)
 	for i in mini(keep.size(), _scrolls.size()):

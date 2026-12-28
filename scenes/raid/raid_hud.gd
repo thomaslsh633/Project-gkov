@@ -3,7 +3,7 @@
 ## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
 ## 버튼 상호작용·재장전·치료·구르기. 투척(들고 있을 때만)은 누른 채 끌어 방향을 정하고 떼면 던진다. 취소는 치료·재장전 중에만.
 ## 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
-## 왼손 모드는 조작부 전체(스틱·버튼·터치 구역)를 좌우로 뒤집는다.
+## 조작키의 종류·자리·크기는 설정의 조작키 편집을 따른다 (touch_controls.gd의 layout). 왼손 모드는 조작부 전체를 좌우로 뒤집는다.
 ## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기,
 ## R 재장전, H 치료, G 투척, X 취소, E 수색, Tab 무기 교체, I 가방, Esc 일시정지.
 ## 창(가방·전리품)과 일시정지 메뉴도 여기서 그린다. 칸을 누르면 transfer_requested만 보내고 결과는 받는 쪽이 다시 넘겨준다.
@@ -168,8 +168,7 @@ var db: Dictionary       # 아이템 이름 표시용. add_child 전에 넣는�
 var vibration := true    # 설정: 진동
 var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
 var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
-var left_hand := false   # 설정: 왼손 모드 (add_child 전에 넣는다)
-var button_scale := 1.0  # 설정: 버튼 크기 (add_child 전에 넣는다)
+var settings := {}       # 조작키 설정: left_hand, button_scale, controls (add_child 전에 넣는다)
 var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
 var paused := false
 var window_open := false
@@ -293,38 +292,41 @@ func _ready() -> void:
 	_button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu)
 	_button("가방", Vector2(view.x - m.right - 240 - 68, m.top + 64), bag_requested.emit)
 
-	# 조작부
-	_stick = Stick.new()
-	_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_stick)
-	_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# 자리는 오른손 기준으로 정하고 _side가 왼손 모드에서 뒤집는다 (노치 여백도 바뀐 쪽 것을 쓴다)
-	var l: float = m.right if left_hand else m.left
-	var at := Vector2(view.x - (m.left if left_hand else m.right) - 150, view.y - m.bottom - 130)  # 조준 스틱
-	_stick.home = _side(Vector2(l + 130, view.y - m.bottom - 130))
-	_stick.zone = float(db.rules.controls.walk_zone)
-	_aim_stick = Stick.new()
-	_aim_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_aim_stick)
-	_aim_stick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_aim_stick.home = _side(at)
-	_aim_stick.zone = 0.0  # 조준 스틱은 방향만: 사격 구간 없음
-	# 버튼은 조준 스틱 왼쪽 위로 둥글게: 엄지를 스틱에서 살짝 옮겨 누른다
-	_pad("reload", "재장전", 40, at + Vector2(-175, 40) * button_scale)
-	_pad("roll", "구르기", 40, at + Vector2(-150, -95) * button_scale)
-	_pad("heal", "치료", 40, at + Vector2(-30, -175) * button_scale)
-	_pad("interact", "상호작용", 44, at + Vector2(70, -175) * button_scale)  # 치료 오른쪽 옆
-	_pad("fire", "사격", 52, at + Vector2(70, -175 - 44 - 52 - 14) * button_scale)  # 상호작용 바로 위: 누르는 동안 사격
-	_pad("throw", "투척", 40, at + Vector2(-118, -185) * button_scale)  # 치료와 구르기 바깥쪽: 던질 것이 있을 때만
-	_pad("cancel", "취소", 40, Vector2(view.x / 2.0 + 184, view.y - m.bottom - 124 * button_scale))  # 진행 막대 오른쪽. 크게 하면 재장전과 닿지 않게 위로
-	# 탈출 표시는 조작부, 위쪽 정보, 아래쪽 진행 막대와 취소 버튼에 겹치지 않는 안쪽에서만 움직인다
-	var free := _side(Vector2(l + 130 + TouchControls.STICK_RADIUS + 20.0, m.top + 110.0))
-	fx.exit_area = Rect2(free, _side(Vector2(at.x - 215.0 * button_scale - 20.0, view.y - m.bottom - maxf(150.0, 164.0 * button_scale) - 20.0)) - free).abs()
+	# 조작부: 자리와 크기는 설정의 조작키 편집과 같은 계산을 쓴다
+	var keys := TouchControls.layout(view, m, settings)
+	_stick = _add_stick(keys.move.at, float(db.rules.controls.walk_zone))
+	_aim_stick = _add_stick(keys.aim.at, 0.0)  # 조준 스틱은 방향만: 안쪽 구간 없음
+	for id in TouchControls.KEYS:
+		if TouchControls.KEYS[id].has("stick"):
+			continue
+		var p := Pad.new(TouchControls.KEYS[id].name, keys.get(id, TouchControls.KEYS[id]).r)
+		_root.add_child(p)
+		p.position = keys[id].at - p.size / 2.0 if keys.has(id) else Vector2(-9999, -9999)  # 지운 키는 화면 밖: 보이지도 눌리지도 않는다
+		_pads[id] = p
+	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 110.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 280.0), keys)
 
 
-## 왼손 모드면 화면 좌우를 뒤집은 자리
-func _side(p: Vector2) -> Vector2:
-	return Vector2(_root.get_viewport_rect().size.x - p.x, p.y) if left_hand else p
+## 탈출 표시가 움직일 영역: 위쪽 정보와 진행 막대 사이(area)에서, 걸리는 조작키마다 가장 적게 잃는 쪽을 잘라 낸다.
+## 화면 가운데(캐릭터 둘레)는 남긴다: 조작키를 거기 두었을 때만 겹칠 수 있다
+static func _free_area(view: Vector2, area: Rect2, keys: Dictionary) -> Rect2:
+	var keep := Rect2(view / 2.0 - Vector2(200, 110), Vector2(400, 220))
+	for k in keys.values():
+		var r := Rect2(k.at, Vector2.ZERO).grow(k.r + 20.0)
+		if not area.intersects(r):
+			continue
+		var cuts := []  # [잃는 넓이, 변, 줄일 길이]
+		if r.end.x <= keep.position.x:
+			cuts.append([(r.end.x - area.position.x) * area.size.y, SIDE_LEFT, r.end.x - area.position.x])
+		if r.position.x >= keep.end.x:
+			cuts.append([(area.end.x - r.position.x) * area.size.y, SIDE_RIGHT, area.end.x - r.position.x])
+		if r.end.y <= keep.position.y:
+			cuts.append([(r.end.y - area.position.y) * area.size.x, SIDE_TOP, r.end.y - area.position.y])
+		if r.position.y >= keep.end.y:
+			cuts.append([(area.end.y - r.position.y) * area.size.x, SIDE_BOTTOM, area.end.y - r.position.y])
+		cuts.sort_custom(func(x, y): return x[0] < y[0])
+		if not cuts.is_empty():
+			area = area.grow_side(cuts[0][1], -cuts[0][2])
+	return area
 
 
 # ---------- 입력 ----------
@@ -357,6 +359,8 @@ func _input(event: InputEvent) -> void:
 					_pads[target].set_held(true)
 					if target == "throw":
 						_throw_aim = Vector2.ZERO
+					elif target == "bag":
+						bag_requested.emit()
 		elif _fingers.has(event.index):
 			var target: String = _fingers[event.index]
 			_fingers.erase(event.index)
@@ -392,13 +396,14 @@ func _target_at(p: Vector2) -> String:
 			return name
 	if _gear_panel.get_global_rect().has_point(p):
 		return "gear"
+	for s in [["stick", _stick], ["aim", _aim_stick]]:
+		if p.distance_to(s[1].home) <= TouchControls.STICK_RADIUS:
+			return s[0]
+	# 스틱은 자기 쪽 절반 어디를 눌러도 그 자리에서 시작한다
 	var w := _root.get_viewport_rect().size.x
-	p = _side(p)
-	if p.y > 160 and p.x < w * 0.45:
-		return "stick"
-	if p.y > 160 and p.x > w * 0.55:
-		return "aim"
-	return ""
+	if p.y <= 160 or absf(p.x - w / 2.0) < w * 0.05:
+		return ""
+	return "stick" if (p.x < w / 2.0) == (_stick.home.x < _aim_stick.home.x) else "aim"
 
 
 func _release_all() -> void:
@@ -445,9 +450,9 @@ func read_input() -> Dictionary:
 	var input := {
 		"move": _stick.value() if _stick.active else keys,
 		"aim": aim,
-		"fire": _pads.fire.held or Input.is_physical_key_pressed(KEY_SPACE),
+		"fire": _pads.fire.held or _pads.fire2.held or Input.is_physical_key_pressed(KEY_SPACE),
 		"interact": _pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
-		"swap": _swap_edge or _key_edge(KEY_TAB),
+		"swap": _swap_edge or _pads.swap.take_edge() or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
 		"heal": _pads.heal.take_edge() or _key_edge(KEY_H),
 		"roll": _pads.roll.take_edge() or _key_edge(KEY_SHIFT),
@@ -481,6 +486,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_weapon.text = s.weapon
 	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]
 	_pads.fire.text = "공격" if s.melee else "사격"
+	_pads.fire2.text = _pads.fire.text
 	_bag.text = "배낭 " + s.bag
 	_pads.heal.enabled = s.can_heal
 	_pads.heal.text = s.heal_label if s.can_heal else "치료"
@@ -710,11 +716,14 @@ func _notify(text: String) -> void:
 
 # ---------- 만들기 도우미 ----------
 
-func _pad(name: String, text: String, radius: float, center: Vector2) -> void:
-	var p := Pad.new(text, radius * button_scale)
-	_root.add_child(p)
-	p.position = _side(center) - p.size / 2.0
-	_pads[name] = p
+func _add_stick(home: Vector2, zone: float) -> Stick:
+	var s := Stick.new()
+	s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(s)
+	s.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	s.home = home
+	s.zone = zone
+	return s
 
 
 func _button(text: String, pos: Vector2, on_press: Callable) -> void:

@@ -21,9 +21,10 @@ var profile: Dictionary = {}
 var save_path := ""
 ## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다.
 ## 키·기본값·형식은 여기 한 곳. 저장 파일에 없거나 형식이 다른 키는 기본값을 쓴다.
-## custom = 난이도 '직접 설정'의 배율 {키: 값}, button_scale = 터치 버튼 크기 배율
+## custom = 난이도 '직접 설정'의 배율 {키: 값}, button_scale = 터치 버튼 크기 배율,
+## controls = 옮기거나 지우거나 추가한 조작키 {id: [x, y, 크기] | []} (scenes/ui/touch_controls.gd의 layout)
 const SETTINGS_DEFAULT := {"difficulty": "normal", "custom": {}, "vibration": true, "screen_shake": true, "damage_numbers": true,
-	"fps60": true, "fx_low": false, "left_hand": false, "button_scale": 1.0}
+	"fps60": true, "fx_low": false, "left_hand": false, "button_scale": 1.0, "controls": {}}
 const BUTTON_SCALES := [0.85, 1.0, 1.2]
 var settings := SETTINGS_DEFAULT.duplicate(true)
 var settings_path := ""
@@ -148,6 +149,10 @@ func load_settings(p_db: Dictionary, path: String) -> void:
 	for k in settings.custom.keys():  # 범위는 RaidRules.difficulty가 맞춘다. 여기서는 숫자가 아닌 값만 거른다
 		if typeof(settings.custom[k]) != TYPE_FLOAT:
 			settings.custom.erase(k)
+	for k in settings.controls.keys():  # 화면 안으로 맞추는 일은 layout이 한다. 여기서는 형식이 다른 항목만 거른다
+		var c = settings.controls[k]
+		if not (c is Array and (c.is_empty() or c.size() == 3 and c.all(func(n): return typeof(n) == TYPE_FLOAT))):
+			settings.controls.erase(k)
 	settings.button_scale = clampf(settings.button_scale, BUTTON_SCALES[0], BUTTON_SCALES[-1])
 
 
