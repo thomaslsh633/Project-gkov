@@ -1,9 +1,11 @@
 ## 적 AI: 순찰 -> (소리를 들으면) 수색 -> (보면) 공격. 적 한 명의 상태 사전(e)만 바꾸고, 쏠지 여부만 돌려준다.
-## 지도·길찾기·난수·플레이어 위치는 RaidSim(sim)에서 읽기만 한다. 총알을 만들고 맞히는 건 RaidSim이 한다.
+## 지도·길찾기·난수·플레이어 위치는 RaidSim(sim)에서 읽기만 한다. 총알을 만들고 맞히는 건 gunplay.gd가 한다.
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const Combat = preload("res://core/combat.gd")
+const Interact = preload("res://core/interact.gd")
+const Senses = preload("res://core/senses.gd")
 
 ## 밸런스 수치(알아채는 거리, 수색·순찰 시간, 다가서는 거리 등)는 rules.json의 enemy_ai에 있다. 여기는 동작 방식에 딸린 값만 둔다
 const BEHAVIORS := ["rush", "ranged", "dummy"]  # 바짝 붙는다 / 거리를 두고 쏜다 / 사격장 표적
@@ -35,7 +37,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 
 	var to: Vector2 = sim.player.pos - e.pos
 	var dist := to.length()
-	var seen := sees(sim, e, sim.player.pos, float(ai.near_sense), sim.hide_mult())
+	var seen := sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim))
 	if seen:
 		if e.state != "attack":
 			_say(sim, e, "spot")
@@ -96,7 +98,7 @@ static func sees(sim, e: Dictionary, at: Vector2, near: float, range_mult := 1.0
 	var dist := to.length()
 	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) * range_mult \
 			and (dist < near or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
-			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at) and not sim.smoke_between(e.pos, at)
+			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at) and not Senses.smoke_between(sim, e.pos, at)
 
 
 ## 레이저가 닿은 자리(at)를 본 순찰 중인 적은 빛이 온 쪽으로 찾으러 온다
@@ -112,14 +114,14 @@ static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
 	e.state = "search"
 	e.last_known = at
 	e.wait_t = float(sim.rules.enemy_ai.search_sec)
-	path_to(sim, e, sim.before_lift(at))
+	path_to(sim, e, Interact.before_lift(sim, at))
 
 
 ## 외침: 문구는 enemies.json의 callouts[kind]에서 화면이 고른다
 static func _say(sim, e: Dictionary, kind: String) -> void:
 	e.say = kind
 	e.say_t = SAY_SEC
-	sim.noise(e, "talk")
+	Senses.noise(sim, e, "talk")
 
 
 ## goal까지의 길을 e.path에 담는다 (닿을 수 없으면 가장 가까운 데까지). 걸을 수 있는 칸이 아니면 false
@@ -130,7 +132,7 @@ static func path_to(sim, e: Dictionary, goal: Vector2) -> bool:
 	if Grid.is_wall(sim.layout.walls, sim.layout.size, to):
 		return false
 	for id in sim.astar.get_id_path(sim.point_id(Grid.cell_of(e.pos)), sim.point_id(to), true).slice(1):
-		e.path.append(sim._center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
+		e.path.append(sim.center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
 	return true
 
 
@@ -144,7 +146,7 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 	var here := Grid.cell_of(e.pos)
 	var way := Grid.cell_of(e.path[0]) - here
 	if way.length_squared() == 1 and Grid.side(sim.layout.walls, sim.layout.size, here, way) == Grid.DOOR:
-		var door: Dictionary = sim.door_at(here, way)
+		var door: Dictionary = Interact.door_at(sim, here, way)
 		if door.is_empty():  # 닫힌 엘리베이터 문은 열지 못한다
 			e.path = []
 			return
@@ -152,15 +154,15 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 		e.door_t += dt
 		if e.door_t >= float(sim.rules.enemy_ai.door_sec):
 			e.door_t = 0.0
-			sim.set_door(door, true)
-			sim.noise(e, "door")
+			Interact.set_door(sim, door, true)
+			Senses.noise(sim, e, "door")
 		return
 	var was: Vector2 = sim.flat(e.pos)
 	sim.step(e, to.limit_length(speed * dt), RADIUS)
 	e.stride += was.distance_to(sim.flat(e.pos))
 	if e.stride >= STRIDE:
 		e.stride = 0.0
-		sim.noise(e, "walk" if e.state == "patrol" else "step")  # 순찰은 걷고, 찾거나 쫓을 때는 뛴다
+		Senses.noise(sim, e, "walk" if e.state == "patrol" else "step")  # 순찰은 걷고, 찾거나 쫓을 때는 뛴다
 	e.facing = to.normalized()
 	e.moving = true
 

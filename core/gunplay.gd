@@ -1,0 +1,214 @@
+## 사격과 피해: 조준선, 탄퍼짐, 날아가는 총알, 근접 공격, 맞은 사람과 적의 체력·방어구·출혈. sim = RaidSim.
+## 한 발의 피해 계산은 combat.gd, 무기 수치는 items.json. 누가 언제 쏠지는 raid_player.gd와 enemy_ai.gd가 정한다.
+extends RefCounted
+
+const Grid = preload("res://core/grid.gd")
+const Combat = preload("res://core/combat.gd")
+const Inventory = preload("res://core/inventory.gd")
+const EnemyAI = preload("res://core/enemy_ai.gd")
+const Senses = preload("res://core/senses.gd")
+const Interact = preload("res://core/interact.gd")
+
+
+## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
+## {pos: 탄이 닿는 곳, enemy: 맞는 적(-1 없음), aiming,
+##  spread_deg: 지금 탄퍼짐, left/right: 탄퍼짐 양쪽 경계선이 닿는 곳, look: 카메라를 더 내미는 거리, laser}
+static func aim(sim) -> Dictionary:
+	if sim.defs.get(sim.player.slot) == null:
+		return {}
+	var gun := loaded(sim, sim.player.slot)
+	var rng_m := reach(gun)
+	var dir: Vector2 = sim.player.facing
+	var target := auto_target(sim, rng_m)
+	if target >= 0:
+		dir = (sim.enemies[target].pos - sim.player.pos).normalized()
+	if melee(gun):  # 근접: 휘두르는 부채꼴 그대로
+		var arc := float(gun.arc_deg)
+		return {"pos": sim.player.pos + dir * rng_m, "enemy": target, "aiming": sim.player.aiming, "spread_deg": arc,
+			"left": sim.player.pos + dir.rotated(deg_to_rad(-arc / 2.0)) * rng_m, "right": sim.player.pos + dir.rotated(deg_to_rad(arc / 2.0)) * rng_m}
+	var t := trace(sim, sim.player.pos, dir, rng_m, -1)
+	var spread := float(gun.spread_deg) * spread_mult(sim)
+	var edges := []
+	for side in [-0.5, 0.5]:
+		var d := dir.rotated(deg_to_rad(spread * side))
+		var far := Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, rng_m, Grid.OVER_COVER)
+		edges.append(sim.player.pos + d * (minf(far, t.dist) if t.hit >= 0 else far))  # 적에게 닿으면 거기서 끝난다
+	return {"pos": sim.player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
+		"aiming": sim.player.aiming, "look": handling(sim, "look_ahead", 0.0), "laser": gun.get("laser", false),
+		"spread_deg": spread, "left": edges[0], "right": edges[1]}
+
+
+## 자동 사격통제 장치(부착물)를 단 총만: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적
+static func auto_target(sim, max_range: float) -> int:
+	var best := -1
+	var half := deg_to_rad(handling(sim, "assist_deg", 0.0))
+	if half <= 0.0:
+		return best
+	var best_d := max_range
+	for i in sim.enemies.size():
+		var e: Dictionary = sim.enemies[i]
+		if e.hp <= 0.0:
+			continue
+		var to: Vector2 = e.pos - sim.player.pos
+		var d := to.length()
+		if d < best_d and absf(sim.player.facing.angle_to(to)) <= half \
+				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, e.pos, Grid.OVER_COVER) and not Senses.smoke_between(sim, sim.player.pos, e.pos):
+			best = i
+			best_d = d
+	return best
+
+
+## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
+static func spread_mult(sim) -> float:
+	var move_mult := float(sim.ctl.move_spread_mult) * handling(sim, "move_spread_mult", 1.0)
+	var base := lerpf(move_mult if sim.player.moving else 1.0, float(sim.ctl.still_spread_mult), sim.player.focus)
+	return base * (1.0 + sim.player.kick * float(sim.ctl.kick_spread) * handling(sim, "kick_mult", 1.0)) * _wear_mult(sim)
+
+
+## 지금 든 총에 달린 부착물의 조작감 값 (Combat.HANDLING_*)
+static func handling(sim, key: String, default: float) -> float:
+	var w = sim.defs.get(sim.player.slot)
+	return float(w.weapon.get(key, default)) if w else default
+
+
+## 지금 든 총이 닳은 만큼 퍼짐 배율
+static func _wear_mult(sim) -> float:
+	var st = sim.loadout.equipment.get(sim.player.slot) if sim.player.slot != "" else null
+	if st == null or not st.has("dur"):
+		return 1.0
+	return Combat.wear_spread(float(st.dur), Inventory.max_durability(sim.db.items[st.id]), sim.rules)
+
+
+## 지금 쏘면 나갈 무기 수치: 부착물 + 장전한 탄
+static func loaded(sim, slot: String) -> Dictionary:
+	var ws: Dictionary = sim.defs[slot].weapon
+	return ws if sim.player.ammo[slot] == "" else Combat.with_ammo(ws, sim.db.items[sim.player.ammo[slot]].ammo)
+
+
+static func melee(ws: Dictionary) -> bool:
+	return ws.get("class") == "melee"
+
+
+## 무기가 닿는 거리. 근접은 적의 몸 반지름만큼 더 닿는다
+static func reach(ws: Dictionary) -> float:
+	return float(ws.range) + (EnemyAI.RADIUS if melee(ws) else 0.0)
+
+
+## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, 그 외 = 적 인덱스
+static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: float, shooter: int, speed_mult := 1.0) -> void:
+	var dir := facing
+	for i in int(w.get("pellets", 1)):  # 산탄총은 한 번에 여러 알
+		dir = facing.rotated(deg_to_rad(float(w.spread_deg) * spread) * sim.rng.randf_range(-0.5, 0.5))
+		sim.bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter})
+	sim.events.append({"type": "shot", "from": from, "dir": dir if int(w.get("pellets", 1)) == 1 else facing, "by": shooter})
+
+
+## 총알을 이번 tick만큼 움직인다. 지나는 구간에서 처음 닿는 대상(또는 벽)에 맞고 사라진다.
+static func update(sim, dt: float) -> void:
+	var flying := []
+	for b in sim.bullets:
+		var step := minf(float(b.speed) * dt, float(b.left))
+		var t := trace(sim, b.pos, b.dir, step, b.by, Grid.OVER_COVER - (float(b.w.range) - float(b.left)))
+		if t.hit == -1:
+			hit_player(sim, b.w, b.dir)
+		elif t.hit >= 0:
+			hit_enemy(sim, t.hit, b.w)
+		var stop: Vector2 = b.pos + b.dir * t.dist
+		var through := Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
+		if t.hit != -2 or t.dist < step - 0.001:
+			# 위층 창밖은 보여 주지 않는다(결정): 허공이라 총알은 창에서 사라진다
+			if t.hit != -2 or not through or sim.floor_of(b.pos) == 0:
+				_impact(sim, b, stop, "wall" if t.hit == -2 else "body")
+			continue
+		b.pos += b.dir * step
+		b.left -= step
+		if b.left > 0.01:
+			flying.append(b)
+		else:  # 사거리 끝: 바닥에 떨어진다
+			_impact(sim, b, b.pos, "ground")
+	sim.bullets = flying
+
+
+## 총알이 멈춘 자리. by·speed·flown(날아온 거리)은 화면이 남은 궤적을 마저 그리는 데 쓴다
+static func _impact(sim, b: Dictionary, at: Vector2, surface: String) -> void:
+	sim.events.append({"type": "impact", "at": at, "dir": b.dir, "surface": surface, "by": b.by, "speed": b.speed,
+		"flown": float(b.w.range) - float(b.left) + b.pos.distance_to(at)})
+
+
+## 근접 공격: 바라보는 쪽 부채꼴(arc_deg) 안, 사거리 안의 보이는 적 모두에게 맞는다. 소리는 작다.
+static func swing(sim, ws: Dictionary) -> void:
+	sim.events.append({"type": "swing", "from": sim.player.pos, "dir": sim.player.facing, "arc": float(ws.arc_deg), "reach": reach(ws)})
+	for i in sim.enemies.size():
+		var to: Vector2 = sim.enemies[i].pos - sim.player.pos
+		if sim.enemies[i].hp > 0.0 and to.length() <= reach(ws) \
+				and absf(sim.player.facing.angle_to(to)) <= deg_to_rad(float(ws.arc_deg)) / 2.0 \
+				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, sim.enemies[i].pos):
+			hit_enemy(sim, i, ws)
+	Interact.break_glass(sim, sim.player.pos, sim.player.pos + sim.player.facing * (Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, sim.player.facing, reach(ws)) + 0.02), true)
+	EnemyAI.hear(sim, sim.player.pos, float(sim.rules.player.step_noise_range))
+
+
+## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
+## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (날아온 총알은 이미 날아온 거리를 뺀다)
+static func trace(sim, from: Vector2, dir: Vector2, max_range: float, shooter: int, cover_from := Grid.OVER_COVER) -> Dictionary:
+	var end := Grid.ray(sim.layout.walls, sim.layout.size, from, dir, max_range, cover_from)
+	var hit := -2
+	if shooter == -1:
+		for i in sim.enemies.size():
+			if sim.enemies[i].hp <= 0.0:
+				continue
+			var t := Grid.ray_circle(from, dir, sim.enemies[i].pos, EnemyAI.RADIUS)
+			if t >= 0.0 and t < end:
+				end = t
+				hit = i
+	elif sim.player.roll_left <= 0.0:  # 구르는 중에는 맞지 않는다
+		var t := Grid.ray_circle(from, dir, sim.player.pos, float(sim.rules.player.radius))
+		if t >= 0.0 and t < end:
+			end = t
+			hit = -1
+	return {"dist": end, "hit": hit}
+
+
+static func hit_player(sim, w: Dictionary, dir: Vector2) -> void:
+	var slot := "helmet" if sim.rng.randf() < float(sim.rules.headshot_chance) else "armor"
+	var armor_stack = sim.loadout.equipment.get(slot)
+	var armor = sim.db.items[armor_stack.id].armor if armor_stack != null else null
+	var r := Combat.hit(w, armor_stack, armor, sim.rules)
+	if armor_stack != null:
+		armor_stack.dur = r.armor_dur
+	sim.player.hp -= r.damage * float(sim.diff.enemy_damage)
+	sim.player.extract_t = 0.0
+	sim.player.heal_left = 0.0  # 피격되면 치료가 끊긴다
+	sim.events.append({"type": "player_hit", "damage": r.damage, "dir": dir})
+	if not sim.player.bleeding and rolls_bleed(sim, w):
+		sim.player.bleeding = true
+		sim.events.append({"type": "bleed"})
+
+
+static func hit_enemy(sim, index: int, w: Dictionary) -> void:
+	var e: Dictionary = sim.enemies[index]
+	var def: Dictionary = sim.db.enemies[e.id]
+	var armor = sim.db.items[def.armor].armor if def.has("armor") else null
+	var r := Combat.hit(w, {"dur": e.armor_dur} if armor else null, armor, sim.rules)
+	e.armor_dur = maxf(0.0, r.armor_dur)
+	e.hp -= r.damage
+	if e.state != "attack":
+		e.state = "search"
+		e.last_known = sim.player.pos
+		EnemyAI.path_to(sim, e, sim.player.pos)
+	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage})
+	if e.hp <= 0.0:
+		kill_enemy(sim, index)
+	elif not e.bleeding and rolls_bleed(sim, w):
+		e.bleeding = true
+
+
+static func kill_enemy(sim, index: int) -> void:
+	var e: Dictionary = sim.enemies[index]
+	sim.crates.append({"pos": e.pos, "table": sim.db.enemies[e.id].drop_table, "items": null, "search_sec": float(sim.map_def.body_search_sec), "body": true, "enemy": index})
+	sim.events.append({"type": "enemy_died", "index": index})
+
+
+## 출혈 확률은 탄의 bleed. 0이면 난수를 쓰지 않는다 (근접 무기 등)
+static func rolls_bleed(sim, w: Dictionary) -> bool:
+	return float(w.get("bleed", 0.0)) > 0.0 and sim.rng.randf() < float(w.bleed)

@@ -44,7 +44,7 @@ static func ammo_fits(items: Dictionary, weapon: Dictionary, ammo_id: String) ->
 	return a.get("category") == "ammo" and weapon.has("ammo") and str(a.ammo.caliber) == caliber(items, weapon)
 
 
-## 부착물이 바꾸는 조작감. 무기에 같은 이름으로 쌓이고, 쓰는 쪽(raid_sim)이 rules.controls 값에 곱하거나 더한다
+## 부착물이 바꾸는 조작감. 무기에 같은 이름으로 쌓이고, 쓰는 쪽(gunplay.gd의 handling)이 rules.controls 값에 곱하거나 더한다
 const HANDLING_MULT := ["focus_mult", "move_spread_mult", "kick_mult", "kick_decay_mult"]
 const HANDLING_ADD := ["assist_deg", "look_ahead", "light"]
 

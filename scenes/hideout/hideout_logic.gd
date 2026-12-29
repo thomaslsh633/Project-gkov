@@ -107,7 +107,7 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 	return out
 
 
-## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸이 낀 경우만 (칸끼리 옮기기는 RaidSim.move). 할 게 없으면 {}
+## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸이 낀 경우만 (칸끼리 옮기기는 core/bag.gd의 move). 할 게 없으면 {}
 static func drop_action(from: Dictionary, to: Dictionary, profile: Dictionary, db: Dictionary) -> Dictionary:
 	var stack = Loadout.at(profile, from)
 	if stack == null or from == to:

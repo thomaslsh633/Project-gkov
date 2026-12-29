@@ -4,6 +4,8 @@
 ## 색은 월드 연출에만 쓴다 (UI는 무채색 원칙 그대로). 노드는 모두 풀에서 재사용하고 매 프레임 만들지 않는다.
 extends Node3D
 
+const Senses = preload("res://core/senses.gd")
+
 const TRACER := Color(1.0, 0.9, 0.55)          # 내 총알: 연노랑
 const TRACER_ENEMY := Color(1.0, 0.55, 0.3)    # 적 총알: 주황, 더 짧게
 const FLASH := Color(1.0, 0.85, 0.5)
@@ -322,15 +324,15 @@ func consume(events: Array, sim) -> void:
 	for e in events:
 		match e.type:
 			"shot":
-				if e.by == -1 or sim.can_see(e.from):
+				if e.by == -1 or Senses.can_see(sim, e.from):
 					_flash(e.from, e.dir, e.by == -1)
 			"impact":
-				if e.by == -1 or sim.can_see(e.at):
+				if e.by == -1 or Senses.can_see(sim, e.at):
 					_trails.append({"at": e.at, "dir": e.dir, "len": _trail_len(e.speed, e.flown, e.by == -1), "speed": e.speed, "mine": e.by == -1})
-				if sim.can_see(e.at):
+				if Senses.can_see(sim, e.at):
 					_burst(e.at, e.dir, e.surface)
 			"glass":
-				if sim.can_see(e.at):
+				if Senses.can_see(sim, e.at):
 					_burst(e.at, Vector2(e.dir), "glass")
 			"enemy_hit":
 				_splat(e.at, Vector2.ZERO, 0.45)

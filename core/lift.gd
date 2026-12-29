@@ -5,6 +5,7 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Interact = preload("res://core/interact.gd")
 
 
 ## b: 엘리베이터가 있는 건물. doors: 층마다 미닫이 문짝 둘. RaidSim.doors와 같은 모양에 slide(열릴 때 미끄러지는 쪽)가 더 있다
@@ -118,7 +119,7 @@ static func _set_open(sim, l: Dictionary, open: bool) -> void:
 	l.shut = false
 	l.t = 0.0
 	for d in l.doors.slice(l.at * 2, l.at * 2 + 2):
-		sim.set_door(d, open)
+		Interact.set_door(sim, d, open)
 		if open:
 			sim.astar.connect_points(sim.point_id(d.cell), sim.point_id(d.cell + d.dir))
 		else:
@@ -126,7 +127,7 @@ static func _set_open(sim, l: Dictionary, open: bool) -> void:
 
 
 static func _blocked(sim, l: Dictionary) -> bool:
-	return l.doors.slice(l.at * 2, l.at * 2 + 2).any(func(d): return sim.in_doorway(sim.door_pos(d), d.dir))
+	return l.doors.slice(l.at * 2, l.at * 2 + 2).any(func(d): return Interact.in_doorway(sim, Interact.door_pos(sim, d), d.dir))
 
 
 static func _warn(sim, l: Dictionary) -> void:

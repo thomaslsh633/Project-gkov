@@ -16,6 +16,9 @@ const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
 const Lift = preload("res://core/lift.gd")
+const Bag = preload("res://core/bag.gd")
+const Gunplay = preload("res://core/gunplay.gd")
+const Senses = preload("res://core/senses.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
@@ -95,31 +98,31 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.settings = settings
 	add_child(hud)
 	hud.bag_requested.connect(_open_bag)
-	hud.transfer_requested.connect(func(from: String, index: int): _after_transfer(sim.transfer(from, index)))
-	hud.take_all_requested.connect(func():
-		while sim.opened >= 0 and not sim.crates[sim.opened].items.is_empty() and sim.transfer("loot", 0).ok:
+	hud.window.transfer_requested.connect(func(from: String, index: int): _after_transfer(Bag.transfer(sim, from, index)))
+	hud.window.take_all_requested.connect(func():
+		while sim.opened >= 0 and not sim.crates[sim.opened].items.is_empty() and Bag.transfer(sim, "loot", 0).ok:
 			pass
 		_after_transfer({"ok": true}))
-	hud.window_closed.connect(sim.close)
-	hud.move_requested.connect(func(from: String, index: int, to: String, to_index: int):
-		_after_transfer(sim.move(from, index, to, to_index)))
-	hud.drop_requested.connect(func(from: String, index: int):
-		_after_transfer(sim.drop(from, index)))
-	hud.gear_requested.connect(func(a: Dictionary):
-		var r: Dictionary = sim.gear(a.method, a.args)
+	hud.window.closed.connect(sim.close)
+	hud.window.move_requested.connect(func(from: String, index: int, to: String, to_index: int):
+		_after_transfer(Bag.move(sim, from, index, to, to_index)))
+	hud.window.drop_requested.connect(func(from: String, index: int):
+		_after_transfer(Bag.drop(sim, from, index)))
+	hud.window.gear_requested.connect(func(a: Dictionary):
+		var r: Dictionary = Bag.gear(sim, a.method, a.args)
 		if a.method == "set_quick":  # 지정은 물건을 옮기지 않으니 계속 고르고 있는다
-			r.sel = hud.sel
+			r.sel = hud.window.sel
 		_after_transfer(r))
-	hud.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
-	hud.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
-	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
+	hud.window.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
+	hud.window.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
+	hud.menu.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
 	_build_world(db, player_skin)
 
 
 func _physics_process(dt: float) -> void:
-	if sim == null or sim.outcome != "" or hud.paused:
+	if sim == null or sim.outcome != "" or hud.menu.is_open:
 		return
-	_input = {} if hud.window_open else hud.read_input()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
+	_input = {} if hud.window.is_open else hud.controls.read()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
 	for k in ["move", "aim"]:  # 스틱은 화면 방향이다
 		if _input.has(k):
 			_input[k] = _input[k].rotated(-CAMERA_YAW)
@@ -192,7 +195,7 @@ func _process(dt: float) -> void:
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
 	_blocks.update(dt, sim.flat(sim.player.pos), story, show, _ride)
 	_update_fog(dt, story)
-	var aim := sim.aim()
+	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
 	_lead = _lead.lerp(_on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
 	var home := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
@@ -212,8 +215,8 @@ func _process(dt: float) -> void:
 			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
 			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
-	_lamp.visible = sim.lit() and not _opts.get("fx_low", false)
-	var held: String = hud.throwing()
+	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
+	var held: String = hud.controls.throwing()
 	var spot := Throwables.spot(sim, held) if held != "" else {}
 	for g in sim.throws:  # 던진 수류탄은 터질 때까지 범위를 보여 준다 (물러설 수 있게)
 		if sim.db.items[g.id]["throw"].kind == "frag":
@@ -248,7 +251,7 @@ func _process(dt: float) -> void:
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
 				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
-	_fx.draw_bullets(sim.bullets, sim.can_see)
+	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p))
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
 	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
@@ -277,7 +280,7 @@ func _update_fog(dt: float, story: int) -> void:
 	var scale := FOG_MASK_PX / _fog_span
 	var origin := ((sim.flat(sim.player.pos) - Vector2.ONE * _fog_span / 2.0) * scale).floor() / scale  # 픽셀에 맞춰 옮겨야 경계가 떨리지 않는다
 	var lift: Vector2 = origin + sim.player.pos - sim.flat(sim.player.pos)
-	var pts := sim.vision_polygon()
+	var pts := Senses.vision_polygon(sim)
 	for i in pts.size():
 		pts[i] = (pts[i] - lift) * scale
 	_fog_fan.center = (sim.player.pos - lift) * scale
@@ -344,7 +347,7 @@ func _on_stage(lead: Vector2) -> Vector2:
 
 ## 창을 새로 연다: 가운데는 물건을 누를 때까지 비워 둔다
 func _open_bag() -> void:
-	hud.sel = {}
+	hud.window.sel = {}
 	_show_window()
 
 
@@ -355,7 +358,7 @@ func _show_window(note := "") -> void:
 ## r: 방금 한 일의 결과. 다룬 물건의 새 자리(sel)를 이어서 고르고, 칸이 밀렸을 수 있으면 고르기를 푼다
 func _after_transfer(r: Dictionary) -> void:
 	if r.ok:
-		hud.sel = r.get("sel", hud.sel if hud.sel.get("src") == "slot" else {})
+		hud.window.sel = r.get("sel", hud.window.sel if hud.window.sel.get("src") == "slot" else {})
 	hud.show_state(sim.hud(), sim.events)  # 획득 알림·배낭 칸 수
 	sim.events.clear()
 	_show_window(r.get("reason", ""))

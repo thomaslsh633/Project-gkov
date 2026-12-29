@@ -6,7 +6,7 @@ extends RefCounted
 const Inventory = preload("res://core/inventory.gd")
 const Facilities = preload("res://core/facilities.gd")
 
-const CONTAINERS := ["stash", "backpack", "pouch", "loot"]  # loot: 레이드에서 열어 둔 상자 (RaidSim.gear가 잠깐 넣어 준다)
+const CONTAINERS := ["stash", "backpack", "pouch", "loot"]  # loot: 레이드에서 열어 둔 상자 (bag.gd의 gear가 잠깐 넣어 준다)
 const QUICK_CATEGORIES := ["consumable", "throw"]  # 퀵슬롯에 등록할 수 있는 물건
 const MELEE_SLOT := "melee"
 

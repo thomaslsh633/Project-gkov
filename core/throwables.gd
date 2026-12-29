@@ -4,7 +4,9 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
-const Inventory = preload("res://core/inventory.gd")
+const Gunplay = preload("res://core/gunplay.gd")
+const Interact = preload("res://core/interact.gd")
+const Supplies = preload("res://core/supplies.gd")
 
 
 ## 투척 버튼이 던질 물건: 배낭·주머니 앞쪽부터. 없으면 ""
@@ -25,7 +27,7 @@ static func spot(sim, id: String) -> Dictionary:
 
 static func launch(sim, id: String) -> void:
 	var s := spot(sim, id)
-	sim._remove_carried(id, 1)
+	Supplies.remove_carried(sim, id, 1)
 	sim.player.search = -1
 	var d: Dictionary = sim.db.items[id]["throw"]
 	sim.throws.append({"id": id, "pos": sim.player.pos, "dir": sim.player.facing, "left": s.dist, "dist": s.dist,
@@ -40,7 +42,7 @@ static func update(sim, dt: float) -> void:
 	var live := []
 	for g in sim.throws:
 		var step := minf(float(sim.rules.player.throw_speed) * dt, g.left)
-		sim.break_glass(g.pos, g.pos + g.dir * step, true)
+		Interact.break_glass(sim, g.pos, g.pos + g.dir * step, true)
 		g.pos += g.dir * step
 		g.left -= step
 		g.t -= dt
@@ -70,16 +72,16 @@ static func explode(sim, at: Vector2, d: Dictionary) -> void:
 		if sim.enemies[i].hp > 0.0:
 			var w := _blast(sim, at, sim.enemies[i].pos, d)
 			if not w.is_empty():
-				sim._hit_enemy(i, w)
+				Gunplay.hit_enemy(sim, i, w)
 	var mine := _blast(sim, at, sim.player.pos, d)
 	if not mine.is_empty():
-		sim._hit_player(mine, at.direction_to(sim.player.pos))
+		Gunplay.hit_player(sim, mine, at.direction_to(sim.player.pos))
 	var near := Rect2i(Grid.cell_of(at), Vector2i.ONE).grow(ceili(float(d.radius)))
 	for i in near.get_area():
 		var c := near.position + Vector2i(i % near.size.x, i / near.size.x)
 		for side in [Vector2i.LEFT, Vector2i.UP]:
 			if Grid.side(sim.layout.walls, sim.layout.size, c, side) == Grid.WINDOW and (Vector2(c) + Vector2(0.5, 0.5) + Vector2(side) * 0.5).distance_to(at) <= float(d.radius):
-				sim.shatter(c, side, false)
+				Interact.shatter(sim, c, side, false)
 	EnemyAI.hear(sim, at)
 
 
