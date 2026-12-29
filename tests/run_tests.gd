@@ -70,6 +70,8 @@ func _initialize() -> void:
 		_test_settings_018()
 		_test_view_025()
 		_test_lift_screen_026()
+		await _test_mod_screen_027()
+		await _test_raid_window_027()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -178,7 +180,7 @@ func test_controls_editor() -> void:
 	_find_button(t, "조작키").pressed.emit()
 	var e = t._overlay
 	await process_frame
-	check(e.get_viewport_rect().size == Vector2(1280, 720) and e._keys.size() == 9, "편집기: 처음에는 기본 키 9개")
+	check(e.get_viewport_rect().size == Vector2(1280, 720) and e._keys.size() == 12, "편집기: 처음에는 기본 키 12개")
 
 	# 끌어 옮기기: 살짝 떨린 것은 옮기지 않고, 화면 밖으로 끌면 끝에서 멈춘다
 	var roll: Vector2 = e._keys.roll.at
@@ -207,7 +209,7 @@ func test_controls_editor() -> void:
 	for name in ["사격 2", "무기 교체", "가방"]:
 		e._add_b.pressed.emit()
 		_find_button(e, name).pressed.emit()
-	check(e.selected == "bag" and e._keys.size() == 11 and e._overlaps().is_empty(), "편집기: 추가한 키가 골라지고 겹치지 않음: %s" % [e._overlaps()])
+	check(e.selected == "bag" and e._keys.size() == 14 and e._overlaps().is_empty(), "편집기: 추가한 키가 골라지고 겹치지 않음: %s" % [e._overlaps()])
 	_drag(e, e._keys.bag.at, e._keys.fire2.at)
 	check(e._overlaps() == ["사격 2", "가방"] and e._hint.text.begins_with("⚠"), "편집기: 겹침 경고: %s" % [e._overlaps()])
 	_drag(e, e._keys.bag.at, Vector2(300, 260))
@@ -258,7 +260,7 @@ func test_controls_editor() -> void:
 	check(not g.settings.controls.is_empty(), "되돌리기: 닫으면 그대로")
 	_find_button(e, "처음 배치로").pressed.emit()
 	_find_button(e, "되돌리기").pressed.emit()
-	check(g.settings.controls.is_empty() and e._keys.size() == 9, "되돌리기: 기본 키 9개로")
+	check(g.settings.controls.is_empty() and e._keys.size() == 12, "되돌리기: 기본 키 12개로")
 
 	# Android 뒤로 가기: 편집기 → 큰 분류 → 닫힘
 	for left in [true, false]:
@@ -508,9 +510,9 @@ func test_hideout_logic() -> void:
 	check(_labels(HideoutLogic.actions({"src": "slot", "slot": "bag"}, p, db, "gear", "")) == "해제 → 창고", "가방 슬롯은 창고로만 해제")
 
 	var w := "\n".join(HideoutLogic.deploy_warnings(SaveCodec.new_profile(db), db))
-	check("무기가 없습니다" in w and "배낭이 없어" in w, "빈 장비 경고")
+	check("무기 없음" in w and "배낭 없음" in w, "빈 장비 경고")
 	p = Loadout.equip(p, db, "stash", 0, "primary").profile
-	check("9mm 구경" in "".join(HideoutLogic.deploy_warnings(p, db)), "탄약 없음 경고")
+	check("탄약 없음 (9mm)" in "".join(HideoutLogic.deploy_warnings(p, db)), "탄약 없음 경고")
 	p.backpack = [Inventory.new_stack(db.items, "ammo_9mm", 30)]
 	check(HideoutLogic.deploy_warnings(p, db).is_empty(), "준비되면 경고 없음")
 	check(HideoutLogic.value_at_risk(p, db) == 350 + 400 + 120, "위험 가치 = 장착 + 배낭")
@@ -746,6 +748,9 @@ func test_raid_sim() -> void:
 	_test_windows_023()
 	_test_under_024()
 	_test_lift_026()
+	_test_modding_027()
+	_test_raid_gear_027()
+	_test_quick_027()
 
 	# 적에게 당하면 사망
 	var L2 := _room_layout(16, 16)
@@ -1338,14 +1343,15 @@ func _test_combat_014b() -> void:
 	# 부착물: 장착한 총에만, 맞는 종류만, 같은 칸은 교체
 	var p := _profile_with(["mod_silencer", "mod_grip", "mod_extmag"])
 	p.credits = 10000
-	check(not Loadout.attach(p, db, "stash", 0, "primary").ok, "무기 없으면 부착 불가")
+	var main := {"src": "slot", "slot": "primary"}
+	check(not Loadout.attach(p, db, "stash", 0, main).ok, "무기 없으면 부착 불가")
 	p.equipment.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
-	check(not Loadout.attach(p, db, "stash", 1, "primary").ok, "권총에 앞손잡이는 안 맞음")
+	check(not Loadout.attach(p, db, "stash", 1, main).ok, "권총에 앞손잡이는 안 맞음")
 	var acts := _labels(HideoutLogic.actions({"src": "stash", "index": 0}, p, db, "gear", ""))
 	check("주무기에 부착" in acts, "맞는 부착물은 '주무기에 부착' 버튼: " + acts)
-	var r := Loadout.attach(p, db, "stash", 0, "primary")
+	var r := Loadout.attach(p, db, "stash", 0, main)
 	check(r.ok and r.profile.equipment.primary.mods == {"muzzle": "mod_silencer"} and r.profile.stash.size() == 2, "소음기 부착")
-	p = Loadout.attach(r.profile, db, "stash", 1, "primary").profile  # 확장 탄창
+	p = Loadout.attach(r.profile, db, "stash", 1, main).profile  # 확장 탄창
 	check(p.equipment.primary.mods.size() == 2 and is_equal_approx(Loadout.carry_weight(p, db), 0.9 + 0.3 + 0.25), "부착물 무게도 소지 무게에")
 	var w := Combat.apply_mods(db.items.pistol_p12.weapon, p.equipment.primary.mods.values().map(func(m): return db.items[m].mod))
 	check(w.mag_size == 18 and is_equal_approx(w.reload_sec, 1.9) and w.noise == 5.0, "확장 탄창 ×1.5·재장전 +0.3, 소음기 소리 5m")
@@ -1356,7 +1362,7 @@ func _test_combat_014b() -> void:
 	var cleaned: Dictionary = SaveCodec.decode(JSON.stringify(odd), db).profile
 	check(cleaned.equipment.primary.mods == {"muzzle": "mod_silencer"} and cleaned.stash.size() == 1 and cleaned.stash[0].id == "mod_grip",
 			"맞지 않는 부착물은 떼어 창고로, 없는 것은 제거")
-	r = Loadout.detach(p, db, "primary", "muzzle", "stash")
+	r = Loadout.detach(p, db, main, "muzzle", "stash")
 	check(r.ok and r.profile.equipment.primary.mods == {"mag": "mod_extmag"} and Inventory.count(r.profile.stash, "mod_silencer") == 1, "부착물 떼기")
 	var lo := _raid_loadout()
 	lo.equipment.primary = p.equipment.primary.duplicate(true)
@@ -1990,13 +1996,11 @@ func _test_crafting_018() -> void:
 	bad.recipes.mod_2x.level = 99
 	bad.facilities.storage.levels[1].level = 0
 	bad.rules.xp.levels[3] = 1
-	bad.base.notes[0].at = [99, 1]
-	bad.range.notes[0].text = ""
 	bad.difficulty.custom.limits.enemy_vision = [0.5, 3.0]
 	bad.difficulty.custom.limits.enemy_hp = [0, 2]
 	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
 	for want in ["recipes/kit_weapon: items: 아이템 'nothing'", "recipes/ammo_9mm: 재료는 자기 자신이", "recipes/mod_2x: level은 1~", "facilities/storage 2단계: level은",
-			"xp.levels는 점점 커져야", "base: notes는", "range: notes는", "시작하자마자 발견됨", "difficulty/custom: limits.enemy_hp"]:
+			"xp.levels는 점점 커져야", "시작하자마자 발견됨", "difficulty/custom: limits.enemy_hp"]:
 		check(want in errs, "검증기: %s" % want)
 
 
@@ -2886,6 +2890,306 @@ func _test_lift_screen_026() -> void:
 	raid._process(1.0 / 30.0)
 	check(l.at == 2 and l.open and raid._ride == -1 and raid._surface.visible and sim.floor_of(sim.player.pos) == 2, "3층에 도착해 문이 열림")
 	raid.queue_free()
+
+
+## 총마다 정해진 부착 칸, 어디에 있는 총이든 부착, 수치 표와 부착물 목록
+func _test_modding_027() -> void:
+	var guns: Array = db.items.values().filter(func(d): return d.has("weapon") and d.weapon.has("mag_size"))
+	check(guns.all(func(d): return d.weapon.mod_slots.size() == int(db.rules.mod_slots_by_rarity[int(d.rarity) - 1])), "부착 칸 수는 등급이 정함")
+	var by: Array = db.rules.mod_slots_by_rarity
+	check(range(1, 5).all(func(i): return by[i] >= by[i - 1]) and by[3] > by[2] and by[2] > by[1] and by[1] > by[0], "등급이 높을수록 부착 칸이 많음: %s" % [by])
+	var bad: Dictionary = db.duplicate(true)
+	bad.items.pistol_p12.weapon.mod_slots = ["muzzle", "tactical"]
+	bad.items.smg_v9.weapon.mod_slots = ["muzzle", "muzzle", "tactical", "mag"]
+	bad.items.shotgun_s12.weapon.mod_slots = ["scope", "grip", "stock", "mag"]
+	bad.items.mod_dot.mod.fits.append("pistol_x")
+	bad.rules.quick_slots = 5
+	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	check(["pistol_p12: weapon.mod_slots", "smg_v9: weapon.mod_slots", "shotgun_s12: 'mag' 칸에", "'pistol_x'", "quick_slots"].all(func(t): return t in errs), "부착 칸 데이터 검사: " + errs)
+
+	# 창고에 있는 총에도 달 수 있고, 앞 칸이 빠져 밀린 총의 자리를 돌려준다
+	var p := _profile_with(["mod_silencer", "copper_wire", "pistol_p12"])
+	var r := Loadout.attach(p, db, "stash", 0, {"src": "stash", "index": 2})
+	check(r.ok and r.sel == {"src": "stash", "index": 1} and Loadout.at(r.profile, r.sel).mods == {"muzzle": "mod_silencer"}, "창고의 총에 부착: %s" % [r.get("sel")])
+	check(not Loadout.attach(p, db, "stash", 0, {"src": "stash", "index": 1}).ok and not Loadout.attach(p, db, "stash", 9, {"src": "stash", "index": 2}).ok, "총이 아닌 것·없는 칸 거부")
+	var off := Loadout.detach(r.profile, db, r.sel, "muzzle", "stash")
+	check(off.ok and Inventory.count(off.profile.stash, "mod_silencer") == 1 and not Loadout.at(off.profile, r.sel).has("mods"), "창고의 총에서 떼기")
+
+	var stats := HideoutLogic.gun_stats(Loadout.at(r.profile, r.sel), db)
+	check(stats.filter(func(s): return s[2]).map(func(s): return s[0]) == ["탄속", "총소리"], "수치 표: 달라진 줄만 표시 %s" % [stats])
+	var q := _profile_with(["pistol_p12", "mod_extmag", "mod_fastmag", "mod_extmag", "mod_dot"])
+	var gun := {"src": "stash", "index": 0}
+	check(HideoutLogic.mod_parts(q, db, gun, "").map(func(a): return a.args[1]) == [1, 2] and HideoutLogic.mod_parts(q, db, gun, "muzzle").is_empty(), "맞는 부착물만, 같은 것은 하나만")
+	q = Loadout.attach(q, db, "stash", 1, gun).profile
+	check(HideoutLogic.mod_parts(q, db, gun, "mag").map(func(a): return a.method) == ["detach", "attach", "attach"], "단 칸을 고르면 떼기가 먼저")
+	check(HideoutLogic.guns(q, db) == [gun], "모딩할 총 목록")
+	check(Loadout.mod_fits(db, "smg_k45", "mod_dot") and not Loadout.mod_fits(db, "smg_v9", "mod_dot"), "같은 종류의 총이라도 없는 칸에는 못 단다 (V9은 조준경 칸 없음)")
+	for d in guns:
+		check(d.weapon.mod_slots.all(func(s): return not HideoutLogic.mods_for(db, d.id, s).is_empty()), "%s: 칸마다 맞는 부착물이 있음" % d.id)
+
+
+## 들고 있는 탄: 배낭·주머니·탄창·바닥
+func _rounds(sim, id: String) -> int:
+	var n := Inventory.count(sim.loadout.backpack + sim.loadout.pouch, id)
+	for slot in sim.player.mag:
+		n += int(sim.player.mag[slot]) if sim.player.ammo[slot] == id else 0
+	for c in sim.crates:
+		n += Inventory.count(c.items, id) if c.items != null else 0  # 아직 안 연 상자
+	return n
+
+
+## 레이드 중 장비 교체와 부착: 탄은 늘거나 줄지 않고, 수치가 바로 바뀐다
+func _test_raid_gear_027() -> void:
+	var L := _room_layout(16, 16)
+	L.crates = [{"cell": Vector2i(3, 2), "table": "crate_common"}]
+	var main := {"src": "slot", "slot": "primary"}
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.loadout.backpack.append(Inventory.new_stack(db.items, "mod_extmag", 1))
+	check(sim.gear("attach", ["backpack", 2, main]).ok and sim.player.mag.primary == 12, "확장 탄창을 달아도 든 탄은 그대로")
+	sim.tick(1.0 / 30.0, {"reload": true})
+	_run(sim, 3.0)
+	check(sim.player.mag.primary == 18 and _rounds(sim, "ammo_9mm") == 30, "달고 재장전하면 18발")
+	check(sim.gear("detach", [main, "mag", "backpack"]).ok and sim.player.mag.primary == 12 and _rounds(sim, "ammo_9mm") == 30, "떼면 넘치는 탄은 배낭으로")
+
+	# 총 바꾸기: 넣어 둔 탄은 돌아오고 새 총은 빈 탄창
+	sim.loadout.backpack.append(Inventory.new_stack(db.items, "smg_v9", 1))
+	var r: Dictionary = sim.gear("equip", ["backpack", sim.loadout.backpack.size() - 1, "primary"])
+	check(r.ok and r.sel == main and sim.player.mag.primary == 0 and _rounds(sim, "ammo_9mm") == 30 and sim._weapon_def("primary").id == "smg_v9", "배낭의 총으로 교체")
+	check(sim.loadout.backpack.any(func(s): return s.id == "pistol_p12") and not sim.loadout.has("loot"), "쓰던 총은 배낭으로")
+	check(_shots(_run(sim, 0.3, {"fire": true})) == 0, "바꾼 총은 재장전 전에는 못 쏨")
+	sim.tick(1.0 / 30.0, {"reload": true})
+	_run(sim, 4.0)
+	check(_shots(_run(sim, 0.3, {"fire": true})) > 0, "재장전하면 쏠 수 있음")
+
+	# 해제: 다른 무기로 넘어가고, 다 벗으면 빈손. 상자가 닫혀 있으면 발밑에, 열려 있으면 상자로
+	sim.loadout.equipment.melee = null
+	sim.gear("equip", ["backpack", sim.loadout.backpack.find_custom(func(s): return s.id == "pistol_p12"), "secondary"])
+	var had := _rounds(sim, "ammo_9mm")
+	var piles: int = sim.crates.size()
+	check(sim.gear("unequip", ["primary", "loot"]).ok and sim.player.slot == "secondary" and sim.crates.size() == piles + 1 \
+			and sim.crates[-1].items.any(func(s): return s.id == "smg_v9") and _rounds(sim, "ammo_9mm") == had, "총 버리기: 발밑에, 탄은 배낭으로, 보조무기로 바뀜")
+	sim._open_crate(0)
+	sim.crates[0].items = [Inventory.new_stack(db.items, "rifle_r5", 1)]
+	check(sim.gear("equip", ["loot", 0, "secondary"]).ok and sim.crates[0].items.size() == 1 and sim.crates[0].items[0].id == "pistol_p12", "상자의 총과 바로 맞바꾸기")
+	check(sim.gear("unequip", ["secondary", "loot"]).ok and sim.player.slot == "" and sim.hud().weapon == "무기 없음", "마지막 무기까지 상자에: 빈손")
+	_run(sim, 0.2, {"fire": true, "reload": true, "swap": true})
+	sim.close()
+
+	# 가방: 물건이 든 채로는 벗거나 더 작은 것으로 못 바꾼다. 자리가 없으면 탄은 발밑에
+	check(not sim.gear("unequip", ["bag", "loot"]).ok and sim.loadout.equipment.bag != null, "물건이 든 배낭은 못 벗음")
+	var full = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16))
+	full.loadout.backpack = [Inventory.new_stack(db.items, "smg_v9", 1)]
+	for i in 11:
+		full.loadout.backpack.append(Inventory.new_stack(db.items, "copper_wire", 1))
+	check(full.gear("equip", ["backpack", 0, "primary"]).ok and _rounds(full, "ammo_9mm") == 12, "배낭이 가득해도 교체되고 탄은 남음")
+	check(Inventory.count(full.loadout.pouch, "ammo_9mm") == 12, "배낭이 가득하면 주머니로")
+	full.gear("equip", ["backpack", 11, "primary"])
+	full.player.mag.primary = 5
+	full.player.ammo.primary = "ammo_9mm"
+	full.loadout.pouch = [Inventory.new_stack(db.items, "copper_wire", 1), Inventory.new_stack(db.items, "copper_wire", 1)]
+	check(full.gear("equip", ["backpack", 11, "primary"]).ok and full.crates.size() == 1 and Inventory.count(full.crates[0].items, "ammo_9mm") == 5, "주머니도 가득하면 발밑에")
+	full.outcome = "died"
+	check(not full.gear("unequip", ["primary", "loot"]).ok, "끝난 뒤에는 못 바꿈")
+
+	# 산 시설(주머니 확장)이 레이드에서도 이어진다
+	var p := SaveCodec.new_profile(db)
+	p.facilities = {"pouch": 2}
+	check(Loadout.capacity(RaidRules.deploy(p, db, "factory").loadout, db, "pouch") == Loadout.capacity(p, db, "pouch") and Loadout.capacity(p, db, "pouch") == 4, "넓힌 안전 주머니가 레이드에서도 4칸")
+
+
+## 퀵슬롯: 등록·맞바꾸기·비우기, 저장, 레이드에서 쓰기
+func _test_quick_027() -> void:
+	var p := SaveCodec.new_profile(db)
+	check(p.quick == ["", "", ""], "새 프로필은 빈 퀵슬롯 3칸")
+	p = Loadout.set_quick(p, db, 0, "medkit").profile
+	p = Loadout.set_quick(p, db, 1, "throw_smoke").profile
+	check(Loadout.set_quick(p, db, 1, "medkit").profile.quick == ["throw_smoke", "medkit", ""], "이미 있는 물건은 두 칸을 맞바꿈")
+	check(not Loadout.set_quick(p, db, 2, "ammo_9mm").ok and not Loadout.set_quick(p, db, 3, "medkit").ok and not Loadout.set_quick(p, db, 2, "gone").ok, "탄·없는 칸·없는 물건 거부")
+	var back := SaveCodec.decode(SaveCodec.encode(p), db)
+	check(back.ok and back.profile == p, "퀵슬롯 저장 왕복")
+	for raw in ["x", 3, null, ["gone", "medkit", "medkit", 7, "bandage"]]:
+		var d := SaveCodec.decode(JSON.stringify({"version": 1, "quick": raw}), db)
+		check(d.ok and d.profile.quick == (["", "medkit", ""] if raw is Array else ["", "", ""]), "망가진 퀵슬롯 정리: %s" % [raw])
+
+	# 정산: 레이드에서 바꾼 등록은 남는다. 앱이 꺼졌으면 출격 전 그대로
+	var out := RaidRules.deploy(p, db, "factory")
+	out.loadout.quick = ["bandage", "", ""]
+	for o in ["extracted", "died", "abandoned"]:
+		check(RaidRules.settle(out.profile, o, out.loadout).profile.quick == (p.quick if o == "abandoned" else ["bandage", "", ""]), "정산 뒤 퀵슬롯 (%s)" % o)
+
+	# 레이드: 고른 약을 쓰고, 투척물은 투척 버튼이 던질 것을 정한다
+	var lo := _raid_loadout()
+	lo.backpack.append_array(["medkit", "throw_frag", "throw_smoke"].map(func(id): return Inventory.new_stack(db.items, id, 1)))
+	lo.quick = ["medkit", "throw_smoke", "painkiller"]
+	var sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	var q: Array = sim.hud().quick
+	check(not q[0].enabled and q[1].enabled and not q[2].enabled and RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16)).hud().quick == [{}, {}, {}], "퀵슬롯 버튼: 다치지 않으면 약 꺼짐, 없는 물건 꺼짐, 빈 칸 없음")
+	sim.tick(1.0 / 30.0, {"quick": 0})
+	check(sim.player.heal_left <= 0.0, "다치지 않았으면 약을 낭비하지 않음")
+	sim.player.hp = 90.0
+	sim.tick(1.0 / 30.0, {"quick": 0})
+	check(sim.player.heal_item == "medkit" and sim.player.heal_left > 0.0, "치료 버튼은 붕대를 고를 때도 퀵슬롯은 고른 약을 씀")
+	_run(sim, 8.0)
+	check(sim.player.hp == float(db.rules.player.hp) and Inventory.count(sim.loadout.backpack, "bandage") == 2, "퀵슬롯 치료 끝")
+	var first: String = sim.hud().throw_label
+	sim.tick(1.0 / 30.0, {"quick": 1})
+	check(first.begins_with(db.items.throw_frag.short) and sim.hud().throw_label.begins_with(db.items.throw_smoke.short), "투척물 고르기: %s → %s" % [first, sim.hud().throw_label])
+	sim.tick(1.0 / 30.0, {"throw": true})
+	check(sim.throws[0].id == "throw_smoke" and sim.hud().throw_label == first and not sim.hud().quick[1].enabled, "고른 것을 던지고, 떨어지면 다음 것으로")
+	for i in [2, -1]:
+		sim.tick(1.0 / 30.0, {"quick": i})
+
+
+## 거점의 모딩 화면: 장비 탭의 버튼 → 전체 화면 → 칸 고르기 → 달기·떼기 → 뒤로
+func _test_mod_screen_027() -> void:
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.equipment.primary = Inventory.new_stack(db.items, "rifle_m7", 1)
+	g.profile.stash = ["copper_wire", "mod_grip", "mod_silencer", "dmr_l10", "bandage"].map(func(id): return Inventory.new_stack(db.items, id, 1))
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	g.profile.facilities = {"pouch": 2}
+	h.open_page("gear")
+	check(_find_button(h, "총기 모딩") == null, "총을 고르기 전에는 모딩 버튼이 없음")
+	_find_cell(h, "붕대").pressed.emit()
+	check(_find_button(h, "총기 모딩") == null, "총이 아닌 물건에도 없음")
+	h.sel = {"src": "stash", "index": 3}
+	h.refresh()
+	check(h._bar.is_ancestor_of(_find_button(h, "총기 모딩")), "총을 고르면 아래 동작 줄에 모딩 버튼")
+	_find_button(h, "총기 모딩").pressed.emit()
+	await process_frame
+	check(h.page == "mod" and h.sel == {"src": "stash", "index": 3} and h._title.visible and not h._tabs.gear.visible and not h._bar_panel.visible, "총기 모딩: 고른 총을 들고 전체 화면으로")
+	check(h._body.get_global_rect().end.y <= 720 and h._body.get_child_count() == 3 and h._body.get_children().all(func(c): return Rect2(0, 0, 1280, 720).encloses(c.get_global_rect())), "모딩 화면이 화면 안에 들어감")
+	check(_find_button(h._body, "소음기") == null and _find_button(h._body, "앞손잡이") == null, "지정사수 소총에는 맞지 않는 부착물이 안 보임")
+	_find_cell(h._body, "M7").pressed.emit()
+	check(h.sel == {"src": "slot", "slot": "primary"}, "총 바꿔 고르기: %s" % h.sel)
+	_find_button(h._body, "총구").pressed.emit()
+	check(h.mod_slot == "muzzle" and _find_button(h._body, "앞손잡이") == null, "칸을 고르면 그 칸의 부착물만")
+	_find_button(h._body, "소음기").pressed.emit()
+	check(g.profile.equipment.primary.get("mods") == {"muzzle": "mod_silencer"} and h.sel.get("slot") == "primary" and h.mod_slot == "muzzle", "누르면 바로 달리고 총과 칸은 그대로")
+	_find_button(h._body, "소음기 떼기").pressed.emit()
+	check(not g.profile.equipment.primary.has("mods") and Inventory.count(g.profile.stash, "mod_silencer") == 1, "떼면 창고로")
+	_find_button(h, "← 뒤로").pressed.emit()
+	check(h.page == "gear" and h.visible and h._tabs.gear.visible and not h._title.visible, "뒤로: 장비 탭으로")
+
+	# 퀵슬롯: 약을 고른 채 빈 칸을 누르면 등록, 등록한 칸을 고르면 비우기
+	var quick := func(i: int): return h._body.get_child(0).get_child(1).find_children("*", "GridContainer", true, false)[0].get_child(i)
+	check(quick.call(2).disabled, "아무것도 안 고르면 빈 퀵슬롯은 안 눌림")
+	_find_cell(h, "붕대").pressed.emit()
+	quick.call(2).pressed.emit()
+	check(g.profile.quick == ["", "", "bandage"], "퀵슬롯 등록: %s" % [g.profile.quick])
+	h.sel = {}
+	h.refresh()
+	quick.call(2).pressed.emit()
+	_find_button(h, "퀵슬롯 비우기").pressed.emit()
+	check(g.profile.quick == ["", "", ""], "퀵슬롯 비우기")
+	await process_frame
+	check(h._bar_panel.get_global_rect().end.y <= 720 and h._body.get_children().all(func(c): return c.get_global_rect().end.y <= h._bar_panel.position.y + 12), "장비 탭이 화면 안에 들어감 (주머니 4칸)")
+
+	# 거점의 모딩대에서 바로 열면 뒤로는 거점으로. 총이 없어도 열린다
+	check(db.base.stations.values().any(func(s): return s.page == "mod"), "거점에 총기 모딩대")
+	g.profile.equipment.primary = null
+	g.profile.stash = []
+	h.open_page("mod")
+	check(h.sel == {} and h.page == "mod", "총이 없는 모딩 화면")
+	var closed := [0]
+	h.closed.connect(func(): closed[0] += 1)
+	_find_button(h, "← 뒤로").pressed.emit()
+	check(closed[0] == 1 and not h.visible, "모딩대에서 열었으면 뒤로는 거점으로")
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
+
+
+## 레이드 창: 왼쪽 가방(장비·퀵슬롯·배낭·주머니), 가운데 모딩 판, 오른쪽 전리품
+func _test_raid_window_027() -> void:
+	var L := _room_layout(16, 16)
+	L.map = db.maps.factory
+	L.crates = [{"cell": Vector2i(3, 2), "table": "crate_common"}]
+	var lo := _raid_loadout()
+	lo.equipment.bag = Inventory.new_stack(db.items, "bag_large", 1)
+	lo.equipment.secondary = Inventory.new_stack(db.items, "rifle_m7", 1)
+	lo.backpack.append_array(["mod_silencer", "smg_v9", "medkit"].map(func(id): return Inventory.new_stack(db.items, id, 1)))
+	lo.facilities = {"pouch": 2}
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", lo, null, 1, {}, L)
+	var sim = raid.sim
+	var hud: RaidHud = raid.hud
+	sim._open_crate(0)
+	sim.crates[0].items = ["bandage", "rifle_r5", "mod_grip"].map(func(id): return Inventory.new_stack(db.items, id, 1))
+	raid._open_bag()
+	await process_frame
+	await process_frame
+	var panels: Array = hud._window.get_children().map(func(c): return c.get_global_rect())
+	var view := Rect2(0, 0, 1280, 720)
+	var apart := true
+	for i in panels.size():
+		for j in i:
+			apart = apart and not panels[i].intersects(panels[j])
+	check(panels.size() == 3 and apart and panels.all(func(r): return view.encloses(r)), "세 판이 화면 안에서 겹치지 않음: %s" % [panels])
+	check(_find_button(hud._window, "총구") != null and _find_button(hud._window, "조준경") == null, "열면 든 총의 모딩 판 (P12: 조준경 칸 없음)")
+	_find_button(hud._window, "소음기").pressed.emit()
+	check(sim.loadout.equipment.primary.get("mods") == {"muzzle": "mod_silencer"} and _find_button(hud._window, "총구").text.ends_with("소음기"), "레이드에서 부착")
+
+	# 칸 찾기: 자리로
+	var cell := func(at: Dictionary):
+		for c in hud._window.find_children("*", "Button", true, false):
+			if c is RaidHud.DragCell and c.at == at:
+				return c
+		return null
+	cell.call({"src": "slot", "slot": "secondary"}).pressed.emit()
+	check(hud.sel == {"src": "slot", "slot": "secondary"} and _find_button(hud._window, "조준경") != null, "다른 총을 누르면 그 총의 판")
+	cell.call({"src": "slot", "slot": "secondary"}).pressed.emit()
+	check(hud.sel.is_empty() and hud._window.get_child_count() == 2, "다시 누르면 가운데가 비어 게임 화면이 보임")
+	var smg: int = sim.loadout.backpack.find_custom(func(s): return s.id == "smg_v9")
+	cell.call({"src": "backpack", "index": smg}).pressed.emit()
+	_find_button(hud._window, "주무기 장착").pressed.emit()
+	check(sim.loadout.equipment.primary.id == "smg_v9" and hud.sel == {"src": "slot", "slot": "primary"}, "골라서 장착: 판이 새 총으로 이어짐")
+
+	# 끌어 놓기: 총 → 장비 칸, 부착물 → 총, 장비 → 배낭, 약 → 퀵슬롯, 퀵슬롯 → 밖
+	cell.call({"src": "slot", "slot": "secondary"})._drop_data(Vector2.ZERO, {"src": "loot", "index": 1})
+	check(sim.loadout.equipment.secondary.id == "rifle_r5", "전리품의 총을 장비 칸으로")
+	cell.call({"src": "slot", "slot": "primary"})._drop_data(Vector2.ZERO, {"src": "loot", "index": sim.crates[0].items.find_custom(func(s): return s.id == "mod_grip")})
+	check(sim.loadout.equipment.primary.get("mods") == {"grip": "mod_grip"}, "부착물을 총 위에 놓기")
+	cell.call({"src": "slot", "slot": "helmet"})._drop_data(Vector2.ZERO, {"src": "loot", "index": 0})
+	check(sim.loadout.equipment.helmet == null and _find_label(hud._window, "⚠") != null, "맞지 않으면 이유를 보여 줌")
+	cell.call({"src": "backpack", "index": sim.loadout.backpack.size()})._drop_data(Vector2.ZERO, {"src": "slot", "slot": "secondary"})
+	check(sim.loadout.equipment.secondary == null and sim.loadout.backpack.any(func(s): return s.id == "rifle_r5"), "장비를 배낭으로")
+	var med: int = sim.loadout.backpack.find_custom(func(s): return s.id == "medkit")
+	cell.call({"src": "quick", "index": 1})._drop_data(Vector2.ZERO, {"src": "backpack", "index": med})
+	check(sim.loadout.quick == ["", "medkit", ""], "약을 퀵슬롯으로")
+	cell.call({"src": "backpack", "index": med}).pressed.emit()
+	cell.call({"src": "quick", "index": 2}).pressed.emit()
+	check(sim.loadout.quick == ["", "", "medkit"], "고른 뒤 퀵슬롯을 눌러 옮기기")
+	hud._window._drop_data(Vector2.ZERO, {"src": "quick", "index": 2})
+	check(sim.loadout.quick == ["", "", ""], "창 밖에 놓으면 퀵슬롯 비우기")
+	sim.gear("set_quick", [0, "medkit"])
+	cell.call({"src": "loot", "index": 0}).pressed.emit()
+	check(sim.loadout.backpack.any(func(s): return s.id == "bandage" and int(s.qty) == 3), "전리품은 누르면 바로 배낭으로")
+	cell.call({"src": "loot", "index": 0}).long_pressed.emit()
+	check(hud.sel == {"src": "loot", "index": 0}, "전리품을 길게 누르면 살펴보기")
+
+	# 화면의 퀵슬롯 버튼
+	hud.close_window()
+	sim.player.hp = 50.0
+	raid._physics_process(1.0 / 30.0)
+	check(hud._pads.quick1.visible and hud._pads.quick1.enabled and not hud._pads.quick2.visible, "등록한 칸만 버튼이 보임")
+	var at: Vector2 = hud._pads.quick1.get_global_rect().get_center()
+	_touch(hud, 0, at, true)
+	raid._physics_process(1.0 / 30.0)
+	_touch(hud, 0, at, false)
+	check(sim.player.heal_item == "medkit" and sim.player.heal_left > 0.0, "퀵슬롯 버튼으로 치료")
+	raid.queue_free()
+
+
+func _find_label(node: Node, prefix: String) -> Label:
+	for l in node.find_children("*", "Label", true, false):
+		if l.text.begins_with(prefix):
+			return l
+	return null
 
 
 ## 블록이 차지하는 공간

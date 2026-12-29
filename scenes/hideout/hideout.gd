@@ -1,4 +1,4 @@
-## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭.
+## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭과, 탭 없이 화면 전체를 쓰는 총기 모딩(page "mod").
 ## 2단 틀: 왼쪽 = 내 것, 오른쪽 = 상대(장비 탭: 장착·배낭 | 창고, 상인 탭: 창고 | 상인 물건). 아래 = 선택한 물건의 동작 바.
 ## 칸 누르기 = 선택, 두 번 누르기 = 빠른 이동, 길게 누르기 = 상세 창. 실행은 동작 바(또는 상세 창)의 버튼으로만 한다.
 ## game(GameState)과 db는 bind()로 주입받고, 프로필이 바뀌면 화면을 통째로 다시 그린다.
@@ -11,6 +11,7 @@ signal closed
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
+const ModPanel = preload("res://scenes/ui/mod_panel.gd")
 const CharacterPreview = preload("res://scenes/ui/character_preview.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
@@ -27,7 +28,6 @@ const SEP := 12       # 열 사이
 const PAD := 16       # 패널 안쪽 여백 (좌우 합)
 const SCROLL_W := 14  # 세로 스크롤 막대 자리
 const BAR_H := 76     # 아래 동작 바 높이
-const HINT := "칸을 누르면 선택 · 두 번 누르면 빠른 이동 · 길게 누르면 상세"
 const BAR_ACTIONS := 4  # 동작 바에 보이는 버튼 수. 나머지는 상세 창에 있다
 
 var game: Node
@@ -39,10 +39,13 @@ var map_id := ""
 var trader_id := ""
 var quest_id := ""  # 의뢰 탭에서 고른 의뢰
 var recipe_id := ""  # 작업대 탭에서 고른 제작법
+var mod_slot := ""  # 모딩 화면에서 고른 부착 칸 ("" = 모든 칸)
 
 var _credits: Label
 var _status: Label  # 레벨·과적·무게
 var _tabs := {}
+var _title: Label   # 탭 대신 보이는 제목 (모딩 화면)
+var _back := ""     # 모딩 화면에서 돌아갈 탭 ("" = 거점)
 var _body: HBoxContainer
 var _bar_panel: PanelContainer
 var _bar: HBoxContainer
@@ -91,10 +94,17 @@ func _build_frame(skin: Texture2D) -> void:
 	top.add_theme_constant_override("separation", 8)
 	root.add_child(top)
 	var back := Button.new()
-	back.text = "← 거점"
+	back.text = "← 뒤로"
 	back.custom_minimum_size = Vector2(110, 60)
-	back.pressed.connect(func(): hide(); closed.emit())
+	back.pressed.connect(func():
+		if page == "mod" and _back != "":
+			_open(_back)
+		else:
+			hide()
+			closed.emit())
 	top.add_child(back)
+	_title = Style.label("총기 모딩", 24)
+	top.add_child(_title)
 	var group := ButtonGroup.new()
 	for p in PAGES:
 		var b := Button.new()
@@ -150,12 +160,13 @@ func _notification(what: int) -> void:
 ## 거점 시설에서 호출: 해당 탭으로 화면을 연다
 func open_page(p: String) -> void:
 	show()
+	_back = ""
 	_open(p)
 
 
-func _open(p: String) -> void:
+func _open(p: String, p_sel := {}) -> void:
 	page = p
-	sel = {}
+	sel = p_sel
 	refresh()
 
 
@@ -168,7 +179,10 @@ func refresh() -> void:
 	var weight := Loadout.carry_weight(profile, db)
 	var limit := float(db.rules.base_carry_weight)
 	_status.text = "레벨 %d   %s무게 %.1f / %.0fkg" % [Progress.level(profile, db), "⚠ 과적 " if weight > limit else "", weight, limit]
-	_tabs[page].button_pressed = true
+	for p in _tabs:
+		_tabs[p].visible = page != "mod"
+		_tabs[p].set_pressed_no_signal(p == page)
+	_title.visible = page == "mod"
 	var keep := _scrolls.map(func(s): return s.scroll_vertical) if page == _drawn else []
 	_drawn = page
 	_scrolls.clear()
@@ -177,11 +191,13 @@ func refresh() -> void:
 	for c in _body.get_children():
 		_body.remove_child(c)
 		c.queue_free()
-	if HideoutLogic.selected_stack(sel, profile) == null and sel.get("src") != "trader":
+	if Loadout.at(profile, sel) == null and sel.get("src") != "trader":
 		sel = {}
 	match page:
 		"gear":
 			_gear_page(profile)
+		"mod":
+			_mod_page(profile)
 		"trader":
 			_trader_page(profile)
 		"workbench":
@@ -203,8 +219,8 @@ func refresh() -> void:
 
 
 func _gear_page(profile: Dictionary) -> void:
-	# 왼쪽: 장착 + 안전 주머니 | 배낭
-	var col_a := _column(3 * _step() - GAP + PAD)
+	# 왼쪽: 장착 + 퀵슬롯 + 안전 주머니 | 배낭
+	var col_a := _column(3 * _step() - GAP + PAD + SCROLL_W)
 	var slots := _section(col_a, "장착")
 	slots.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
 	var grid := _new_grid(slots, 3)
@@ -214,21 +230,53 @@ func _gear_page(profile: Dictionary) -> void:
 		grid.add_child(box)
 		_cell(box, profile.equipment[slot], {"src": "slot", "slot": slot})
 		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 13, Style.DIM))
-	var pouch := _section(col_a, "안전 주머니 · 사망해도 보존")
-	_grid(pouch, profile.pouch, Loadout.capacity(profile, db, "pouch"), "pouch", 3)
+	var quick := _section(col_a, "퀵슬롯")
+	quick.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
+	var quick_grid := _new_grid(quick, 3)
+	for i in int(db.rules.quick_slots):
+		var at := {"src": "quick", "index": i}
+		_cell(quick_grid, Loadout.at(profile, at), at, str(i + 1))
+	_grid(_scroll(_section(col_a, "안전 주머니")), profile.pouch, Loadout.capacity(profile, db, "pouch"), "pouch", 3)
 
 	var cap := Loadout.capacity(profile, db, "backpack")
 	var col_b := _column(4 * _step() - GAP + PAD + SCROLL_W)
 	var bag := _section(col_b, "배낭  %d / %d칸" % [profile.backpack.size(), cap],
 			{"label": "전체 보관", "method": "store_all", "args": []} if not profile.backpack.is_empty() else {})
-	if cap == 0:
-		bag.add_child(Style.label("배낭을 장착하세요", 14, Style.DIM))
 	_grid(_scroll(bag), profile.backpack, cap, "backpack", 4)
 
 	# 오른쪽: 창고 (남은 너비에 맞춰 열 수를 정한다)
 	var right := _column(0)
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	_stash_section(profile, right, _inner_width() - col_a.custom_minimum_size.x - col_b.custom_minimum_size.x - 2 * SEP)
+
+
+## 총기 모딩: 왼쪽 가진 총 / 가운데 고른 총의 부착 칸과 수치 / 오른쪽 맞는 부착물
+func _mod_page(profile: Dictionary) -> void:
+	var guns := HideoutLogic.guns(profile, db)
+	if not sel in guns:
+		sel = guns[0] if not guns.is_empty() else {}
+	var left := _column(3 * _step() - GAP + PAD + SCROLL_W)
+	var grid := _new_grid(_scroll(_section(left, "총기  %d정" % guns.size())), 3)
+	for at in guns:
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 2)
+		grid.add_child(box)
+		_cell(box, Loadout.at(profile, at), at)
+		box.add_child(Style.label(HideoutLogic.SLOT_NAMES[at.slot] if at.src == "slot" else HideoutLogic.CONTAINER_NAMES[at.src], 13, Style.DIM))
+	var mid := _column(0)
+	mid.size_flags_horizontal = SIZE_EXPAND_FILL
+	var card := _section(mid, "부착 칸")
+	var right := _column(400)
+	if guns.is_empty():
+		_section(right, "부착물")
+		return
+	var picked := mod_slot if mod_slot in db.items[Loadout.at(profile, sel).id].weapon.mod_slots else ""
+	var panel := ModPanel.new()
+	panel.size_flags_vertical = SIZE_EXPAND_FILL  # 남는 높이는 총 그림 자리가 쓴다
+	card.add_child(panel)
+	panel.setup(profile, db, sel, picked, _rows(_section(right, ModPanel.parts_title(picked))))
+	panel.slot_picked.connect(func(s): mod_slot = s; refresh())
+	panel.action_picked.connect(_run)
 
 
 func _trader_page(profile: Dictionary) -> void:
@@ -240,7 +288,7 @@ func _trader_page(profile: Dictionary) -> void:
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	var trader: Dictionary = db.traders[trader_id]
 	var only: Array = HideoutLogic.FILTERS[filter_index][1]  # 창고 필터를 상인 물건에도 같이 쓴다
-	var list := _section(right, "%s%s · 재고 갱신까지 출격 %d회" % [trader.name, "" if only.is_empty() else " · " + HideoutLogic.FILTERS[filter_index][0],
+	var list := _section(right, "%s%s · 재고 갱신 %d회" % [trader.name, "" if only.is_empty() else " · " + HideoutLogic.FILTERS[filter_index][0],
 			Shop.restock_in(profile, db, trader_id)])
 	var grid := _new_grid(_scroll(list), _cols(half))
 	for entry in trader.stock:
@@ -289,7 +337,7 @@ func _quests_page(profile: Dictionary) -> void:
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	var box := _section(right, "의뢰 내용")
 	if quest_id == "":
-		box.add_child(Style.label("받을 수 있는 의뢰가 없습니다", 16, Style.DIM))
+		box.add_child(Style.label("없음", 16, Style.DIM))
 		return
 	var q: Dictionary = db.quests[quest_id]
 	box.add_child(Style.label(q.name, 24, Style.ACCENT))
@@ -340,12 +388,8 @@ func _deploy_page(profile: Dictionary) -> void:
 	for e in m.enemies:
 		enemies.append(db.enemies[e].name)
 	maps.add_child(Style.label("출현: " + ", ".join(enemies), 14, Style.DIM))
-	maps.add_child(Style.label("탈출: 구역 안에서 %d초 버티기" % int(m.extract_hold_sec), 14, Style.DIM))
 	var cond := RaidRules.condition(db, map_id, int(profile.stats.raids))  # 출격할 때마다 차례로 바뀐다
 	maps.add_child(Style.label("이번 출격: " + cond.name, 17, Style.ACCENT))
-	var desc := Style.label(cond.desc, 14, Style.DIM)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	maps.add_child(desc)
 
 	var mid := _column(0)
 	mid.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -354,7 +398,7 @@ func _deploy_page(profile: Dictionary) -> void:
 		var s = profile.equipment[slot]
 		check.add_child(Style.label("%s   %s" % [HideoutLogic.SLOT_NAMES.get(slot, slot), "—" if s == null else db.items[s.id].name], 17, Style.TEXT if s else Style.DIM))
 	check.add_child(Style.label("배낭 %d / %d칸 · 무게 %.1fkg" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack"), Loadout.carry_weight(profile, db)], 17))
-	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧 (안전 주머니 제외)" % _num(HideoutLogic.value_at_risk(profile, db)), 17, Style.ACCENT))
+	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧" % _num(HideoutLogic.value_at_risk(profile, db)), 17, Style.ACCENT))
 	var next := Progress.to_next(profile, db)
 	check.add_child(Style.label("레벨 %d%s" % [Progress.level(profile, db), " · 다음까지 경험치 %s" % _num(next) if next > 0 else " (최고)"], 17))
 	var warnings := HideoutLogic.deploy_warnings(profile, db)
@@ -403,7 +447,6 @@ func _fill_bar(profile: Dictionary) -> void:
 	_bar_panel.visible = page in ["gear", "trader", "facilities"]
 	var stack = _selected(profile)
 	if stack == null:
-		_bar.add_child(Style.label(HINT, 16, Style.DIM))
 		return
 	var info := Style.label("%s   %s" % [db.items[stack.id].name, HideoutLogic.describe(stack, db)[0]], 17)
 	info.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -413,7 +456,11 @@ func _fill_bar(profile: Dictionary) -> void:
 	var acts := HideoutLogic.actions(sel, profile, db, page, trader_id)
 	for a in acts.slice(0, BAR_ACTIONS):
 		_bar.add_child(_button(a.label, _run.bind(a)))
-	_bar.add_child(_button("상세 · 더보기" if acts.size() > BAR_ACTIONS else "상세", func(): _open_detail(sel)))
+	if page == "gear" and HideoutLogic.moddable(stack, db):
+		_bar.add_child(_button("총기 모딩", func():
+			_back = "gear"
+			_open("mod", sel)))
+	_bar.add_child(_button("상세", func(): _open_detail(sel)))
 
 
 ## 길게 누르기 / 상세 버튼: 가운데 창에 전체 정보와 같은 동작 버튼
@@ -468,7 +515,7 @@ func _close_detail() -> void:
 
 
 func _selected(profile: Dictionary):
-	return Inventory.new_stack(db.items, sel.id, 1) if sel.get("src") == "trader" else HideoutLogic.selected_stack(sel, profile)
+	return Inventory.new_stack(db.items, sel.id, 1) if sel.get("src") == "trader" else Loadout.at(profile, sel)
 
 
 ## 세로 목록 (의뢰·제작): 스크롤되는 상자와 두 줄짜리 고르기 버튼
@@ -548,10 +595,17 @@ func _cell(parent: Control, stack, cell_sel: Dictionary, hint := "") -> void:
 	var c := ItemCell.new()
 	parent.add_child(c)
 	c.setup(stack, db, not cell_sel.is_empty() and cell_sel == sel, hint)
+	# 의약품·투척물을 고른 채 퀵슬롯을 누르면 그 칸에 등록한다 (빈 칸도 눌리게)
+	var register := HideoutLogic.drop_action(sel, cell_sel, game.profile, db) if cell_sel.get("src") == "quick" else {}
+	c.disabled = c.disabled and register.is_empty()
 	c.pressed.connect(func():
-		if not c.long_done:  # 길게 누른 뒤 손을 뗀 것은 선택으로 치지 않는다
-			sel = {} if cell_sel == sel else cell_sel
-			refresh())
+		if c.long_done:  # 길게 누른 뒤 손을 뗀 것은 선택으로 치지 않는다
+			return
+		if not register.is_empty():
+			_run(register)
+			return
+		sel = {} if cell_sel == sel and page != "mod" else cell_sel
+		refresh())
 	if stack != null and not cell_sel.is_empty():
 		c.long_pressed.connect(func(): _open_detail(cell_sel))
 		c.double_tapped.connect(func(): _quick(cell_sel))
@@ -601,6 +655,8 @@ func _inner_width() -> float:
 
 ## 두 번 누르기: 빠른 이동 (상인 물건은 실수로 사지 않게 아무것도 안 함)
 func _quick(cell_sel: Dictionary) -> void:
+	if page == "mod":  # 총을 고르는 화면이라 옮기지 않는다
+		return
 	var a := HideoutLogic.quick_action(cell_sel, game.profile, db)
 	if not a.is_empty():
 		_run(a)
@@ -609,7 +665,7 @@ func _quick(cell_sel: Dictionary) -> void:
 func _run(action: Dictionary) -> void:
 	var r: Dictionary = game.callv(action.method, action.args)
 	if r.ok:
-		sel = {}
+		sel = r.get("sel", {}) if page == "mod" else {}  # 모딩 화면은 만지던 총을 계속 고르고 있는다
 		refresh()
 	else:
 		toast(r.reason)

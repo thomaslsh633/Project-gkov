@@ -26,8 +26,7 @@ func setup(db: Dictionary, outcome: String, summary: Dictionary, stats: Dictiona
 	margin.add_child(root)
 
 	root.add_child(Style.label(TITLES.get(outcome, outcome), 56))
-	var sub := "%s · 장비를 가지고 돌아왔습니다" if outcome == "extracted" else "%s · 안전 주머니 밖의 장비를 잃었습니다"
-	root.add_child(Style.label(sub % stats.map, 18, Style.DIM))
+	root.add_child(Style.label(stats.map, 18, Style.DIM))
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = SIZE_EXPAND_FILL

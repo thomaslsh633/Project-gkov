@@ -12,10 +12,6 @@
     ".E......P.........",
     ".................."
   ],
-  "notes": [
-    { "at": [3.5, 5.5], "text": "사격 버튼을 누르는 동안 발사" },
-    { "at": [13.5, 5.5], "text": "조준 스틱으로 겨누면 퍼짐이 줄어듦" }
-  ],
   "target": "target_dummy", "exit_progress": "나가는 중",
   "time_limit_sec": 1800, "extract_hold_sec": 1.5, "crate_search_sec": 1.0, "body_search_sec": 1.0,
   "free_ammo_stacks": 2

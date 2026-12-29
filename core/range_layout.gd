@@ -26,7 +26,7 @@ static func build(range_def: Dictionary) -> Dictionary:
 
 
 static func practice_loadout(profile: Dictionary, db: Dictionary) -> Dictionary:
-	var lo := {"equipment": profile.equipment.duplicate(true), "backpack": profile.backpack.duplicate(true), "pouch": profile.pouch.duplicate(true)}
+	var lo := {"equipment": profile.equipment.duplicate(true), "backpack": profile.backpack.duplicate(true), "pouch": profile.pouch.duplicate(true), "quick": profile.get("quick", []).duplicate(), "facilities": profile.get("facilities", {}).duplicate()}
 	# shortcut: 공짜 탄은 배낭 칸 수를 무시하고 붙인다 (연습용 사본이라 정산되지 않음)
 	for slot in ["primary", "secondary"]:
 		var gun = lo.equipment.get(slot)

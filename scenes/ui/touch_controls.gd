@@ -17,6 +17,10 @@ const KEYS := {
 	"fire": {"name": "사격", "r": 52.0, "from": "aim", "at": Vector2(70, -285), "locked": true},  # 상호작용 바로 위: 누르는 동안 사격
 	"throw": {"name": "투척", "r": 40.0, "from": "aim", "at": Vector2(-118, -185)},  # 치료와 구르기 바깥쪽: 던질 것이 있을 때만 보인다
 	"cancel": {"name": "취소", "r": 40.0, "from": "bar", "at": Vector2(0, -124)},  # 크게 하면 재장전과 닿지 않게 위로. 취소할 것이 있을 때만 보인다
+	# 퀵슬롯: 아래 가운데 한 줄. 물건을 등록한 칸만 보인다
+	"quick1": {"name": "퀵 1", "r": 34.0, "from": "mid", "at": Vector2(-78, -36)},
+	"quick2": {"name": "퀵 2", "r": 34.0, "from": "mid", "at": Vector2(0, -36)},
+	"quick3": {"name": "퀵 3", "r": 34.0, "from": "mid", "at": Vector2(78, -36)},
 	"fire2": {"name": "사격 2", "r": 52.0, "from": "move", "at": Vector2(-40, -180), "extra": true},
 	"swap": {"name": "무기 교체", "r": 40.0, "from": "move", "at": Vector2(75, -165), "extra": true},
 	"bag": {"name": "가방", "r": 40.0, "from": "move", "at": Vector2(155, -90), "extra": true},
@@ -33,6 +37,7 @@ static func home(id: String, view: Vector2, m: Dictionary, settings: Dictionary)
 		"move": Vector2((m.right if left else m.left) + 130.0, y - 130.0),
 		"aim": Vector2(view.x - (m.left if left else m.right) - 150.0, y - 130.0),
 		"bar": Vector2(view.x / 2.0 + 184.0, y),  # 진행 막대 오른쪽
+		"mid": Vector2(view.x / 2.0, y),
 	}
 	return from[KEYS[id].from] + KEYS[id].at * float(settings.get("button_scale", 1.0))
 

@@ -51,19 +51,6 @@ static func label(text: String, size := 18, color := TEXT) -> Label:
 	return l
 
 
-## 바닥에 눕힌 안내 글씨 (거점·사격장). 방의 가로 방향을 따라 적는다
-static func floor_note(text: String, at: Array) -> Label3D:
-	var l := Label3D.new()
-	l.text = text
-	l.font_size = 48
-	l.pixel_size = 0.012
-	l.outline_size = 0
-	l.modulate = Color(1, 1, 1, 0.45)
-	l.rotation_degrees.x = -90
-	l.position = Vector3(at[0], 0.06, at[1])
-	return l
-
-
 ## 월드에 떠서 늘 카메라를 보는 이름표 (문, 탈출 지점, 계단)
 static func world_sign(text: String, at: Vector3) -> Label3D:
 	var l := Label3D.new()

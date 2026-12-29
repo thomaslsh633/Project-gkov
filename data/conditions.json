@@ -1,10 +1,10 @@
 [
-  { "id": "day", "name": "맑은 낮", "desc": "멀리까지 잘 보입니다. 적도 마찬가지입니다.",
+  { "id": "day", "name": "맑은 낮",
     "vision": 1.0, "enemy_vision": 1.0, "enemy_hearing": 1.0, "light": 1.0 },
-  { "id": "rain", "name": "비", "desc": "빗소리에 총소리와 발소리가 묻힙니다.",
+  { "id": "rain", "name": "비",
     "vision": 0.85, "enemy_vision": 0.9, "enemy_hearing": 0.6, "light": 0.8, "rain": true },
-  { "id": "fog", "name": "안개", "desc": "서로 가까이 가야 보입니다.",
+  { "id": "fog", "name": "안개",
     "vision": 0.55, "enemy_vision": 0.6, "enemy_hearing": 1.0, "light": 0.9 },
-  { "id": "night", "name": "밤", "desc": "시야가 짧습니다. 손전등을 달면 멀리 보이지만 불빛 때문에 적에게도 잘 보입니다.",
+  { "id": "night", "name": "밤",
     "vision": 0.5, "enemy_vision": 0.55, "enemy_hearing": 1.1, "light": 0.5, "dark": true }
 ]

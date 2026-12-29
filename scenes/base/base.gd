@@ -155,8 +155,6 @@ func _build_world(skin: Texture2D) -> void:
 
 	for s in layout.stations:
 		_station(s)
-	for n in db.base.get("notes", []):
-		add_child(Style.floor_note(n.text, n.at))
 
 	_player = BlockCharacter.new()
 	add_child(_player)
@@ -285,9 +283,6 @@ func _build_hud() -> void:
 	var title := Style.label("거점", 26)
 	title.position = Vector2(m.left, m.top)
 	root.add_child(title)
-	var hint := Style.label("시설 앞에서 상호작용", 15, Style.DIM)
-	hint.position = Vector2(m.left, m.top + 38)
-	root.add_child(hint)
 	_stick = TouchControls.Stick.new()
 	_stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_stick)

@@ -58,7 +58,7 @@ var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
-var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의 (출격 동안 고정)
+var _defs := {}          # 무기 칸 -> 부착물을 반영한 아이템 정의 (_fit_gun)
 
 
 ## layout을 주면 지도 생성을 건너뛴다 (테스트용 고정 지도)
@@ -80,24 +80,17 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	_build_paths()
 	lifts = layout.get("buildings", []).filter(func(b): return b.has("lift")).map(func(b): return Lift.make(b, rows))
 
-	for slot in WEAPON_SLOTS:
-		var st = loadout.equipment.get(slot)
-		if st != null:
-			var d: Dictionary = db.items[st.id].duplicate()
-			if d.weapon.has("mag_size"):
-				d.weapon = Combat.apply_mods(d.weapon, st.get("mods", {}).values().map(func(m): return db.items[m].mod))
-			_defs[slot] = d
-
 	var pr: Dictionary = rules.player
 	player = {
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
-		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
+		"heal_left": 0.0, "heal_item": "", "throw_id": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
 	for slot in WEAPON_SLOTS:
-		if loadout.equipment.get(slot) != null:
+		_fit_gun(slot)
+		if _defs.has(slot):
 			var ws: Dictionary = _weapon_def(slot).weapon
 			player.ammo[slot] = "" if _melee(ws) else _pick_ammo(ws, "")
 			player.mag[slot] = 0 if _melee(ws) else _take_ammo(player.ammo[slot], int(ws.mag_size))
@@ -193,6 +186,7 @@ func hud() -> Dictionary:
 		"status": _status(),
 		"heal_label": _heal_label(),
 		"throw_label": Throwables.label(self),
+		"quick": Loadout.quick(loadout, db).map(_quick_state),
 		"extract_vec": (_center(near_extract) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
@@ -265,13 +259,16 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		p.focus = maxf(0.0, p.focus - 2.0 * dt / float(ctl.focus_sec))
 
 	if input.get("swap", false) and p.mag.size() > 1:
-		var held: Array = p.mag.keys()  # 장착한 무기 칸만, WEAPON_SLOTS 순서
+		var held := WEAPON_SLOTS.filter(func(s): return p.mag.has(s))  # 장착한 무기 칸만
 		p.slot = held[(held.find(p.slot) + 1) % held.size()]
 		p.reload_left = 0.0
 		p.burst_left = 0
 		events.append({"type": "swap"})
 		w = _weapon_def(p.slot)
 
+	var quick := _quick_id(input.get("quick", -1))
+	if quick != "" and db.items[quick].has("throw"):
+		p.throw_id = quick  # 이제부터 투척은 이것부터
 	if input.get("cancel", false):
 		p.heal_left = 0.0
 		p.reload_left = 0.0
@@ -287,8 +284,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 				p.bleeding = false
 			p.numb_t = maxf(p.numb_t, float(med.get("numb_sec", 0.0)))
 			events.append({"type": "heal"})
-	elif input.get("heal", false) and _pick_heal() != "":
-		p.heal_item = _pick_heal()
+	elif _med_useful(quick) or (input.get("heal", false) and _pick_heal() != ""):
+		p.heal_item = quick if _med_useful(quick) else _pick_heal()
 		p.heal_left = float(db.items[p.heal_item].consumable.use_sec)
 		p.burst_left = 0
 
@@ -663,6 +660,11 @@ func drop(from: String, index: int) -> Dictionary:
 		return {"ok": false, "reason": "버릴 수 없음"}
 	var stack: Dictionary = loadout[from][index]
 	loadout[from].remove_at(index)
+	_put_down(stack)
+	return {"ok": true}
+
+
+func _put_down(stack: Dictionary) -> void:
 	var pile := -1
 	for i in crates.size():
 		if crates[i].get("pile", false) and crates[i].pos.distance_to(player.pos) < 0.6:
@@ -672,7 +674,57 @@ func drop(from: String, index: int) -> Dictionary:
 		pile = crates.size() - 1
 	crates[pile].items.append(stack)
 	events.append({"type": "dropped", "index": pile})
-	return {"ok": true}
+
+
+## 창에서 장비·부착물·퀵슬롯 바꾸기. method: Loadout의 함수 이름, args: 그 함수의 profile·db 뒤 인자. "loot" = 열린 상자, 없으면 발밑에 버리기.
+## 총을 바꾼 칸은 넣어 둔 탄을 돌려놓고 빈 탄창으로 시작한다 (재장전해야 쏜다)
+func gear(method: String, args: Array) -> Dictionary:
+	if outcome != "":
+		return {"ok": false, "reason": "레이드가 끝났습니다"}
+	var p := loadout.duplicate()
+	p.loot = crates[opened].items if opened >= 0 else []
+	var r: Dictionary = Callable(Loadout, method).callv([p, db] + args)
+	if not r.ok:
+		return r
+	loadout = r.profile
+	if opened >= 0:
+		crates[opened].items = loadout.loot
+	else:
+		loadout.loot.map(_put_down)
+	loadout.erase("loot")
+	if not method in ["equip", "unequip", "attach", "detach"]:
+		return r
+	var swapped: String = args[2] if method == "equip" else args[0] if method == "unequip" else ""
+	if player.mag.has(swapped):
+		_return_rounds(player.ammo[swapped], player.mag[swapped])
+		player.mag.erase(swapped)
+	WEAPON_SLOTS.map(_fit_gun)
+	if not player.mag.has(player.slot):
+		player.slot = WEAPON_SLOTS.filter(func(s): return player.mag.has(s)).reduce(func(a, b): return a if a != "" else b, "")
+	player.reload_left = 0.0
+	player.burst_left = 0
+	return r
+
+
+## 무기 칸의 수치를 부착물까지 넣어 다시 계산한다. 탄창이 작아졌으면 넘치는 탄을 돌려놓고, 빈 칸이면 지운다
+func _fit_gun(slot: String) -> void:
+	var st = loadout.equipment.get(slot)
+	if st == null:
+		_defs.erase(slot)
+		player.mag.erase(slot)
+		player.ammo.erase(slot)
+		return
+	var d: Dictionary = db.items[st.id].duplicate()
+	if d.weapon.has("mag_size"):
+		d.weapon = Combat.apply_mods(d.weapon, st.get("mods", {}).values().map(func(m): return db.items[m].mod))
+	_defs[slot] = d
+	if not player.mag.has(slot):
+		player.mag[slot] = 0
+		player.ammo[slot] = ""
+	var extra: int = player.mag[slot] - int(d.weapon.get("mag_size", 0))
+	if extra > 0:
+		player.mag[slot] -= extra
+		_return_rounds(player.ammo[slot], extra)
 
 
 func _container(name: String):
@@ -1004,7 +1056,7 @@ func _pick_ammo(ws: Dictionary, loaded: String) -> String:
 	return ""
 
 
-## 탄창의 탄을 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
+## 탄창의 탄을 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 발밑에 내려놓는다 (레이드가 끝났으면 버려진다)
 func _return_rounds(id: String, n: int) -> void:
 	if n <= 0 or id == "":
 		return
@@ -1014,6 +1066,8 @@ func _return_rounds(id: String, n: int) -> void:
 		if added.ok:
 			loadout[c] = added.stacks
 			return
+	if outcome == "":
+		_put_down(stack)
 
 
 ## 배낭 -> 주머니 순서로 최대 n발을 꺼내고 꺼낸 수를 돌려준다
@@ -1078,7 +1132,10 @@ func _pick_heal() -> String:
 
 ## 치료 버튼 글자: 고른 물건의 짧은 이름과 들고 있는 개수(여러 번 쓰는 약은 남은 횟수) (없으면 "")
 func _heal_label() -> String:
-	var id := _pick_heal()
+	return _count_label(_pick_heal())
+
+
+func _count_label(id: String) -> String:
 	if id == "":
 		return ""
 	var n := 0
@@ -1086,3 +1143,26 @@ func _heal_label() -> String:
 		if s.id == id:
 			n += int(s.get("dur", s.qty))
 	return "%s %d" % [db.items[id].short, n]
+
+
+# ---------- 퀵슬롯 ----------
+
+## 누른 퀵슬롯의 물건. 비었거나 들고 있지 않으면 ""
+func _quick_id(i: int) -> String:
+	var id: String = Loadout.quick(loadout, db)[i] if i >= 0 else ""
+	return id if _ammo_count(id) > 0 else ""
+
+
+## 지금 써서 얻는 것이 있는 약인지
+func _med_useful(id: String) -> bool:
+	var med: Dictionary = db.items.get(id, {}).get("consumable", {})
+	return (float(med.get("heal", 0)) > 0.0 and player.hp < float(rules.player.hp)) or (med.get("stop_bleed", false) and player.bleeding) \
+			or (med.has("numb_sec") and player.numb_t <= 0.0)
+
+
+## 퀵슬롯 버튼에 보일 것 {label, enabled, throw}. 빈 칸은 {}
+func _quick_state(id: String) -> Dictionary:
+	if id == "":
+		return {}
+	var held := _ammo_count(id) > 0
+	return {"label": _count_label(id), "throw": db.items[id].has("throw"), "enabled": held and (db.items[id].has("throw") or _med_useful(id))}

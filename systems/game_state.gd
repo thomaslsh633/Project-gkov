@@ -66,12 +66,16 @@ func buy(trader_id: String, item_id: String, qty: int) -> Dictionary:
 	return _apply(Shop.buy(profile, db, trader_id, item_id, qty))
 
 
-func attach(from: String, index: int, slot: String) -> Dictionary:
-	return _apply(Loadout.attach(profile, db, from, index, slot))
+func attach(from: String, index: int, gun: Dictionary) -> Dictionary:
+	return _apply(Loadout.attach(profile, db, from, index, gun))
 
 
-func detach(slot: String, mod_slot: String, to: String) -> Dictionary:
-	return _apply(Loadout.detach(profile, db, slot, mod_slot, to))
+func detach(gun: Dictionary, mod_slot: String, to: String) -> Dictionary:
+	return _apply(Loadout.detach(profile, db, gun, mod_slot, to))
+
+
+func set_quick(i: int, id: String) -> Dictionary:
+	return _apply(Loadout.set_quick(profile, db, i, id))
 
 
 func use_kit(from: String, index: int, slot: String) -> Dictionary:

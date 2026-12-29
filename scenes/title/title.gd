@@ -104,13 +104,13 @@ func _settings() -> void:
 	list.add_theme_constant_override("separation", 12)
 	list.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(list)
-	_category(list, "화면 · 조작", "진동, 화면 흔들림, 데미지 숫자\n프레임, 저사양 모드", _settings_screen)
-	_category(list, "난이도", "지금 : %s" % db.difficulty[game.settings.difficulty].name, _settings_difficulty)
-	_category(list, "조작키", "위치와 크기, 추가와 삭제\n왼손 모드", _settings_controls)
+	_category(list, "화면 · 조작", "", _settings_screen)
+	_category(list, "난이도", db.difficulty[game.settings.difficulty].name, _settings_difficulty)
+	_category(list, "조작키", "", _settings_controls)
 	_close_button(box, "닫기", _close)
 
 
-## 큰 분류 버튼: 가운데 이름, 아래에 들어 있는 것
+## 큰 분류 버튼: 가운데 이름, 아래에 지금 값
 func _category(list: Control, title: String, text: String, open: Callable) -> void:
 	var b := Button.new()
 	b.text = title
@@ -138,15 +138,11 @@ func _settings_screen() -> void:
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.toggled.connect(func(on: bool): game.set_option(key, on))
 		grid.add_child(t)
-	var note := Style.label("저사양: 그림자를 끄고 3D 해상도와 효과를 낮춥니다. 메뉴와 거점은 늘 30프레임입니다.", 14, Style.DIM)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(note)
 	_close_button(box, "‹  뒤로", _settings)
 
 
 func _settings_difficulty() -> void:
 	var box := _modal("난이도", _settings)
-	box.add_child(Style.label("다음 출격부터 적용됩니다.", 15, Style.DIM))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	box.add_child(row)
@@ -188,7 +184,7 @@ func _grid2(parent: Control) -> GridContainer:
 	return grid
 
 
-## 고른 난이도의 설명. 직접 설정(limits가 있는 난이도)이면 배율마다 [−] 값 [+]
+## 고른 난이도의 배율. 직접 설정(limits가 있는 난이도)이면 배율마다 [−] 값 [+]
 func _show_difficulty(box: Control, id: String) -> void:
 	for c in box.get_children():
 		box.remove_child(c)
@@ -229,8 +225,8 @@ func _stepper(parent: Control, key: String) -> void:
 
 func _difficulty_text(id: String) -> String:
 	var d: Dictionary = db.difficulty[id]
-	return "%s\n적의 피해 %d%% · 적의 체력 %d%% · 적의 수 %d%%\n적의 시야 %d%% · 반응 속도 %d%% · 적 총알 속도 %d%%" % [
-		d.desc, roundi(d.enemy_damage * 100), roundi(d.enemy_hp * 100), roundi(d.enemy_count * 100),
+	return "적의 피해 %d%% · 적의 체력 %d%% · 적의 수 %d%%\n적의 시야 %d%% · 반응 속도 %d%% · 적 총알 속도 %d%%" % [
+		roundi(d.enemy_damage * 100), roundi(d.enemy_hp * 100), roundi(d.enemy_count * 100),
 		roundi(d.enemy_vision * 100), roundi(100.0 / float(d.enemy_reaction)), roundi(d.enemy_bullet_speed * 100)]
 
 

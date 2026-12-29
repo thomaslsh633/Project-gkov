@@ -89,19 +89,18 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.damage_numbers = settings.get("damage_numbers", true)
 	hud.settings = settings
 	add_child(hud)
-	hud.bag_requested.connect(_show_window)
-	hud.transfer_requested.connect(func(from: String, index: int): sim.transfer(from, index); _after_transfer())
+	hud.bag_requested.connect(_open_bag)
+	hud.transfer_requested.connect(func(from: String, index: int): _after_transfer(sim.transfer(from, index)))
 	hud.take_all_requested.connect(func():
 		while sim.opened >= 0 and not sim.crates[sim.opened].items.is_empty() and sim.transfer("loot", 0).ok:
 			pass
-		_after_transfer())
+		_after_transfer({"ok": true}))
 	hud.window_closed.connect(sim.close)
 	hud.move_requested.connect(func(from: String, index: int, to: String, to_index: int):
-		sim.move(from, index, to, to_index)
-		_after_transfer())
+		_after_transfer(sim.move(from, index, to, to_index)))
 	hud.drop_requested.connect(func(from: String, index: int):
-		sim.drop(from, index)
-		_after_transfer())
+		_after_transfer(sim.drop(from, index)))
+	hud.gear_requested.connect(func(a: Dictionary): _after_transfer(sim.gear(a.method, a.args)))
 	hud.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
 	hud.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
 	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
@@ -123,7 +122,7 @@ func _physics_process(dt: float) -> void:
 	for e in sim.events:
 		match e.type:
 			"opened":
-				_show_window()
+				_open_bag()
 			"lift":
 				_lift = sim.lifts[e.index]
 				hud.show_lift(_lift.floors, _lift.at)
@@ -307,14 +306,23 @@ func _edge(at: Vector3) -> Vector3:
 	return Plane(Vector3.UP, at.y).intersects_ray(_cam.project_ray_origin(p), _cam.project_ray_normal(p))
 
 
-func _show_window() -> void:
-	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null)
+## 창을 새로 연다: 든 무기를 골라 두어 가운데에 모딩 판이 뜬다
+func _open_bag() -> void:
+	hud.sel = {"src": "slot", "slot": sim.player.slot}
+	_show_window()
 
 
-func _after_transfer() -> void:
+func _show_window(note := "") -> void:
+	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null, note)
+
+
+## r: 방금 한 일의 결과. 다룬 물건의 새 자리(sel)를 이어서 고르고, 칸이 밀렸을 수 있으면 고르기를 푼다
+func _after_transfer(r: Dictionary) -> void:
+	if r.ok:
+		hud.sel = r.get("sel", hud.sel if hud.sel.get("src") == "slot" else {})
 	hud.show_state(sim.hud(), sim.events)  # 획득 알림·배낭 칸 수
 	sim.events.clear()
-	_show_window()
+	_show_window(r.get("reason", ""))
 
 
 func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:
@@ -360,9 +368,6 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	zone.height = 0.02
 	for c in L.extracts:
 		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5), _surface).add_child(Style.world_sign("출구" if hud.practice else "탈출", Vector3(0, 0.6, 0)))
-
-	for n in sim.map_def.get("notes", []):
-		_surface.add_child(Style.floor_note(n.text, n.at))
 
 	var mask := SubViewport.new()
 	mask.size = Vector2i(FOG_MASK_PX, FOG_MASK_PX)

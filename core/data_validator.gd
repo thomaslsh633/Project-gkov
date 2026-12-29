@@ -3,8 +3,10 @@
 extends RefCounted
 
 const BaseLayout = preload("res://core/base_layout.gd")
+const Loadout = preload("res://core/loadout.gd")
 const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
+const QUICK_SLOTS := 3  # 화면의 조작키 수와 같아야 한다 (touch_controls.gd의 quick1~3)
 const MOD_SLOTS := ["scope", "muzzle", "grip", "stock", "tactical", "mag"]
 ## 카테고리마다 반드시 있어야 하는 블록과 필드 (상속 대신 조합)
 const BLOCKS := {
@@ -22,11 +24,11 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "xp"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "mod_slots_by_rarity", "quick_slots", "xp"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
-const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability"]
+const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability", "mod_slots"]
 const MELEE_KEYS := ["arc_deg"]
 const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_vision", "enemy_hearing",
 	"enemy_reaction", "enemy_spread", "enemy_bullet_speed"]
@@ -41,12 +43,23 @@ const CALLOUTS := ["spot", "reload", "lost", "hear"]
 const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
-const BASE_PAGES := ["gear", "trader", "workbench", "quests", "facilities", "deploy", "title", "range"]
+const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "deploy", "title", "range"]
 const QUEST_GOALS := ["collect", "kill", "extract"]
 const FACILITY_EFFECTS := ["stash_slots", "safe_pouch_slots"]
 
 
 ## resource_exists: 스킨 id -> bool (스킨 파일 확인용, 테스트에서 바꿔 끼울 수 있다)
+## 총의 부착 칸: 희귀도가 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
+static func _mod_slots(e: PackedStringArray, db: Dictionary, id: String) -> void:
+	var slots: Array = db.items[id].weapon.get("mod_slots", [])
+	var want := int(db.rules.get("mod_slots_by_rarity", [0, 0, 0, 0, 0])[clampi(int(db.items[id].get("rarity", 1)), 1, 5) - 1])
+	if slots.size() != want or slots.any(func(s): return not s in MOD_SLOTS or slots.count(s) > 1):
+		e.append("items/%s: weapon.mod_slots는 %s 중 서로 다른 %d개 (rules의 mod_slots_by_rarity)" % [id, MOD_SLOTS, want])
+	for s in slots:
+		if not db.items.values().any(func(m): return m.get("mod", {}).get("slot") == s and Loadout.mod_fits(db, id, m.id)):
+			e.append("items/%s: '%s' 칸에 맞는 부착물이 없음" % [id, s])
+
+
 static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringArray:
 	var e := PackedStringArray()
 	var items: Dictionary = db.items
@@ -85,14 +98,15 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			if not it.mod.get("slot") in MOD_SLOTS:
 				e.append("items/%s: mod.slot은 %s 중 하나" % [id, MOD_SLOTS])
 			for c in it.mod.get("fits", []):
-				if not c in WEAPON_CLASSES:
-					e.append("items/%s: mod.fits의 '%s'는 없는 무기 종류" % [id, c])
+				if not c in WEAPON_CLASSES and not items.get(c, {}).has("weapon"):
+					e.append("items/%s: mod.fits의 '%s'는 없는 무기 종류나 무기" % [id, c])
 		if it.category == "weapon" and it.has("weapon"):
 			for k in (MELEE_KEYS if it.weapon.get("class") == "melee" else GUN_KEYS):
 				if not it.weapon.has(k):
 					e.append("items/%s: weapon.%s 없음" % [id, k])
 			if it.weapon.get("class") != "melee":
 				_ref(e, items, "items/%s: weapon.ammo" % id, it.weapon.get("ammo"), "ammo")
+				_mod_slots(e, db, id)
 			if int(it.weapon.get("pellets", 1)) < 1:
 				e.append("items/%s: weapon.pellets는 1 이상" % id)
 			if not it.weapon.get("class") in WEAPON_CLASSES:
@@ -233,6 +247,11 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for k in NOISE_KEYS:
 		if float(rules.get("noise", {}).get(k, 0)) <= 0:
 			e.append("rules: noise.%s 없음 또는 0 이하" % k)
+	var by_rarity = rules.get("mod_slots_by_rarity")
+	if typeof(by_rarity) != TYPE_ARRAY or by_rarity.size() != 5:
+		e.append("rules: mod_slots_by_rarity는 희귀도 1~5의 부착 칸 수")
+	if int(rules.get("quick_slots", 0)) != QUICK_SLOTS:
+		e.append("rules: quick_slots는 %d (조작키 quick1~%d)" % [QUICK_SLOTS, QUICK_SLOTS])
 	for k in ["floor_sec", "door_sec"]:  # 한 층을 가는 시간, 문이 닫히는 시간
 		if float(rules.get("lift", {}).get(k, 0)) <= 0:
 			e.append("rules: lift.%s 없음 또는 0 이하" % k)
@@ -249,7 +268,6 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	_validate_recipes(e, db)
 	_validate_levels(e, db)
 	_validate_range(e, db)
-	_validate_notes(e, "range", db.get("range", {}))
 	return e
 
 
@@ -278,7 +296,6 @@ static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
 	for key in stations:
 		if not stations[key].get("page") in BASE_PAGES:
 			e.append("base: stations.%s.page는 %s 중 하나" % [key, BASE_PAGES])
-	_validate_notes(e, "base", base)
 	var cut := BaseLayout.unreachable(BaseLayout.parse(base))
 	if not cut.is_empty():
 		e.append("base: 시작 위치에서 닿지 않는 시설 %s" % [cut])
@@ -348,17 +365,6 @@ static func _validate_levels(e: PackedStringArray, db: Dictionary) -> void:
 	for where in costs:
 		if not int(costs[where].get("level", 1)) in range(1, levels.size() + 1):
 			e.append("%s: level은 1~%d" % [where, levels.size()])
-
-
-## 바닥 안내 글씨: [{at: [x, y](배치 안), text}]
-static func _validate_notes(e: PackedStringArray, where: String, def: Dictionary) -> void:
-	var rows: Array = def.get("layout", [])
-	var area := Rect2(0, 0, str(rows[0]).length() if not rows.is_empty() else 0, rows.size())
-	for n in def.get("notes", []):
-		var at = n.get("at")
-		if typeof(at) != TYPE_ARRAY or at.size() != 2 or str(n.get("text", "")) == "" \
-				or not area.has_point(Vector2(at[0], at[1])):
-			e.append("%s: notes는 배치 안의 {at: [x, y], text}" % where)
 
 
 static func _validate_range(e: PackedStringArray, db: Dictionary) -> void:

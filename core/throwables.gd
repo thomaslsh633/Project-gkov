@@ -99,6 +99,8 @@ static func _blast(sim, at: Vector2, pos: Vector2, d: Dictionary) -> Dictionary:
 
 ## 던질 물건의 id. 없으면 ""
 static func _next(sim) -> String:
+	if sim._ammo_count(sim.player.throw_id) > 0:  # 퀵슬롯에서 고른 것부터
+		return sim.player.throw_id
 	for s in sim.loadout.backpack + sim.loadout.pouch:
 		if sim.db.items[s.id].has("throw"):
 			return s.id

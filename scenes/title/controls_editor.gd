@@ -104,13 +104,12 @@ func refresh() -> void:
 	queue_redraw()
 
 	var over := _overlaps()
-	_hint.text = "조작키를 끌어 옮깁니다. 바꾸면 바로 저장되고 다음 출격부터 적용됩니다." if over.is_empty() \
-			else "⚠ 겹침: %s. 겹친 곳은 하나만 눌립니다." % ", ".join(over)
+	_hint.text = "" if over.is_empty() else "⚠ 겹침: " + ", ".join(over)
 	_scale_b.text = "전체 크기 : %d%%" % roundi(game.settings.button_scale * 100.0)
 	_add_b.disabled = _hidden().is_empty()
 	var key: Dictionary = TouchControls.KEYS.get(selected, {})
 	var sizable := selected != "" and not key.has("stick")
-	_name.text = "조작키를 누르면 크기를 바꾸거나 지울 수 있습니다" if selected == "" else key.name + ("  (필수: 지울 수 없음)" if key.has("locked") else "")
+	_name.text = "" if selected == "" else key.name + ("  (필수)" if key.has("locked") else "")
 	_size_text.text = "%d%%" % roundi(_keys[selected].size * 100.0) if sizable else ""
 	_smaller.disabled = not sizable or _keys[selected].size <= TouchControls.SIZES[0] + 0.01
 	_bigger.disabled = not sizable or _keys[selected].size >= TouchControls.SIZES[1] - 0.01

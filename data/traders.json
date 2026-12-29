@@ -6,6 +6,7 @@
       { "id": "shotgun_s12", "qty": 1 }, { "id": "rifle_r5", "qty": 1 }, { "id": "rifle_t3", "qty": 1 }, { "id": "rifle_m7", "qty": 1 }, { "id": "dmr_l10", "qty": 1 },
       { "id": "mod_dot", "qty": 1 }, { "id": "mod_2x", "qty": 1 }, { "id": "mod_silencer", "qty": 1 }, { "id": "mod_comp", "qty": 1 },
       { "id": "mod_grip", "qty": 1 }, { "id": "mod_stock", "qty": 1 }, { "id": "mod_laser", "qty": 1 }, { "id": "mod_light", "qty": 1 }, { "id": "mod_extmag", "qty": 1 },
+      { "id": "mod_fastmag", "qty": 1 }, { "id": "mod_rubber", "qty": 1 }, { "id": "mod_angled", "qty": 1 }, { "id": "mod_solid", "qty": 1 },
       { "id": "ammo_9mm", "qty": 360 }, { "id": "ammo_9mm_ap", "qty": 120 }, { "id": "ammo_9mm_hp", "qty": 120 },
       { "id": "ammo_45", "qty": 180 }, { "id": "ammo_45_hp", "qty": 90 }, { "id": "ammo_44", "qty": 60 },
       { "id": "ammo_556", "qty": 270 }, { "id": "ammo_556_ap", "qty": 90 }, { "id": "ammo_762", "qty": 120 }, { "id": "ammo_762_ap", "qty": 60 },

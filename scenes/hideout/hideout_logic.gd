@@ -1,5 +1,5 @@
 ## 은신처 화면의 판단 로직 (순수 함수). 화면 코드는 이 결과를 그리기만 한다.
-## 선택(sel) 형식: {src: "stash"|"backpack"|"pouch", index} / {src: "slot", slot} / {src: "trader", id}
+## 선택(sel) 형식: Loadout.at의 자리 / {src: "trader", id}
 ## 동작(action) 형식: {label, method, args} -> 화면이 game.callv(method, args)로 실행한다.
 extends RefCounted
 
@@ -24,8 +24,8 @@ const RARITY_NAMES := ["", "흔함", "쓸 만함", "드묾", "희귀", "최상�
 const MOD_EFFECTS := {"focus_mult": ["조준 모이는 시간 %+.0f%%", 100.0, -100.0], "move_spread_mult": ["이동 중 퍼짐 %+.0f%%", 100.0, -100.0],
 	"kick_mult": ["반동 %+.0f%%", 100.0, -100.0], "kick_decay_mult": ["반동 회복 %+.0f%%", 100.0, -100.0],
 	"assist_add": ["조준 보조 %+.0f°", 1.0, 0.0], "look_ahead": ["시야 앞당김 %+.0fm", 1.0, 0.0]}
-const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니"}
-const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로"}
+const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니", "loot": "전리품"}
+const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로", "loot": "상자로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
 	["전체", []], ["무기", ["weapon", "mod"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag"]],
@@ -33,18 +33,7 @@ const FILTERS := [
 ]
 
 
-## 선택된 대상의 스택 (없으면 null)
-static func selected_stack(sel: Dictionary, profile: Dictionary):
-	match sel.get("src", ""):
-		"stash", "backpack", "pouch":
-			var list: Array = profile[sel.src]
-			return list[sel.index] if sel.index < list.size() else null
-		"slot":
-			return profile.equipment.get(sel.slot)
-	return null
-
-
-## page: "gear" | "trader"
+## page: 은신처 화면의 탭 | "raid"(레이드의 가방 창. profile = 휴대품, 상자가 열려 있으면 loot가 있다)
 static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: String, trader_id: String) -> Array:
 	var out := []
 	var src: String = sel.get("src", "")
@@ -57,8 +46,22 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 		if n > 1:
 			out.append(_act("구매 ×%d  (-%d)" % [n, int(def.price) * n], "buy", [trader_id, sel.id, n]))
 		return out
-	var stack = selected_stack(sel, profile)
+	var stack = Loadout.at(profile, sel)
 	if stack == null:
+		return out
+	if src == "quick":
+		return [_act("퀵슬롯 비우기", "set_quick", [sel.index, ""])]
+	if page == "raid":
+		if src == "slot":
+			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
+		else:
+			out.append_array(_use_actions(sel, stack, profile, db))
+			for to in ["backpack", "pouch"]:
+				if to != src:
+					out.append(_act(MOVE_LABELS[to], "move", [src, sel.index, to]))
+		if src != "loot":
+			var label: String = MOVE_LABELS.loot if profile.has("loot") else "버리기"
+			out.append(_act(label, "unequip", [sel.slot, "loot"]) if src == "slot" else _act(label, "move", [src, sel.index, "loot"]))
 		return out
 	if page == "trader":
 		if src == "stash":
@@ -72,26 +75,141 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 		if repair > 0:
 			out.append(_act("수리  (-%d)" % repair, "repair", ["slot", sel.slot]))
 		for mod_slot in stack.get("mods", {}):
-			out.append(_act("%s 떼기" % db.items[stack.mods[mod_slot]].short, "detach", [sel.slot, mod_slot, "stash"]))
+			out.append(_act("%s 떼기" % db.items[stack.mods[mod_slot]].short, "detach", [sel, mod_slot, "stash"]))
 		return out
 	if repair > 0:
 		out.append(_act("수리  (-%d)" % repair, "repair", [src, sel.index]))
-	if db.items[stack.id].has("mod"):
-		for slot in ["primary", "secondary"]:
-			var gun = profile.equipment.get(slot)
-			if gun != null and Loadout.mod_fits(db, gun.id, stack.id):
-				out.append(_act("%s에 부착" % SLOT_NAMES[slot], "attach", [src, sel.index, slot]))
+	out.append_array(_use_actions(sel, stack, profile, db))
 	if db.items[stack.id].has("tool"):
 		for slot in db.rules.equipment_slots:
 			if Loadout.kit_fits(db, profile.equipment[slot], stack.id):
 				out.append(_act("%s 고치기 +%d" % [SLOT_NAMES.get(slot, slot), int(db.items[stack.id].tool.amount)], "use_kit", [src, sel.index, slot]))
-	for slot in db.rules.equipment_slots:
-		if Loadout.fits(db, slot, stack.id):
-			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [src, sel.index, slot]))
 	for to in ["backpack", "pouch", "stash"]:
 		if to != src and (to != "backpack" or Loadout.capacity(profile, db, "backpack") > 0):
 			out.append(_act(MOVE_LABELS[to], "move", [src, sel.index, to]))
 	return out
+
+
+## 컨테이너에 있는 물건을 쓰는 동작: 부착, 장착, 퀵슬롯 등록 (거점과 레이드 공통)
+static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary, db: Dictionary) -> Array:
+	var out := []
+	for slot in ["primary", "secondary"]:
+		var gun = profile.equipment.get(slot)
+		if gun != null and Loadout.mod_fits(db, gun.id, stack.id):
+			out.append(_act("%s에 부착" % SLOT_NAMES[slot], "attach", [sel.src, sel.index, {"src": "slot", "slot": slot}]))
+	for slot in db.rules.equipment_slots:
+		if Loadout.fits(db, slot, stack.id):
+			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [sel.src, sel.index, slot]))
+	if db.items[stack.id].category in Loadout.QUICK_CATEGORIES:
+		var list := Loadout.quick(profile, db)
+		if stack.id in list:
+			out.append(_act("퀵슬롯 해제", "set_quick", [list.find(stack.id), ""]))
+		elif "" in list:
+			out.append(_act("퀵슬롯 등록", "set_quick", [list.find(""), stack.id]))
+	return out
+
+
+## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸·퀵슬롯이 낀 경우만 (칸끼리 옮기기는 RaidSim.move). 할 게 없으면 {}
+static func drop_action(from: Dictionary, to: Dictionary, profile: Dictionary, db: Dictionary) -> Dictionary:
+	var stack = Loadout.at(profile, from)
+	if stack == null or from == to:
+		return {}
+	if to.src == "quick":
+		return _act("퀵슬롯 등록", "set_quick", [to.index, stack.id]) if db.items[stack.id].category in Loadout.QUICK_CATEGORIES else {}
+	if from.src == "quick" or (from.src == "slot" and to.src == "slot"):
+		return {}
+	if from.src == "slot":
+		return _act("해제", "unequip", [from.slot, to.src])
+	if to.src != "slot":
+		return {}
+	return _act("부착", "attach", [from.src, from.index, to]) if db.items[stack.id].has("mod") else _act("장착", "equip", [from.src, from.index, to.slot])
+
+
+# ---------- 총기 모딩 ----------
+
+## 부착물을 달 수 있는 총인지
+static func moddable(stack, db: Dictionary) -> bool:
+	return stack != null and db.items[stack.id].get("weapon", {}).has("mod_slots")
+
+
+## 모딩할 수 있는 총의 자리들: 장착한 총 먼저
+static func guns(profile: Dictionary, db: Dictionary) -> Array:
+	var out: Array = ["primary", "secondary"].map(func(s): return {"src": "slot", "slot": s})
+	for src in ["backpack", "pouch", "stash"]:
+		for i in profile[src].size():
+			out.append({"src": src, "index": i})
+	return out.filter(func(at): return moddable(Loadout.at(profile, at), db))
+
+
+static func gun_summary(stack: Dictionary, db: Dictionary) -> String:
+	var d: Dictionary = db.items[stack.id]
+	return "%s · %s · 구경 %s · 내구도 %d/%d · 부착 %d/%d칸" % [RARITY_NAMES[int(d.rarity)], CLASS_NAMES[d.weapon["class"]], Combat.caliber(db.items, d.weapon),
+			int(stack.get("dur", d.weapon.durability)), int(d.weapon.durability), stack.get("mods", {}).size(), d.weapon.mod_slots.size()]
+
+
+## 총 수치 표 [[이름, 값(부착물로 달라졌으면 차이도), 달라졌는지], ...]
+static func gun_stats(stack: Dictionary, db: Dictionary) -> Array:
+	var base: Dictionary = db.items[stack.id].weapon
+	var w := Combat.apply_mods(base, stack.get("mods", {}).values().map(func(m): return db.items[m].mod))
+	var out := []
+	for s in [["피해", "damage", "%d", "%+d"], ["관통", "penetration", "%d", "%+d"], ["분당 발사", "rpm", "%d", "%+d"], ["탄창", "mag_size", "%d발", "%+d"],
+			["재장전", "reload_sec", "%.1f초", "%+.1f"], ["탄퍼짐", "spread_deg", "%.1f°", "%+.1f"], ["사거리", "range", "%dm", "%+d"], ["탄속", "bullet_speed", "%dm/s", "%+d"]]:
+		var d := float(w[s[1]]) - float(base[s[1]])
+		var changed := absf(d) > 0.001
+		out.append([s[0], s[2] % w[s[1]] + (" (%s)" % (s[3] % d) if changed else ""), changed])
+	for s in [["조준 시간", "focus_mult"], ["반동", "kick_mult"], ["반동 회복", "kick_decay_mult"], ["이동 중 퍼짐", "move_spread_mult"]]:
+		var v := roundi(float(w.get(s[1], 1.0)) * 100.0)
+		out.append([s[0], "%d%%" % v, v != 100])
+	if w.has("noise"):
+		out.append(["총소리", "%dm까지" % int(w.noise), true])
+	return out
+
+
+## 이 총의 부착 칸(""이면 모든 칸)에 맞는 부착물 id
+static func mods_for(db: Dictionary, weapon_id: String, mod_slot: String) -> Array:
+	return db.items.keys().filter(func(id): return Loadout.mod_fits(db, weapon_id, id) and (mod_slot == "" or db.items[id].mod.slot == mod_slot))
+
+
+## 모딩 판의 목록: 고른 칸의 것을 떼기 + 가진 것 중 맞는 부착물 달기. {label, note(효과), method, args}
+static func mod_parts(profile: Dictionary, db: Dictionary, gun: Dictionary, mod_slot: String) -> Array:
+	var stack: Dictionary = Loadout.at(profile, gun)
+	var out := []
+	if stack.get("mods", {}).has(mod_slot):
+		var to := "stash" if profile.has("stash") else "backpack"
+		out.append(_act("%s 떼기 → %s" % [db.items[stack.mods[mod_slot]].name, CONTAINER_NAMES[to]], "detach", [gun, mod_slot, to]))
+		out[0].note = " · ".join(mod_effects(db.items[stack.mods[mod_slot]].mod))
+	var fits := mods_for(db, stack.id, mod_slot)
+	var seen := []
+	for src in ["loot", "backpack", "pouch", "stash"]:
+		for i in profile.get(src, []).size():
+			var id: String = profile[src][i].id
+			if id in fits and not id in seen:  # 같은 것이 여럿이면 하나만
+				seen.append(id)
+				out.append(_act("%s  (%s)" % [db.items[id].name, CONTAINER_NAMES[src]], "attach", [src, i, gun]))
+				out[-1].note = " · ".join(mod_effects(db.items[id].mod))
+	return out
+
+
+static func mod_effects(m: Dictionary) -> PackedStringArray:
+	var fx := PackedStringArray()
+	if m.has("spread_mult"):
+		fx.append("퍼짐 ×%.2f" % float(m.spread_mult))
+	if m.has("mag_mult"):
+		fx.append("탄창 ×%.1f" % float(m.mag_mult))
+	if m.has("reload_add"):
+		fx.append("재장전 %+.1f초" % float(m.reload_add))
+	if m.has("noise"):
+		fx.append("총소리 %dm까지만" % int(m.noise))
+	if m.has("speed_mult"):
+		fx.append("탄속 ×%.2f" % float(m.speed_mult))
+	for k in MOD_EFFECTS:
+		if m.has(k):
+			fx.append(MOD_EFFECTS[k][0] % (float(m[k]) * MOD_EFFECTS[k][1] + MOD_EFFECTS[k][2]))
+	if m.has("laser"):
+		fx.append("빛을 본 적이 의심함")
+	if m.has("light"):
+		fx.append("어두울 때 시야 거리 %d%%까지 · 적에게도 잘 보임" % roundi(float(m.light) * 100.0))
+	return fx
 
 
 ## 두 번 누르기 = 빠른 이동: 창고 -> 배낭, 배낭·주머니 -> 창고, 장착 칸 -> 창고. 할 게 없으면 {}
@@ -131,32 +249,14 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 					" · 한 발에 %d알" % int(w.pellets) if int(w.get("pellets", 1)) > 1 else ""])
 			lines.append("재장전 %.1f초 · 사거리 %dm · 탄속 %dm/s" % [w.reload_sec, w.range, int(w.bullet_speed)])
 			lines.append("구경 %s · 같은 구경 탄은 모두 사용" % Combat.caliber(db.items, w))
+			lines.append("부착 칸: " + ", ".join(w.mod_slots.map(func(s): return MOD_SLOT_NAMES[s])))
 			if stack.has("dur"):
 				lines.append("내구도 %d / %d (닳을수록 퍼짐 증가)" % [int(stack.dur), int(w.durability)])
 			if not mods.is_empty():
 				lines.append("부착물: " + ", ".join(mods.map(func(m): return db.items[m].name)) + (" · 소음 %dm" % int(w.noise) if w.has("noise") else ""))
 	if d.has("mod"):
-		var m: Dictionary = d.mod
-		var fx := PackedStringArray(["%s 칸" % MOD_SLOT_NAMES.get(m.slot, m.slot)])
-		if m.has("spread_mult"):
-			fx.append("퍼짐 ×%.2f" % float(m.spread_mult))
-		if m.has("mag_mult"):
-			fx.append("탄창 ×%.1f" % float(m.mag_mult))
-		if m.has("reload_add"):
-			fx.append("재장전 %+.1f초" % float(m.reload_add))
-		if m.has("noise"):
-			fx.append("총소리 %dm까지만" % int(m.noise))
-		if m.has("speed_mult"):
-			fx.append("탄속 ×%.2f" % float(m.speed_mult))
-		for k in MOD_EFFECTS:
-			if m.has(k):
-				fx.append(MOD_EFFECTS[k][0] % (float(m[k]) * MOD_EFFECTS[k][1] + MOD_EFFECTS[k][2]))
-		if m.has("laser"):
-			fx.append("빛을 본 적이 의심함")
-		if m.has("light"):
-			fx.append("어두울 때 시야 거리 %d%%까지 · 적에게도 잘 보임" % roundi(float(m.light) * 100.0))
-		lines.append(" · ".join(fx))
-		lines.append("맞는 무기: " + ", ".join(m.fits.map(func(c): return CLASS_NAMES.get(c, c))))
+		lines.append(" · ".join(PackedStringArray(["%s 칸" % MOD_SLOT_NAMES[d.mod.slot]]) + mod_effects(d.mod)))
+		lines.append("맞는 총: " + ", ".join(db.items.keys().filter(func(id): return Loadout.mod_fits(db, id, stack.id)).map(func(id): return db.items[id].name)))
 	if d.has("ammo"):
 		var a: Dictionary = d.ammo
 		var mods := PackedStringArray(["구경 %s" % a.caliber])
@@ -218,14 +318,14 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 		if profile.equipment.get(slot) != null:
 			weapons.append(db.items[profile.equipment[slot].id])
 	if weapons.is_empty():
-		w.append("장착한 무기가 없습니다")
+		w.append("무기 없음")
 	for def in weapons:
 		if def.weapon["class"] != "melee" and not carried.any(func(st): return Combat.ammo_fits(db.items, def.weapon, st.id)):
-			w.append("%s의 탄약(%s 구경)을 배낭이나 주머니에 넣으세요" % [def.name, Combat.caliber(db.items, def.weapon)])
+			w.append("%s 탄약 없음 (%s)" % [def.name, Combat.caliber(db.items, def.weapon)])
 	if profile.equipment.get("bag") == null:
-		w.append("배낭이 없어 전리품을 담을 수 없습니다")
+		w.append("배낭 없음")
 	if Loadout.overweight(profile, db):
-		w.append("과적: 이동 속도가 느려집니다")
+		w.append("과적")
 	return w
 
 
@@ -289,7 +389,7 @@ static func quest_goal(profile: Dictionary, db: Dictionary, id: String) -> Strin
 	var n := "%d / %d" % [Quests.progress(profile, db, id), int(g.qty)]
 	match g.type:
 		"collect":
-			return "%s 모으기  %s (창고에 있는 수)" % [db.items[g.id].name, n]
+			return "%s 모으기  %s" % [db.items[g.id].name, n]
 		"kill":
 			return "%s 처치  %s" % [db.enemies[g.id].name, n]
 	return "%s에서 생환  %s" % [db.maps[g.id].name, n]
@@ -335,7 +435,7 @@ static func facility_card(profile: Dictionary, db: Dictionary, id: String) -> Di
 static func recipe_card(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
 	var qty := int(db.recipes[id].qty)
 	var lines := describe(Inventory.new_stack(db.items, id, qty), db)
-	lines.append("창고에 %d개 있음" % Inventory.count(profile.stash, id))
+	lines.append("보유 %d개" % Inventory.count(profile.stash, id))
 	return _cost_card("%s ×%d" % [db.items[id].name, qty], lines, profile, db, db.recipes[id], _act("제작", "craft", [id]))
 
 
@@ -346,7 +446,7 @@ static func _cost_card(title: String, lines: PackedStringArray, profile: Diction
 		parts.append("%d 크레딧" % int(cost.credits))
 	for it in cost.items:
 		parts.append("%s %d/%d" % [db.items[it.id].name, mini(Inventory.count(profile.stash, it.id), int(it.qty)), int(it.qty)])
-	lines.append("비용: " + " · ".join(parts) + "  (재료는 창고에서)")
+	lines.append("비용: " + " · ".join(parts))
 	var why := Facilities.lack(profile, db, cost)
 	if why != "":
 		action.label = why

@@ -36,6 +36,8 @@ static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dicti
 		"equipment": p.equipment.duplicate(true),
 		"backpack": p.backpack.duplicate(true),
 		"pouch": p.pouch.duplicate(true),
+		"quick": p.get("quick", []).duplicate(),
+		"facilities": p.get("facilities", {}).duplicate(),  # 안전 주머니 칸 수
 	}
 	return {"ok": true, "profile": p, "loadout": loadout}
 
@@ -57,6 +59,8 @@ static func settle(profile: Dictionary, outcome: String, loadout: Dictionary) ->
 			if outcome == "died":
 				p.pouch = loadout.pouch.duplicate(true)
 			p.stats.died = int(p.stats.died) + 1
+	if outcome != "abandoned" and loadout.has("quick"):  # 등록만 남는다 (물건이 아니다)
+		p.quick = loadout.quick.duplicate()
 	p.stats.raids = int(p.stats.raids) + 1
 	p.raid = null
 	return {"ok": true, "profile": p}
