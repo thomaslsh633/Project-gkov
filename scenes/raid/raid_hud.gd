@@ -31,6 +31,7 @@ const Loadout = preload("res://core/loadout.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
+const LOB_PADS := ["throw", "quick1", "quick2", "quick3"]  # 투척물이 들어갈 수 있는 버튼
 const THROW_AIM := 0.4   # 투척물 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 const LIFT_W := 260.0    # 층 선택 창의 폭
 const COLS := 5          # 가방·전리품 창 한 줄 칸 수 (가운데에 상세 판이 들어갈 자리를 남긴다)
@@ -128,17 +129,23 @@ class DropZone extends Control:
 ## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 ## 줄어든 체력은 옅은 잔상으로 잠깐 남는다.
 class HealthBars extends Control:
-	const W := 40.0
-	const H := 4.0
+	const W := 48.0
+	const H := 6.0
 	const GAP := 14.0
-	const GHOST_SPEED := 0.8  # 잔상이 줄어드는 빠르기 (초당 비율)
+	const HOLD := 0.12        # 맞은 만큼을 밝고 굵게 보여 주며 멈춰 있는 시간
+	const DRAIN := 1.2        # 그 뒤 깎여 나가는 빠르기 (초당 비율)
+	const HIT := 0.01         # 이보다 작게 줄면 맞은 것이 아니다 (출혈은 조금씩 줄어든다)
 	var items: Array = []
-	var _ghost := {}          # id -> 잔상 비율
+	var _cuts := {}           # id -> {ratio: 지난번 체력, ghost: 깎이는 중인 막대, t: 맞고 지난 시간}
 
 	func _process(dt: float) -> void:
 		for it in items:
 			var r: float = it.get("ratio", -1.0)
-			_ghost[it.id] = 1.0 if r < 0.0 else maxf(r, _ghost.get(it.id, 1.0) - GHOST_SPEED * dt)  # 막대가 없던 적은 가득 찬 상태에서 줄어든다
+			var c: Dictionary = _cuts.get_or_add(it.id, {"ratio": 1.0, "ghost": 1.0, "t": HOLD})  # 막대가 없던 적은 가득 찬 상태에서 줄어든다
+			r = 1.0 if r < 0.0 else r
+			c.t = 0.0 if c.ratio - r > HIT else c.t + dt
+			c.ratio = r
+			c.ghost = maxf(r, c.ghost - (DRAIN * dt if c.t >= HOLD else 0.0))
 
 	func _draw() -> void:
 		for it in items:
@@ -146,8 +153,12 @@ class HealthBars extends Control:
 			if it.get("ratio", -1.0) >= 0.0:
 				var r := Rect2(top - Vector2(W / 2.0, H), Vector2(W, H))
 				draw_rect(r, Color(0, 0, 0, 0.55))
-				draw_rect(Rect2(r.position, Vector2(W * clampf(_ghost.get(it.id, 0.0), 0.0, 1.0), H)), Color(1, 1, 1, 0.4))
-				draw_rect(Rect2(r.position, Vector2(W * clampf(it.ratio, 0.0, 1.0), H)), Color(1, 1, 1, 0.9))
+				var left := W * clampf(it.ratio, 0.0, 1.0)
+				draw_rect(Rect2(r.position, Vector2(left, H)), Color(1, 1, 1, 0.8))
+				var c: Dictionary = _cuts.get(it.id, {"ghost": 0.0, "t": HOLD})
+				var pop := maxf(0.0, 1.0 - c.t / HOLD)  # 맞은 순간 굵게 튀어나왔다가 가라앉는다
+				if W * c.ghost > left:
+					draw_rect(Rect2(r.position + Vector2(left, 0), Vector2(W * c.ghost - left, H)).grow_individual(0, 3.0 * pop, 0, 3.0 * pop), Color(1, 1, 1, lerpf(0.45, 1.0, pop)))
 				top.y -= H + 4.0
 			var mark: String = it.get("mark", "")
 			if it.get("say", "") != "":
@@ -201,7 +212,7 @@ var _stick: Stick
 var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
-var _quick := []         # 마지막으로 그린 퀵슬롯 (RaidSim._quick_state)
+var _lobs := {}          # 투척물이 든 버튼 -> 투척물 id
 var _throw_aim := Vector2.ZERO  # 투척물 버튼에서 끈 방향 (길이 1 = 스틱 반지름)
 var _hp: ProgressBar
 var _hp_text: Label
@@ -372,7 +383,7 @@ func _input(event: InputEvent) -> void:
 					_swap_edge = true
 				_:
 					_pads[target].set_held(true)
-					if target.begins_with("quick"):
+					if target in LOB_PADS:
 						_throw_aim = Vector2.ZERO
 					elif target == "bag":
 						bag_requested.emit()
@@ -388,7 +399,7 @@ func _input(event: InputEvent) -> void:
 					pass
 				_:
 					_pads[target].set_held(false)
-					if target.begins_with("quick") and _pads.cancel.hit(event.position):
+					if target in LOB_PADS and _pads.cancel.hit(event.position):
 						_pads[target].take_drop()  # 취소 버튼 위에서 뗐다: 던지지 않는다
 	elif event is InputEventScreenDrag:
 		var target: String = _fingers.get(event.index, "")
@@ -397,15 +408,15 @@ func _input(event: InputEvent) -> void:
 				_stick.drag(event.position)
 			"aim":
 				_aim_stick.drag(event.position)
-			"quick1", "quick2", "quick3":
+			"throw", "quick1", "quick2", "quick3":
 				_throw_aim = ((event.position - _pads[target].get_global_rect().get_center()) / TouchControls.STICK_RADIUS).limit_length(1.0)
 
 
-## 누르고 있는 퀵 버튼의 투척물 id (떨어질 자리를 보여 준다). 없으면 ""
+## 누르고 있는 버튼의 투척물 id (떨어질 자리를 보여 준다). 없으면 ""
 func throwing() -> String:
-	for i in _quick.size():
-		if _quick[i].get("throw", false) and _pads["quick%d" % (i + 1)].held:
-			return _quick[i].id
+	for id in _lobs:
+		if _pads[id].held:
+			return _lobs[id]
 	return ""
 
 
@@ -464,11 +475,12 @@ func read_input() -> Dictionary:
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
 	var aim := _aim_stick.value() if _aim_stick.active else arrows
 	var quick := -1
-	var aiming_throw := throwing() != ""
+	var lob: bool = _pads["throw"].take_drop()
+	var aiming_throw := lob or throwing() != ""
 	for i in int(db.rules.quick_slots):  # 약은 누른 순간, 투척물은 뗀 순간
 		var edge: bool = _pads["quick%d" % (i + 1)].take_edge()
 		var drop: bool = _pads["quick%d" % (i + 1)].take_drop()
-		var is_throw: bool = i < _quick.size() and _quick[i].get("throw", false)
+		var is_throw := _lobs.has("quick%d" % (i + 1))
 		if (drop if is_throw else edge) or _key_edge(KEY_1 + i):
 			quick = i
 			aiming_throw = aiming_throw or (is_throw and drop)
@@ -481,6 +493,8 @@ func read_input() -> Dictionary:
 		"interact": _pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or _pads.swap.take_edge() or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
+		"heal": _pads.heal.take_edge() or _key_edge(KEY_H),
+		"throw": lob or _key_edge(KEY_G),
 		"roll": _pads.roll.take_edge() or _key_edge(KEY_SHIFT),
 		"cancel": _pads.cancel.take_edge() or _key_edge(KEY_X),
 		"quick": quick,
@@ -519,8 +533,14 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.interact.enabled = s.can_interact
 	_pads.interact.text = "상호작용" if s.interact_label == "" else s.interact_label
 	_pads.roll.enabled = s.can_roll
-	_quick = s.quick
+	_pads.heal.enabled = not s.heal.is_empty()
+	_pads.heal.text = s.heal.get("label", "치료")
+	_pads["throw"].visible = not s["throw"].is_empty() and not window_open
+	_pads["throw"].text = s["throw"].get("label", "")
+	_lobs = {} if s["throw"].is_empty() else {"throw": s["throw"].id}
 	for i in s.quick.size():
+		if s.quick[i].get("throw", false):
+			_lobs["quick%d" % (i + 1)] = s.quick[i].id
 		var pad: Pad = _pads["quick%d" % (i + 1)]
 		pad.visible = not s.quick[i].is_empty() and not window_open
 		pad.enabled = s.quick[i].get("enabled", false)

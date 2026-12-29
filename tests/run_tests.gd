@@ -72,6 +72,7 @@ func _initialize() -> void:
 		_test_lift_screen_026()
 		await _test_mod_screen_027()
 		await _test_raid_window_027()
+		_test_combat_fx_029()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -180,7 +181,7 @@ func test_controls_editor() -> void:
 	_find_button(t, "조작키").pressed.emit()
 	var e = t._overlay
 	await process_frame
-	check(e.get_viewport_rect().size == Vector2(1280, 720) and e._keys.size() == 10, "편집기: 처음에는 기본 키 10개")
+	check(e.get_viewport_rect().size == Vector2(1280, 720) and e._keys.size() == 12, "편집기: 처음에는 기본 키 12개")
 
 	# 끌어 옮기기: 살짝 떨린 것은 옮기지 않고, 화면 밖으로 끌면 끝에서 멈춘다
 	var roll: Vector2 = e._keys.roll.at
@@ -209,7 +210,7 @@ func test_controls_editor() -> void:
 	for name in ["사격 2", "무기 교체", "가방"]:
 		e._add_b.pressed.emit()
 		_find_button(e, name).pressed.emit()
-	check(e.selected == "bag" and e._keys.size() == 12 and e._overlaps().is_empty(), "편집기: 추가한 키가 골라지고 겹치지 않음: %s" % [e._overlaps()])
+	check(e.selected == "bag" and e._keys.size() == 14 and e._overlaps().is_empty(), "편집기: 추가한 키가 골라지고 겹치지 않음: %s" % [e._overlaps()])
 	_drag(e, e._keys.bag.at, e._keys.fire2.at)
 	check(e._overlaps() == ["사격 2", "가방"] and e._hint.text.begins_with("⚠"), "편집기: 겹침 경고: %s" % [e._overlaps()])
 	_drag(e, e._keys.bag.at, Vector2(300, 260))
@@ -260,7 +261,7 @@ func test_controls_editor() -> void:
 	check(not g.settings.controls.is_empty(), "되돌리기: 닫으면 그대로")
 	_find_button(e, "처음 배치로").pressed.emit()
 	_find_button(e, "되돌리기").pressed.emit()
-	check(g.settings.controls.is_empty() and e._keys.size() == 10, "되돌리기: 기본 키 10개로")
+	check(g.settings.controls.is_empty() and e._keys.size() == 12, "되돌리기: 기본 키 12개로")
 
 	# Android 뒤로 가기: 편집기 → 큰 분류 → 닫힘
 	for left in [true, false]:
@@ -270,13 +271,13 @@ func test_controls_editor() -> void:
 	t.free()
 
 	# 손으로 고친 설정 파일: 형식이 다른 항목은 버리고, 필수 키는 지워도 나오고, 모르는 이름과 화면 밖 자리를 견딘다
-	SaveStore.write_atomic(path, JSON.stringify({"controls": {"fire": [], "roll": "x", "quick1": [1, 2], "quick2": [9, -9, 99], "heal": [0.5, 0.5, 1]}}))
+	SaveStore.write_atomic(path, JSON.stringify({"controls": {"fire": [], "roll": "x", "quick1": [1, 2], "quick2": [9, -9, 99], "zzz": [0.5, 0.5, 1]}}))
 	var g3 := GameState.new()
 	g3.load_settings(db, path)
 	var m := {"left": 16, "top": 12, "right": 16, "bottom": 12}
 	var fixed := TouchControls.layout(Vector2(1280, 720), m, g3.settings)
 	var base := TouchControls.layout(Vector2(1280, 720), m, {})
-	check(fixed.fire == base.fire and fixed.roll == base.roll and fixed.quick1 == base.quick1 and not fixed.has("heal") \
+	check(fixed.fire == base.fire and fixed.roll == base.roll and fixed.quick1 == base.quick1 and not fixed.has("zzz") \
 			and fixed.quick2.r == 60.0 and fixed.quick2.at == Vector2(1280 - 16 - 60, 12 + TouchControls.TOP + 60), "망가진 조작키 설정 정리")
 	for n in [g, g2, g3]:
 		n.free()
@@ -1139,7 +1140,7 @@ func _test_fx() -> void:
 
 
 ## 아키텍처 규칙(기획서 5.2)을 소스에서 직접 확인: 의존 방향, 순수 core, 데이터에 경로 없음, 오토로드는 조립 지점만
-## 0.12: 근접 전용 칸, 세이브 자동 이동, 3칸 교체 순서
+## 0.12: 근접 전용 칸, 세이브 자동 이동, 3칸 교체 순서, 알아서 고르는 치료 버튼
 func _test_inventory_012() -> void:
 	check(Loadout.fits(db, "melee", "melee_pipe") and not Loadout.fits(db, "primary", "melee_pipe"), "근접 무기는 근접 칸에만")
 	check(not Loadout.fits(db, "melee", "pistol_p12") and Loadout.fits(db, "secondary", "pistol_p12"), "총은 근접 칸에 못 넣음")
@@ -1171,6 +1172,16 @@ func _test_inventory_012() -> void:
 		sim.tick(1.0 / 30.0, {"swap": true})
 		order.append(sim.player.slot)
 	check(order == ["primary", "secondary", "melee", "primary"], "세 칸 교체 순서")
+	# 치료 버튼: 모자란 체력을 채우는 가장 작은 것, 모두 모자라면 가장 큰 것
+	lo.backpack.append(Inventory.new_stack(db.items, "medkit", 1))
+	sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
+	check(sim._pick_heal() == "" and sim.hud().heal.is_empty(), "체력이 가득하면 치료 버튼 꺼짐")
+	sim.player.hp = 90.0
+	check(sim._pick_heal() == "bandage" and sim.hud().heal.label == "붕대 2", "조금 다치면 붕대, 버튼에 이름·개수")
+	sim.player.hp = 55.0
+	check(sim._pick_heal() == "medkit", "붕대로 모자라면 구급 키트")
+	sim.player.hp = 10.0
+	check(sim._pick_heal() == "medkit", "모두 모자라면 가장 큰 것")
 
 
 ## 0.13: 정리·전체 보관, 상인 재고(레이드 횟수로 갱신), 빠른 이동, 2단 화면의 누르기·두 번·길게
@@ -2998,14 +3009,7 @@ func _test_raid_gear_027() -> void:
 ## 퀵슬롯: 등록·맞바꾸기·비우기, 저장, 레이드에서 쓰기
 func _test_quick_027() -> void:
 	var p := SaveCodec.new_profile(db)
-	check(p.quick == ["bandage", "", ""], "새 프로필은 퀵 1에 붕대")
-	check(SaveCodec.decode(JSON.stringify({"version": 1}), db).profile.quick == p.quick, "퀵슬롯이 없던 세이브도 퀵 1에 붕대")
-	p.backpack = [Inventory.new_stack(db.items, "medkit", 1)]
-	check("퀵슬롯 비어 있음" in HideoutLogic.deploy_warnings(p, db), "약을 챙겼는데 지정한 것이 아니면 경고")
-	p.backpack.append(Inventory.new_stack(db.items, "bandage", 1))
-	check(not "퀵슬롯 비어 있음" in HideoutLogic.deploy_warnings(p, db), "지정한 약이 있으면 경고 없음")
-	p.backpack = []
-	p.quick = ["", "", ""]
+	check(p.quick == ["", "", ""], "새 프로필은 빈 퀵슬롯 3칸")
 	p = Loadout.set_quick(p, db, 0, "medkit").profile
 	p = Loadout.set_quick(p, db, 1, "throw_smoke").profile
 	check(Loadout.set_quick(p, db, 1, "medkit").profile.quick == ["throw_smoke", "medkit", ""], "이미 있는 물건은 두 칸을 맞바꿈")
@@ -3043,6 +3047,120 @@ func _test_quick_027() -> void:
 	for i in [1, 2, -1]:
 		sim.tick(1.0 / 30.0, {"quick": i})
 	check(sim.throws.size() == 1 and sim.player.heal_left <= 0.0, "없는 물건과 빈 칸은 아무 일도 없음")
+
+
+## 0.29 치료·투척 버튼(퀵슬롯과 함께)과 전투 연출: 피격 반짝임, 깎이는 체력 막대, 총구 빛, 가늘어지는 궤적
+func _test_combat_fx_029() -> void:
+	var L := _room_layout(40, 40)
+	L.spawn = Vector2i(20, 20)
+	L.enemies = [{"cell": Vector2i(26, 20), "id": "target_dummy"}]
+	L.map = db.maps.factory
+	var lo := _raid_loadout()
+	lo.backpack.append_array(["throw_smoke", "throw_frag"].map(func(id): return Inventory.new_stack(db.items, id, 1)))
+	lo.quick = ["throw_frag", "", ""]
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", lo, load("res://skins/player.png"), 1, {}, L)
+	var sim = raid.sim
+	var hud: RaidHud = raid.hud
+	raid._physics_process(1.0 / 60.0)
+	var pad := func(id: String) -> Vector2: return hud._pads[id].get_global_rect().get_center()
+	check(not hud._pads.heal.enabled and hud._pads["throw"].text == "연막탄 1" and hud._pads.quick1.text == "수류탄 1", "치료는 다쳐야 켜지고, 투척은 가방 앞쪽 것, 퀵 1은 지정한 것")
+	sim.player.hp = 50.0
+	raid._physics_process(1.0 / 60.0)
+	_touch(hud, 0, pad.call("heal"), true)
+	raid._physics_process(1.0 / 60.0)
+	_touch(hud, 0, pad.call("heal"), false)
+	check(sim.player.heal_item == "bandage" and sim.player.heal_left > 0.0, "치료 버튼: 지정하지 않아도 가진 약을 씀")
+	sim.player.heal_left = 0.0
+	for id in ["throw", "quick1"]:
+		_touch(hud, 0, pad.call(id), true)
+		raid._physics_process(1.0 / 60.0)
+		check(hud.throwing() == {"throw": "throw_smoke", "quick1": "throw_frag"}[id] and hud._pads.cancel.visible, "누르는 동안 떨어질 자리: " + id)
+		_touch(hud, 0, pad.call("cancel") if id == "throw" else pad.call(id), false)
+		raid._physics_process(1.0 / 60.0)
+		check(sim.throws.size() == (0 if id == "throw" else 1), "투척 버튼도 취소할 수 있음, 퀵 버튼은 제 것을 던짐")
+	_touch(hud, 0, pad.call("throw"), true)
+	raid._physics_process(1.0 / 60.0)
+	_touch(hud, 0, pad.call("throw"), false)
+	raid._physics_process(1.0 / 60.0)
+	check(sim.throws.size() == 2 and sim.throws[1].id == "throw_smoke" and not hud._pads["throw"].visible, "투척 버튼으로 던지고, 던질 것이 없으면 숨음")
+	sim.throws.clear()
+
+	# 궤적: 어느 방향으로 쏴도 총알 뒤로 곧게 늘어나고, 멈춘 뒤에는 꼬리가 따라 들어와 사라진다
+	var fx: RaidFx = raid._fx
+	fx._warm = 0
+	var w: Dictionary = db.items.rifle_m7.weapon
+	for deg in [0, 90, 37, 200]:
+		var d := Vector2.from_angle(deg_to_rad(deg))
+		var t := RaidFx._line(Vector3(20, 1, 20), d, fx._trail_len(60.0, 20.0, true))
+		var tail: Vector3 = t * Vector3(0, 0, 1) - t.origin
+		check(Vector2(tail.x, tail.z).is_equal_approx(-d * RaidFx.TRACER_MAX) and is_equal_approx(t.basis.x.length(), 1.0), "궤적은 총알 뒤로 7m: %d도 %s" % [deg, tail])
+	var far := [0.0, 0.0]  # 꼬리의 [너비, 밝기]
+	var a: Array = fx._tracers.multimesh.mesh.surface_get_arrays(0)
+	for i in a[Mesh.ARRAY_VERTEX].size():
+		if a[Mesh.ARRAY_VERTEX][i].z > 0.99:
+			far = [maxf(far[0], absf(a[Mesh.ARRAY_VERTEX][i].x) * 2.0), maxf(far[1], a[Mesh.ARRAY_COLOR][i].r)]
+	check(far[0] < RaidFx.TRACER_W * 0.2 and far[1] == 0.0, "꼬리 끝은 가늘고 투명함")
+	sim.events.clear()
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1}]
+	while not sim.bullets.is_empty():
+		raid._physics_process(1.0 / 60.0)
+	check(fx._trails.size() == 1 and absf(fx._trails[0].len - 5.6) < 0.3, "맞은 뒤에도 궤적이 남음: %s" % [fx._trails])
+	fx._process(0.05)
+	check(fx._trails[0].len < 3.0, "꼬리가 따라 들어옴")
+	fx._process(0.05)
+	check(fx._trails.is_empty(), "궤적이 사라짐")
+
+	# 맞은 적: 온몸이 하얗게 0.05초
+	var body = raid._enemies[0]
+	check(not body._mats.is_empty() and body._mats.all(func(m): return m.emission_energy_multiplier > 0.4 and m.emission_energy_multiplier < 0.8), "맞은 적은 하얗게 번쩍이되 스킨이 비쳐 보임")
+	check(raid._player._mats.all(func(m): return m.emission_energy_multiplier == 0.0), "나는 번쩍이지 않음")
+	for i in 3:
+		body._process(1.0 / 60.0)
+		check(body._mats[0].emission_energy_multiplier > 0.0, "0.05초 동안 하양")
+	body._process(1.0 / 60.0)
+	check(body._mats[0].emission_energy_multiplier == 0.0, "0.05초 뒤 원래 색")
+	body.flash()
+	body._process(0.2)
+	check(body._mats[0].emission_energy_multiplier > 0.0, "느린 프레임에도 한 번은 보임")
+
+	# 총구 빛: 짧고 강하게. 적의 총구에서도 나지만 내 총이 먼저
+	fx._light_t = 0.0
+	fx._flash(Vector2(5, 5), Vector2.RIGHT, false)
+	check(fx._light.visible and fx._light.light_energy == RaidFx.FLASH_LIGHT[0] and absf(fx._light.position.x - 5.75) < 0.01, "적 총구에도 빛")
+	fx._flash(Vector2(20, 20), Vector2.RIGHT, true)
+	fx._flash(Vector2(5, 5), Vector2.RIGHT, false)
+	check(absf(fx._light.position.x - 20.75) < 0.01, "내 총구의 빛을 적이 가져가지 않음")
+	fx._process(0.2)
+	fx._process(0.016)
+	check(not fx._light.visible, "총구 빛은 금방 꺼짐")
+
+	# 체력 막대: 맞은 만큼이 잠깐 멈췄다가 깎인다. 조금씩 새는 출혈은 멈추지 않는다
+	var bars: RaidHud.HealthBars = hud._bars
+	bars._cuts.clear()
+	bars.items = [{"id": 7, "ratio": 0.6}]
+	bars._process(0.05)
+	check(is_equal_approx(bars._cuts[7].ghost, 1.0) and bars._cuts[7].t == 0.0, "맞은 순간: 깎인 만큼 남아 있음")
+	bars._process(0.13)
+	bars._process(0.1)
+	check(bars._cuts[7].ghost < 0.9 and bars._cuts[7].ghost > 0.6, "그 뒤 깎여 나감: %s" % bars._cuts[7].ghost)
+	for i in 30:
+		bars.items[0].ratio -= 0.0005
+		bars._process(1.0 / 30.0)
+	check(is_equal_approx(bars._cuts[7].ghost, bars.items[0].ratio), "출혈로 줄어도 다 깎임")
+	# 쓰러진 적의 막대는 다 깎일 때까지 남는다
+	sim.enemies[0].hp = 1.0
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1}]
+	while not sim.bullets.is_empty():
+		raid._physics_process(1.0 / 60.0)
+	check(sim.enemies[0].hp <= 0.0, "적이 쓰러짐")
+	raid._process(0.1)
+	check(bars.items.any(func(b): return b.id == 0 and b.ratio == 0.0), "쓰러진 뒤에도 막대가 잠깐 남음")
+	raid._process(1.0)
+	raid._process(0.1)
+	check(not bars.items.any(func(b): return b.id == 0), "막대가 사라짐")
+	raid.free()
 
 
 ## 거점의 모딩 화면: 장비 탭의 버튼 → 전체 화면 → 칸 고르기 → 달기·떼기 → 뒤로

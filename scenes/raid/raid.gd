@@ -34,6 +34,7 @@ const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
 const UPPER_DARK := 0.5   # 위층에 있을 때 아래층을 어둡게 하는 정도
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
+const BAR_LINGER := 0.8   # 쓰러진 적의 체력 막대가 마저 깎이는 동안 남아 있는 시간
 const BUZZ_GAP := 0.1     # 연사 중 진동 간격
 
 var sim: RaidSim
@@ -42,6 +43,7 @@ var _player: Node3D
 var _enemies: Array = []
 var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러진 캐릭터가 대신 보인다)
 var _cam: Camera3D
+var _fallen := {}        # 방금 쓰러진 적의 번호 -> 체력 막대가 남아 있을 시간
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 항목)
@@ -132,6 +134,9 @@ func _physics_process(dt: float) -> void:
 				hud.show_lift(_lift.floors, _lift.at)
 			"enemy_hit":
 				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
+				_enemies[e.index].flash()
+			"enemy_died":
+				_fallen[e.index] = BAR_LINGER
 			"player_hit":
 				hud.fx.hurt(-e.dir.rotated(CAMERA_YAW))
 				_shake()
@@ -223,6 +228,9 @@ func _process(dt: float) -> void:
 	var bars := [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
+		if _fallen.get(k, 0.0) > 0.0 and _on_view(e.pos):
+			_fallen[k] -= dt
+			bars.append({"id": k, "pos": _cam.unproject_position(_at(e.pos, HEAD_HEIGHT)), "ratio": 0.0})
 		if not e.seen:
 			continue
 		var mark: String = "reload" if e.reload_left > 0.0 else {"search": "?", "attack": "!"}.get(e.state, "")

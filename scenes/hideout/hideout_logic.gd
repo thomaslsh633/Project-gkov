@@ -318,10 +318,6 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 			w.append("%s 탄약 없음 (%s)" % [def.name, Combat.caliber(db.items, def.weapon)])
 	if profile.equipment.get("bag") == null:
 		w.append("배낭 없음")
-	var usable := carried.filter(func(st): return db.items[st.id].category in Loadout.QUICK_CATEGORIES)
-	var quick := Loadout.quick(profile, db)
-	if not usable.is_empty() and not usable.any(func(st): return st.id in quick):
-		w.append("퀵슬롯 비어 있음")
 	if Loadout.overweight(profile, db):
 		w.append("과적")
 	return w

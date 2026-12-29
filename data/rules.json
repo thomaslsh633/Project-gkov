@@ -30,7 +30,6 @@
   "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5 },
   "mod_slots_by_rarity": [3, 4, 5, 6, 6],
   "quick_slots": 3,
-  "start_quick": ["bandage"],
   "xp": { "extract": 100, "levels": [0, 150, 400, 750, 1200, 1800, 2600, 3600, 5000, 7000] },
   "headshot_chance": 0.2,
   "interact_range": 1.3,

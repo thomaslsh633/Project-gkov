@@ -18,10 +18,13 @@ const NOISE := Color(0.85, 0.93, 1.0)          # 들리는 소리 (총성은 적
 
 const HEIGHT := 1.2        # 총구·궤적 높이 (raid.gd AIM_HEIGHT와 같다)
 const MUZZLE := 0.75       # 몸 중심에서 총구 끝까지 (보이는 위치만. 총알은 몸 중심에서 나간다). 더 짧으면 팔·총에 가린다
-const TRACER_K := 0.035    # 예광 길이 = 탄속 × 이 값 (초)
-const TRACER_MAX := 2.4
+const TRACER_K := 0.12     # 예광 길이 = 탄속 × 이 값 (초)
+const TRACER_MAX := 7.0
+const TRACER_W := 0.2      # 가장 굵은 곳의 너비. 가장자리는 투명해 이보다 가늘어 보인다
 const MAX_BULLETS := 64
 const FLASH_SEC := 0.05
+const FLASH_LIGHT := [6.0, 7.0]  # 총구 빛의 [세기, 범위 m]
+const FLARE := [[0, 1.7], [28, 0.75], [75, 0.6], [140, 0.3]]  # 총구 화염 가시의 [총 방향에서 벌어진 각도, 길이 m]
 const BURSTS := 12
 const SPLATS := 48
 const SPLATS_LOW := 16
@@ -44,6 +47,7 @@ var edge := func(at: Vector3) -> Vector3: return at  # 화면 밖의 자리를 �
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
+var _trails: Array = []    # 총알이 멈춘 뒤 마저 빨려 들어가는 궤적 {at, dir, len, speed, mine}
 var _flashes: Array[MeshInstance3D] = []
 var _flash_t: Array[float] = []
 var _light: OmniLight3D
@@ -78,14 +82,13 @@ func setup(p_low: bool) -> void:
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	glow.vertex_color_use_as_albedo = true
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED  # 납작한 판이라 뒤집힌 쪽도 그린다
 	glow.albedo_color = Color.WHITE
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	var stick := BoxMesh.new()
-	stick.size = Vector3(0.08, 0.08, 1.0)  # 길이 1: 총알마다 z로 늘린다. 폰 화면에서 보이는 굵기
-	mm.mesh = stick
+	mm.mesh = _streak()
 	mm.instance_count = MAX_BULLETS
 	mm.visible_instance_count = 0
 	_tracers = MultiMeshInstance3D.new()
@@ -105,12 +108,11 @@ func setup(p_low: bool) -> void:
 	glow_tex.width = 32
 	glow_tex.height = 32
 	flash_mat.albedo_texture = glow_tex
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(0.5, 0.9)  # 총 방향으로 긴 섬광
+	var flare := _flare()
 	for i in 4:
 		var f := MeshInstance3D.new()
-		f.mesh = plane
-		f.material_override = flash_mat
+		f.mesh = flare
+		f.material_override = glow
 		f.visible = false
 		add_child(f)
 		_flashes.append(f)
@@ -118,8 +120,6 @@ func setup(p_low: bool) -> void:
 	if not low:
 		_light = OmniLight3D.new()
 		_light.light_color = FLASH
-		_light.light_energy = 2.0
-		_light.omni_range = 3.0
 		_light.shadow_enabled = false
 		_light.visible = false
 		add_child(_light)
@@ -128,7 +128,6 @@ func setup(p_low: bool) -> void:
 	var swing_mat: StandardMaterial3D = glow.duplicate()
 	swing_mat.vertex_color_use_as_albedo = false
 	swing_mat.albedo_color = Color(0.22, 0.22, 0.22)
-	swing_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_swing.material_override = swing_mat
 	_swing.visible = false
 	add_child(_swing)
@@ -191,6 +190,42 @@ func setup(p_low: bool) -> void:
 		s.visible = false
 		add_child(s)
 		_splats.append(s)
+
+
+## 예광 한 줄(길이 1, 머리가 원점, 꼬리가 +z): 앞은 뾰족하고 밝으며 꼬리로 갈수록 가늘고 흐려진다.
+## 가운데 줄만 밝고 양옆은 검정(덧그리기에서 투명)이라 가장자리가 부드럽다
+static func _streak() -> ArrayMesh:
+	var rows := [[0.0, 0.0, 1.0], [0.06, 1.0, 1.0], [0.4, 0.6, 0.45], [1.0, 0.1, 0.0]]  # [꼬리 쪽으로, 너비, 밝기]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in rows.size() - 1:
+		for side in [-0.5, 0.5]:
+			for k in [[i, 0], [i, 1], [i + 1, 1], [i, 0], [i + 1, 1], [i + 1, 0]]:  # [줄, 가운데 0 / 바깥 1]
+				var r: Array = rows[k[0]]
+				st.set_color(Color.WHITE * (r[2] if k[1] == 0 else 0.0))
+				st.add_vertex(Vector3(side * k[1] * r[1] * TRACER_W, 0, r[0]))
+	return st.commit()
+
+
+## 총구 화염(총 방향 +z): 가운데가 하얗게 밝고 가시 끝은 투명한 별 모양
+static func _flare() -> ArrayMesh:
+	var rim := []
+	for side in [1, -1]:
+		var half := []
+		for i in FLARE.size():
+			half.append([Vector3(0, 0, FLARE[i][1]).rotated(Vector3.UP, side * deg_to_rad(FLARE[i][0])), Color.BLACK])
+			var next: float = FLARE[i + 1][0] if i + 1 < FLARE.size() else 180.0
+			half.append([Vector3(0, 0, 0.22).rotated(Vector3.UP, side * deg_to_rad((FLARE[i][0] + next) / 2.0)), FLASH])
+		if side < 0:
+			half.reverse()
+		rim.append_array(half)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in rim.size():
+		for v in [[Vector3.ZERO, Color.WHITE], rim[i], rim[(i + 1) % rim.size()]]:
+			st.set_color(v[1])
+			st.add_vertex(v[0])
+	return st.commit()
 
 
 func _cubes(size: float, count: int, mat: Material) -> MultiMeshInstance3D:
@@ -290,6 +325,8 @@ func consume(events: Array, sim) -> void:
 				if e.by == -1 or sim.can_see(e.from):
 					_flash(e.from, e.dir, e.by == -1)
 			"impact":
+				if e.by == -1 or sim.can_see(e.at):
+					_trails.append({"at": e.at, "dir": e.dir, "len": _trail_len(e.speed, e.flown, e.by == -1), "speed": e.speed, "mine": e.by == -1})
 				if sim.can_see(e.at):
 					_burst(e.at, e.dir, e.surface)
 			"glass":
@@ -309,6 +346,7 @@ func consume(events: Array, sim) -> void:
 					_burst(e.at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.2, 1.0), Vector2.ZERO, "ground")
 				if _light:
 					_light.position = place.call(e.at, 1.5)
+					_light.light_energy = 2.0
 					_light.omni_range = float(e.radius) * 2.0
 					_light.visible = true
 					_light_t = PULSE_SEC
@@ -323,23 +361,27 @@ func draw_bullets(bullets: Array, can_see: Callable) -> void:
 	if _warm > 0:
 		_warm -= 1
 		return
-	var mm := _tracers.multimesh
-	var n := 0
+	var lines := _trails.duplicate()
 	for b in bullets:
-		if n == MAX_BULLETS:
-			break
 		var mine: bool = b.by == -1
-		if not mine and not can_see.call(b.pos):
-			continue
-		var traveled := float(b.w.range) - float(b.left)
-		var length := clampf(minf(float(b.speed) * TRACER_K * (1.0 if mine else 0.6), traveled), 0.05, TRACER_MAX)
-		var d := Vector3(b.dir.x, 0, b.dir.y)
-		var head: Vector3 = place.call(b.pos, HEIGHT)
-		var basis := Basis.looking_at(d).scaled(Vector3(1, 1, length))
-		mm.set_instance_transform(n, Transform3D(basis, head - d * length / 2.0))
-		mm.set_instance_color(n, TRACER if mine else TRACER_ENEMY)
-		n += 1
-	mm.visible_instance_count = n
+		if mine or can_see.call(b.pos):
+			lines.append({"at": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
+	var mm := _tracers.multimesh
+	mm.visible_instance_count = mini(lines.size(), MAX_BULLETS)
+	for i in mm.visible_instance_count:
+		var t: Dictionary = lines[i]
+		mm.set_instance_transform(i, _line(place.call(t.at, HEIGHT), t.dir, t.len))
+		mm.set_instance_color(i, TRACER if t.mine else TRACER_ENEMY)
+
+
+## 머리가 at에 있고 dir의 뒤쪽으로 length만큼 뻗은 줄. 늘린 다음 돌려야 어느 방향이든 곧게 늘어난다
+static func _line(at: Vector3, dir: Vector2, length: float) -> Transform3D:
+	return Transform3D(Basis.looking_at(Vector3(dir.x, 0, dir.y)) * Basis.from_scale(Vector3(1, 1, length)), at)
+
+
+## 궤적의 길이. 쏜 자리보다 뒤로는 늘지 않는다
+func _trail_len(speed: float, flown: float, mine: bool) -> float:
+	return clampf(minf(speed * TRACER_K * (1.0 if mine else 0.6), flown), 0.05, TRACER_MAX)
 
 
 ## 던진 물건: 포물선으로 날아가 바닥에 놓인다
@@ -392,6 +434,9 @@ func _process(dt: float) -> void:
 		_waves.multimesh.set_instance_custom_data(i, Color(w.t, w.r, w.up, 0.0))
 		w.t += dt / WAVE_SEC
 	_waves.multimesh.visible_instance_count = _wave_list.size()
+	for t in _trails:  # 꼬리가 총알의 빠르기로 따라 들어온다
+		t.len -= t.speed * dt
+	_trails = _trails.filter(func(t): return t.len > 0.0)
 	for i in _flashes.size():
 		if _flash_t[i] > 0.0:
 			_flash_t[i] -= dt
@@ -412,8 +457,9 @@ func _flash(from: Vector2, dir: Vector2, mine: bool) -> void:
 	f.position = place.call(at, HEIGHT)
 	f.basis = Basis(Vector3.UP, atan2(dir.x, dir.y)).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.2))  # 긴 쪽(z)을 총 방향으로
 	f.visible = true
-	if _light and mine:
-		_light.omni_range = 3.0
+	if _light and (mine or _light_t <= 0.0):  # 빛은 하나뿐이라 내 총이 먼저
+		_light.light_energy = FLASH_LIGHT[0]
+		_light.omni_range = FLASH_LIGHT[1]
 		_light.position = f.position + Vector3(0, 0.3, 0)
 		_light.visible = true
 		_light_t = FLASH_SEC

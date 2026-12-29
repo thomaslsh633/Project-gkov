@@ -7,6 +7,14 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Inventory = preload("res://core/inventory.gd")
 
 
+## 투척 버튼이 던질 물건: 배낭·주머니 앞쪽부터. 없으면 ""
+static func next(sim) -> String:
+	for s in sim.loadout.backpack + sim.loadout.pouch:
+		if sim.db.items[s.id].has("throw"):
+			return s.id
+	return ""
+
+
 ## 투척물 id가 떨어질 자리: 바라보는 쪽으로 정해진 거리, 벽 앞에서 멈춘다. {pos, dist, radius}
 static func spot(sim, id: String) -> Dictionary:
 	var far := float(sim.rules.player.throw_range)

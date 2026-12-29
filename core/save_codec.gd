@@ -18,7 +18,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"backpack": [],
 		"pouch": [],
 		"equipment": equipment,
-		"quick": Loadout.quick({"quick": db.rules.start_quick}, db),
+		"quick": Loadout.quick({}, db),
 		"raid": null,
 		"traders": {},
 		"quests": {},

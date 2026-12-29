@@ -21,13 +21,13 @@ var _nums: Array = []      # {pos, text, t, big}
 var _dirs: Array = []      # {angle, t}
 
 
-## 내가 맞힌 적: 화면 좌표, 피해량, 이번 탄에 죽었는지
+## 내가 맞힌 적: 화면 좌표, 피해량, 이번 탄에 죽었는지. 숫자는 체력 막대를 가리지 않게 그 오른쪽에
 func hit(pos: Vector2, damage: float, kill: bool) -> void:
 	_marks.append({"pos": pos, "t": KILL_SEC if kill else MARK_SEC, "kill": kill})
 	if numbers:
 		if _nums.size() >= MAX_NUMS:
 			_nums.pop_front()
-		_nums.append({"pos": pos + Vector2(randf_range(-16.0, 16.0), randf_range(-34.0, -14.0)), "text": str(roundi(damage)), "t": NUM_SEC, "big": kill})
+		_nums.append({"pos": pos + Vector2(randf_range(38.0, 52.0), randf_range(-34.0, -14.0)), "text": str(roundi(damage)), "t": NUM_SEC, "big": kill})
 	queue_redraw()
 
 

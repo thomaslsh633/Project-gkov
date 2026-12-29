@@ -4,8 +4,13 @@ extends Node3D
 
 const PixelBox = preload("res://core/box_mesh.gd")
 
+const FLASH_SEC := 0.05
+const FLASH_WHITE := 0.65  # 번쩍일 때 스킨 위에 더하는 흰색 (1 = 새하얘서 스킨이 안 보임)
+
 var parts := {}    # 파츠 id -> 회전 피벗 Node3D
 var sockets := {}  # 소켓 id -> Node3D (무기·가방·헬멧을 붙이는 곳)
+var _mats: Array[StandardMaterial3D] = []
+var _flash_t := 0.0
 
 
 ## 리그의 pivot은 모두 캐릭터 발밑 기준 텍셀 좌표다. 부모 파츠 기준으로 바꿔서 배치한다.
@@ -14,6 +19,7 @@ func build(rig: Dictionary, skin: Texture2D) -> void:
 		c.queue_free()
 	parts.clear()
 	sockets.clear()
+	_mats.clear()
 	var m := float(rig.meters_per_texel)
 	var tex := float(rig.texture_size)
 	var inner := _material(skin, false)
@@ -53,10 +59,34 @@ func pose(walk_phase: float, walk_amount: float, aim: float) -> void:
 	parts.arm_r.rotation.x = lerpf(-swing, -PI / 2.0, aim)  # -X 회전 = 팔이 앞(+Z)으로
 
 
+## 맞은 순간 온몸이 반투명한 흰색으로 덮여 번쩍인다 (스킨은 비쳐 보인다)
+func flash() -> void:
+	_flash_t = FLASH_SEC
+	_glow(FLASH_WHITE)
+
+
+## 시간이 다 된 다음 프레임에 끈다: 프레임이 느려도 한 번은 하얗게 그려진다
+func _process(dt: float) -> void:
+	if _flash_t > 0.001:
+		_flash_t -= dt
+	elif _flash_t != 0.0:
+		_flash_t = 0.0
+		_glow(0.0)
+
+
+func _glow(white: float) -> void:
+	for m in _mats:
+		m.emission_energy_multiplier = white
+
+
 func _material(skin: Texture2D, cutout: bool) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = skin
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.emission_enabled = true  # 늘 켜 두고 세기만 바꾼다: 첫 피격에 셰이더를 새로 만들며 끊기지 않게
+	mat.emission = Color.WHITE
+	mat.emission_energy_multiplier = 0.0
+	_mats.append(mat)
 	if cutout:  # 바깥 레이어: 투명 픽셀은 잘라내서 정렬 문제 없이 그린다
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		mat.alpha_scissor_threshold = 0.5
