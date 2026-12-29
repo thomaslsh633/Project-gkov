@@ -86,6 +86,7 @@ func _initialize() -> void:
 		_test_sprint_noise_033()
 		_test_data_shape_033()
 		_test_new_data_033()
+		_test_damage_037()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -395,7 +396,7 @@ func test_combat_and_loot() -> void:
 	var rifle: Dictionary = db.items.rifle_r5.weapon
 	var plate := Inventory.new_stack(db.items, "vest_plate", 1)
 	var hit := Combat.hit(pistol, plate, db.items.vest_plate.armor, db.rules)
-	check(is_equal_approx(hit.damage, 22 * 0.4) and hit.armor_dur < plate.dur, "관통 부족이면 감소 + 내구도 소모")
+	check(is_equal_approx(hit.damage, 22 * 0.5) and hit.armor_dur < plate.dur, "관통이 2 모자라면 절반 + 내구도 소모")
 	var light := Inventory.new_stack(db.items, "vest_light", 1)
 	check(is_equal_approx(Combat.hit(rifle, light, db.items.vest_light.armor, db.rules).damage, 34.0), "관통하면 전체 피해")
 	light.dur = 0.0
@@ -1446,7 +1447,7 @@ func _test_combat_014b() -> void:
 ## 가만히 서 있는 약탈자 (facing 쪽만 봄)
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
-		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0,
+		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
 		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0}
 
 
@@ -1602,7 +1603,7 @@ func _test_items_016() -> void:
 
 	# 슬러그: 여러 알 대신 큰 한 발, 좁고 멀리
 	var slug := Combat.with_ammo(db.items.shotgun_s12.weapon, db.items.ammo_12g_slug.ammo)
-	check(slug.pellets == 1 and slug.damage == 60.0 and is_equal_approx(slug.range, 18.0) and slug.spread_deg < 3.0, "슬러그 수치")
+	check(slug.pellets == 1 and is_equal_approx(slug.damage, 72 * 0.85) and is_equal_approx(slug.range, 14 * 1.8) and slug.spread_deg < 3.0, "슬러그 수치")
 	sim = RaidSim.new(db, "factory", _with_gun("shotgun_s12", "ammo_12g_slug"), 1, L)
 	var wide: float = Gunplay.aim(RaidSim.new(db, "factory", _with_gun("shotgun_s12", "ammo_12g"), 1, L)).spread_deg
 	check(Gunplay.aim(sim).spread_deg < wide * 0.3, "조준선도 장전한 탄을 따름")
@@ -3454,6 +3455,80 @@ func _test_data_shape_033() -> void:
 		var bad: Dictionary = db.duplicate(true)
 		case[0].call(bad)
 		check(case[1] in _errs(bad), "형식 검사: %s\n   → %s" % [case[1], _errs(bad).left(200)])
+
+
+## 0.37: 피해 = 무기 × 탄 ÷ 알 수 × 난이도 × 사거리 × 치명타 × 방어, 최소 1
+func _test_damage_037() -> void:
+	# 식 자체: 피해 21, 탄 ×1.06 (치명타 +0.06), 치명타 ×1.5, 관통 6
+	var gun: Dictionary = db.items.rifle_r5.weapon.duplicate()
+	gun.merge({"damage": 21.0, "penetration": 6, "crit_mult": 1.5, "range": 26.0}, true)
+	gun = Combat.with_ammo(gun, {"damage_mult": 1.06, "crit_add": 0.06})
+	var at := func(cls, flown := 0.0, head := false, scale := 1.0):
+		return Combat.hit(gun, {"dur": 50.0}, {"class": cls}, db.rules, flown, head, scale).damage
+	check(is_equal_approx(at.call(6), 22.26) and is_equal_approx(at.call(1), 22.26), "관통이 방어 등급 이상이면 제 피해")
+	check(is_equal_approx(at.call(7), 22.26 * 2 / 3) and is_equal_approx(at.call(8), 22.26 / 2) and is_equal_approx(at.call(10), 22.26 / 3), "모자란 관통 1·2·4: 2/3, 1/2, 1/3")
+	check(is_equal_approx(at.call(6, 13.0), 22.26) and is_equal_approx(at.call(6, 13.1), 11.13), "사거리 절반까지 제 피해, 넘으면 절반")
+	check(is_equal_approx(at.call(6, 0.0, true), 22.26 * 1.56) and is_equal_approx(at.call(7, 20.0, true, 1.3), 22.26 * 1.3 * 0.5 * 1.56 * 2 / 3), "치명타 배율에 탄의 보너스를 더하고, 모든 배율을 곱함")
+	check(at.call(30, 20.0, false, 0.6) == 1.0, "최소 피해 1")
+	var shot := Combat.with_ammo(db.items.shotgun_s12.weapon, db.items.ammo_12g.ammo)
+	var pellet := Combat.hit(shot, {"dur": 50.0}, {"class": 1}, db.rules)
+	check(is_equal_approx(pellet.damage, 9.0) and is_equal_approx(50.0 - pellet.armor_dur, 9.0 * float(db.rules.armor_wear_per_damage)), "산탄: 총 피해를 알 수로 나눔 (마모도)")
+
+	# 게임 안: 날아온 거리, 머리 판정, 방어구와 헬멧이 따로 닳는다
+	var d: Dictionary = db.duplicate(true)
+	var fire := func(chance: float, gap: int, id: String):
+		d.rules.headshot_chance = chance
+		var L := _room_layout(40, 10)
+		L.enemies = [{"cell": Vector2i(6 + gap, 5), "id": id}]
+		var sim = RaidSim.new(d, "factory", _raid_loadout(), 1, L)
+		sim.player.pos = Vector2(6.5, 5.5)
+		sim.player.facing = Vector2.RIGHT
+		sim.player.focus = 1.0
+		for i in 30:
+			sim.tick(1.0 / 30.0, {"fire": i == 0})
+			for e in sim.events:
+				if e.type == "enemy_hit":
+					return [e, sim.enemies[0], sim]
+		return [{"damage": 0.0, "head": false}, sim.enemies[0], sim]
+	var p12: Dictionary = db.items.pistol_p12.weapon
+	var edge := int(Combat.full_range(p12, db.rules))
+	check(fire.call(0.0, edge, "scrapper")[0].damage == 22.0 and fire.call(0.0, edge + 2, "scrapper")[0].damage == 11.0, "총알: 사거리 절반 너머의 적에게는 절반")
+	var body: Array = fire.call(0.0, 5, "rifleman")
+	var head: Array = fire.call(1.0, 5, "rifleman")
+	var vest := float(db.items.vest_light.armor.durability)
+	var cap := float(db.items.helmet_light.armor.durability)
+	check(not body[0].head and body[0].damage == 22.0 and body[1].armor_dur < vest and body[1].helmet_dur == cap, "몸통: 조끼가 닳음")
+	check(head[0].head and head[0].damage == 33.0 and head[1].armor_dur == vest and head[1].helmet_dur < cap, "머리: 치명타, 헬멧이 닳음")
+	check(is_equal_approx(fire.call(1.0, 5, "heavy_guard")[0].damage, 33.0 / 2), "중무장 경비: 헬멧이 머리 명중도 줄임")
+	var sim = head[2]
+	sim.events.clear()
+	Gunplay.hit_enemy(sim, 0, db.items.melee_axe.weapon)
+	Throwables.explode(sim, sim.enemies[0].pos + Vector2(0.5, 0), db.items.throw_frag["throw"])
+	var others: Array = sim.events.filter(func(e): return e.type == "enemy_hit")
+	check(others.size() == 2 and others.all(func(e): return not e.head), "근접과 폭발은 머리 판정이 없음")
+	sim.diff.enemy_damage = 0.5
+	sim.player.hp = 100.0
+	sim.loadout.equipment.helmet = null
+	Gunplay.hit_player(sim, p12, Vector2.RIGHT)
+	check(is_equal_approx(sim.player.hp, 100.0 - 22 * 1.5 * 0.5) and is_equal_approx(sim.events.back().damage, 16.5), "내가 맞을 때도 치명타와 난이도")
+
+	# 6레벨까지, 소지 무게 40kg, 화면 글자
+	d = db.duplicate(true)
+	d.items.gold_scrap.rarity = 6
+	check(_errs(d) == "", "6레벨 아이템 가능: " + _errs(d))
+	d.items.gold_scrap.rarity = 7
+	d.items.vest_heavy.armor["class"] = 7
+	d.enemies.heavy_guard.helmet = "vest_plate"
+	d.items.rifle_r5.weapon.erase("crit_mult")
+	var errs := _errs(d)
+	check(["rarity는 1~6", "armor.class는 1~6", "'vest_plate'는 helmet가 아님", "rifle_r5: weapon.crit_mult"].all(func(t): return t in errs), "레벨·등급·헬멧 데이터 검사: " + errs)
+	check(db.rules.base_carry_weight == 40.0 and "heavy_guard" in db.maps.factory.enemies, "소지 무게 40kg, 중무장 경비가 나옴")
+	var text := "\n".join(HideoutLogic.describe(Inventory.new_stack(db.items, "dmr_l10", 1), db))
+	check("4레벨" in text and "치명타 ×2.0" in text and "사거리 56m (28m부터 피해 ×0.5)" in text, "총 상세: " + text)
+	var ov := FxOverlay.new()
+	ov.hit(Vector2.ZERO, 22.26, false, true)
+	check(ov._nums[0].text == "22.3" and ov._nums[0].head, "피해 숫자는 소수 첫째 자리까지, 머리 명중 표시")
+	ov.free()
 
 
 ## 0.33: 데이터만 더하거나 고쳐서 새 물건·적·지역이 동작한다 (코드는 그대로)

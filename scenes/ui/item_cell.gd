@@ -1,4 +1,4 @@
-## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대, 희귀도 점(오른쪽 위, 흔함은 없음), 지정한 퀵슬롯 번호. 빈 칸도 같은 크기로 그린다.
+## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대, 레벨 점(오른쪽 위, 1레벨은 없음), 지정한 퀵슬롯 번호. 빈 칸도 같은 크기로 그린다.
 ## 누르기(pressed) 외에 두 번 누르기(double_tapped)와 길게 누르기(long_pressed)를 알린다.
 extends Button
 
@@ -20,7 +20,7 @@ static var _last_at := Vector2.INF
 var long_done := false
 var _hold := -1.0
 var _down_at := Vector2.ZERO
-var _dots := 0  # 희귀도 - 1
+var _dots := 0  # 레벨 - 1
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -82,7 +82,7 @@ func setup(stack, db: Dictionary, selected: bool, hint := "", quick := []) -> vo
 			_corner(hint, 12, Style.DIM, PRESET_CENTER)
 		return
 	var def: Dictionary = db.items[stack.id]
-	var bg := Color(Style.CELL, Style.CELL.a + 0.02 * _dots)  # 귀할수록 조금 밝게
+	var bg := Color(Style.CELL, Style.CELL.a + 0.02 * _dots)  # 레벨이 높을수록 조금 밝게
 	add_theme_stylebox_override("normal", Style.box(bg, Style.LINE, 1, 4))
 	add_theme_stylebox_override("hover", Style.box(bg * Color(1, 1, 1, 1.6), Style.LINE, 1, 4))
 	add_theme_stylebox_override("pressed", Style.box(bg, Style.ACCENT, 2, 4))

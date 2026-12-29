@@ -10,7 +10,7 @@
 ##   throw|explosion|beep|locked|unlocked|glass|lift, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
-##   enemy_hit{index, at, damage} / player_hit{damage, dir(총알이 날아온 방향)}
+##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
@@ -106,6 +106,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
+			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
 	for c in layout.crates:
 		crates.append({"pos": center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})

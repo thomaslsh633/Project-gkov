@@ -296,7 +296,7 @@ func _draw_bullets() -> void:
 
 ### 5.3 무게 (현행 유지, 결정)
 
-기준(`base_carry_weight`) 이하면 그대로, 초과하면 한 번에 `overweight_speed_mult`(0.6)로 감속합니다. 단계를 나누지 않습니다.
+기준(`base_carry_weight`, 0.37부터 40kg) 이하면 그대로, 초과하면 한 번에 `overweight_speed_mult`(0.6)로 감속합니다. 단계를 나누지 않습니다.
 화면에는 소지 무게 막대와 기준선만 보강하고, 초과 시 ⚠로 표시합니다(색 없음).
 
 ### 5.4 치료·투척 버튼 + 퀵슬롯 3칸 (0.29에 바꾼 결정)
@@ -348,11 +348,11 @@ func _draw_bullets() -> void:
 | pistol_r44 ✓ | R44 리볼버 | pistol | semi | dmg 45, mag 6, 장전 2.6초, 탄속 45, 전술 칸만 | .44 | P2 |
 | smg_v9 ✓ | V9 기관단총 | smg | auto | 탄속 41 | 9mm | — |
 | smg_k45 ✓ | K45 기관단총 | smg | auto | dmg 26, rpm 650, 탄속 37 | .45 | P2 |
-| shotgun_s12 ✓ | S12 펌프 산탄총 | shotgun | semi | 8알 × dmg 9, spread 14°, range 10, mag 5, 탄속 34 | 12G | P2 |
+| shotgun_s12 ✓ | S12 펌프 산탄총 | shotgun | semi | dmg 72 ÷ 8알, spread 14°, range 14(0.37), mag 5, 탄속 34 | 12G | P2 |
 | rifle_r5 ✓ | R5 소총 | rifle | auto | 탄속 54 | 5.56 | — |
 | rifle_t3 ✓ | T3 점사 소총 | rifle | burst | 3발씩 분당 150묶음, dmg 33, mag 24, 탄속 54 | 5.56 | — |
 | rifle_m7 ✓ | M7 전투 소총 | rifle | auto | dmg 40, rpm 450, 탄속 60 | 7.62 | P2 |
-| dmr_l10 ✓ | L10 지정사수 소총 | dmr | semi | dmg 70, range 30, 탄속 72, spread 0.5° | 7.62 | P2 |
+| dmr_l10 ✓ | L10 지정사수 소총 | dmr | semi | dmg 70, range 56(0.37), 탄속 72, spread 0.5° | 7.62 | P2 |
 
 새 class `shotgun`, `dmr`는 `data_validator.gd`의 class 목록에 추가합니다.
 
@@ -400,7 +400,7 @@ func _draw_bullets() -> void:
 | helmet_heavy ✓ | 강화 헬멧 | 4 | 60 | `vision_mult` 0.85 (시야각) | — |
 | vest_light ✓ | 경량 조끼 | 2 | 50 | — | — |
 | vest_plate ✓ | 강화 조끼 | 4 | 70 | — | — |
-| vest_heavy ✓ | 방탄판 조끼 | 5 | 90 | `speed_mult` 0.92 | — |
+| vest_heavy ✓ | 방탄판 조끼 | 6(0.37) | 90 | `speed_mult` 0.92 | — |
 
 ### 6.5 가방
 

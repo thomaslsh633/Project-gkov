@@ -1,7 +1,7 @@
 [
   { "id": "factory", "name": "폐공장 지구", "time_limit_sec": 900, "danger": 2,
     "crate_tables": ["crate_common", "crate_rare"],
-    "enemies": ["scrapper", "rifleman"], "enemy_per_1000_cells": [2.0, 3.0], "enemy_spacing": 10,
+    "enemies": ["scrapper", "scrapper", "scrapper", "rifleman", "rifleman", "heavy_guard"], "enemy_per_1000_cells": [2.0, 3.0], "enemy_spacing": 10,
     "extract_hold_sec": 5.0,
     "size": [84, 72], "buildings": [6, 9], "two_story": [2, 3], "crate_count": [24, 30],
     "large": { "count": [1, 2], "floors": 3, "length": [32, 40] },

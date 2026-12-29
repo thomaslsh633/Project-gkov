@@ -9,12 +9,13 @@ const Loadout = preload("res://core/loadout.gd")
 const Quests = preload("res://core/quests.gd")
 const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
+const MAX_LEVEL := 6  # 아이템 레벨(rarity)과 방어 등급(armor.class)의 최고
 const QUICK_SLOTS := 3  # 화면의 조작키 수와 같아야 한다 (touch_controls.gd의 quick1~3)
 const MOD_SLOTS := ["scope", "muzzle", "grip", "stock", "tactical", "mag"]
 ## 카테고리마다 반드시 있어야 하는 묶음 (상속 대신 조합)
 const BLOCKS := {"weapon": "weapon", "helmet": "armor", "armor": "armor", "bag": "bag", "consumable": "consumable", "ammo": "ammo", "mod": "mod", "tool": "tool", "throw": "throw"}
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
-const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability", "mod_slots"]
+const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability", "mod_slots", "crit_mult"]
 const MELEE_KEYS := ["arc_deg"]
 ## 종류마다 더 있어야 하는 필드
 const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure": ["sec"]}
@@ -24,10 +25,10 @@ const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "deploy", "title", "range"]
 
 
-## 총의 부착 칸: 희귀도가 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
+## 총의 부착 칸: 레벨이 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
 static func _mod_slots(e: PackedStringArray, db: Dictionary, id: String) -> void:
 	var slots: Array = db.items[id].weapon.get("mod_slots", [])
-	var want := int(db.rules.mod_slots_by_rarity[clampi(int(db.items[id].rarity), 1, 5) - 1])
+	var want := int(db.rules.mod_slots_by_rarity[clampi(int(db.items[id].rarity), 1, MAX_LEVEL) - 1])
 	if slots.size() != want or slots.any(func(s): return not s in MOD_SLOTS or slots.count(s) > 1):
 		e.append("items/%s: weapon.mod_slots는 %s 중 서로 다른 %d개 (rules의 mod_slots_by_rarity)" % [id, MOD_SLOTS, want])
 	for s in slots:
@@ -50,8 +51,10 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		if not it.category in CATEGORIES:
 			e.append("items/%s: 알 수 없는 category '%s'" % [id, it.category])
 			continue
-		if not int(it.rarity) in range(1, 6):
-			e.append("items/%s: rarity는 1~5" % id)
+		if int(it.rarity) > MAX_LEVEL:
+			e.append("items/%s: rarity는 1~%d" % [id, MAX_LEVEL])
+		if it.has("armor") and int(it.armor.class) > MAX_LEVEL:
+			e.append("items/%s: armor.class는 1~%d" % [id, MAX_LEVEL])
 		if BLOCKS.has(it.category):
 			var block: String = BLOCKS[it.category]
 			if not it.has(block):
@@ -101,8 +104,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		_ref(e, items, "enemies/%s: weapon" % id, en.get("weapon"), "weapon")
 		if items.has(en.get("weapon", "")) and items[en.weapon].get("weapon", {}).get("class") == "melee":
 			e.append("enemies/%s: 적 무기는 총기만 (근접 AI 없음)" % id)
-		if en.has("armor"):
-			_ref(e, items, "enemies/%s: armor" % id, en.armor, "armor")
+		for slot in ["armor", "helmet"]:
+			if en.has(slot):
+				_ref(e, items, "enemies/%s: %s" % [id, slot], en[slot], slot)
 		if not db.loot_tables.has(en.get("drop_table")):
 			e.append("enemies/%s: drop_table '%s' 없음" % [id, en.get("drop_table")])
 		if not en.behavior in EnemyAI.BEHAVIORS:

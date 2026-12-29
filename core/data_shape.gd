@@ -20,7 +20,7 @@ const SHAPE := {
 		"weapon?": {
 			"class": "text", "damage": "num>0", "penetration": "num>=0", "rpm": "num>0", "range": "num>0",
 			"mag_size?": "int>0", "reload_sec?": "num>0", "spread_deg?": "num>=0", "ammo?": "text", "bullet_speed?": "num>0", "durability?": "num>0", "mod_slots?": ["text"],  # 총
-			"trigger?": "text", "burst_count?": "int>0", "burst_gap?": "num>0", "pellets?": "int>0", "armor_mult?": "num>=0",
+			"trigger?": "text", "burst_count?": "int>0", "burst_gap?": "num>0", "pellets?": "int>0", "armor_mult?": "num>=0", "crit_mult?": "num>0",
 			"arc_deg?": "num>0",  # 근접
 		},
 		"mod?": {
@@ -31,7 +31,7 @@ const SHAPE := {
 		},
 		"ammo?": {
 			"caliber": "text", "damage_mult?": "num>=0", "penetration?": "num", "armor_mult?": "num>=0", "speed_mult?": "num>0", "bleed?": "num>=0",
-			"pellets?": "int>0", "damage?": "num>0", "spread_mult?": "num>=0", "range_mult?": "num>0",
+			"crit_add?": "num", "pellets?": "int>0", "spread_mult?": "num>=0", "range_mult?": "num>0",
 		},
 		"armor?": {"class": "int>0", "durability": "num>0", "speed_mult?": "num>0", "vision_mult?": "num>0"},  # 헬멧과 방어구
 		"bag?": {"slots": "int>0"},
@@ -43,7 +43,7 @@ const SHAPE := {
 	"loot_tables": {"*": {"id": "text", "rolls": "range", "entries": [{"id": "text", "weight": "num>0", "qty": "range>0"}]}},
 	"enemies": {"*": {
 		"id": "text", "name": "text", "hp": "num>0", "xp?": "num>=0", "move_speed": "num>=0", "behavior": "text",
-		"weapon": "text", "armor?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
+		"weapon": "text", "armor?": "text", "helmet?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
 		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"]},
 		"skin": "text", "drop_table": "text",
 	}},
@@ -89,7 +89,7 @@ const SHAPE := {
 		"start_credits": "int>=0", "starter_kit_credit_threshold": "int>=0", "starter_kit": [STACK],
 		"stash_slots": "int>0", "safe_pouch_slots": "int>=0", "quick_slots": "int>0", "base_carry_weight": "num>0", "overweight_speed_mult": "num>0",
 		"equipment_slots": {"primary": "text", "secondary": "text", "melee": "text", "helmet": "text", "armor": "text", "bag": "text"},
-		"mod_slots_by_rarity": ["int>=0", 5],
+		"mod_slots_by_rarity": ["int>=0", 6],
 		"sell_price_mult": "num>=0", "repair_price_mult": "num>=0",
 		"xp": {"extract": "num>=0", "levels": ["num>=0"]},
 		"player": {
@@ -102,7 +102,7 @@ const SHAPE := {
 			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0"},
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"interact_range": "num>0", "extract_radius": "num>0",
-		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "armor_block_mult": "num>=0", "armor_wear_per_damage": "num>=0",
+		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",
 		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0",
 		"enemy_reaction_sec": "num>=0", "enemy_spread_mult": "num>=0",
 		"enemy_ai": {"near_sense": "num>=0", "search_sec": "num>=0", "patrol_speed_mult": "num>=0", "patrol_wait": "range",

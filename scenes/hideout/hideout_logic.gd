@@ -19,7 +19,6 @@ const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee
 const MOD_SLOT_NAMES := {"scope": "조준경", "muzzle": "총구", "grip": "손잡이", "stock": "개머리판", "tactical": "전술", "mag": "탄창"}
 const CLASS_NAMES := {"pistol": "권총", "smg": "기관단총", "rifle": "소총", "dmr": "지정사수 소총", "shotgun": "산탄총", "melee": "근접"}
 const TRIGGER_NAMES := {"auto": "연사", "semi": "단발", "burst": "점사"}
-const RARITY_NAMES := ["", "흔함", "쓸 만함", "드묾", "희귀", "최상급"]
 ## 부착물 조작감 효과: 키 -> [문구, 곱할 값, 더할 값]
 const MOD_EFFECTS := {"focus_mult": ["조준 모이는 시간 %+.0f%%", 100.0, -100.0], "move_spread_mult": ["이동 중 퍼짐 %+.0f%%", 100.0, -100.0],
 	"kick_mult": ["반동 %+.0f%%", 100.0, -100.0], "kick_decay_mult": ["반동 회복 %+.0f%%", 100.0, -100.0],
@@ -137,7 +136,7 @@ static func guns(profile: Dictionary, db: Dictionary) -> Array:
 
 static func gun_summary(stack: Dictionary, db: Dictionary) -> String:
 	var d: Dictionary = db.items[stack.id]
-	return "%s · %s · 구경 %s · 내구도 %d/%d · 부착 %d/%d칸" % [RARITY_NAMES[int(d.rarity)], CLASS_NAMES[d.weapon["class"]], Combat.caliber(db.items, d.weapon),
+	return "%d레벨 · %s · 구경 %s · 내구도 %d/%d · 부착 %d/%d칸" % [int(d.rarity), CLASS_NAMES[d.weapon["class"]], Combat.caliber(db.items, d.weapon),
 			int(stack.get("dur", d.weapon.durability)), int(d.weapon.durability), stack.get("mods", {}).size(), d.weapon.mod_slots.size()]
 
 
@@ -146,11 +145,12 @@ static func gun_stats(stack: Dictionary, db: Dictionary) -> Array:
 	var base: Dictionary = db.items[stack.id].weapon
 	var w := Combat.apply_mods(base, stack.get("mods", {}).values().map(func(m): return db.items[m].mod))
 	var out := []
+	var extra := {"damage": " (치명타 ×%.1f)" % float(w.crit_mult), "range": " (유효 %dm)" % int(Combat.full_range(w, db.rules))}
 	for s in [["피해", "damage", "%d", "%+d"], ["관통", "penetration", "%d", "%+d"], ["분당 발사", "rpm", "%d", "%+d"], ["탄창", "mag_size", "%d발", "%+d"],
 			["재장전", "reload_sec", "%.1f초", "%+.1f"], ["탄퍼짐", "spread_deg", "%.1f°", "%+.1f"], ["사거리", "range", "%dm", "%+d"], ["탄속", "bullet_speed", "%dm/s", "%+d"]]:
 		var d := float(w[s[1]]) - float(base[s[1]])
 		var changed := absf(d) > 0.001
-		out.append([s[0], s[2] % w[s[1]] + (" (%s)" % (s[3] % d) if changed else ""), changed])
+		out.append([s[0], s[2] % w[s[1]] + (" (%s)" % (s[3] % d) if changed else "") + extra.get(s[1], ""), changed])
 	for s in [["조준 시간", "focus_mult"], ["반동", "kick_mult"], ["반동 회복", "kick_decay_mult"], ["이동 중 퍼짐", "move_spread_mult"]]:
 		var v := roundi(float(w.get(s[1], 1.0)) * 100.0)
 		out.append([s[0], "%d%%" % v, v != 100])
@@ -228,20 +228,21 @@ static func sort_action(container: String) -> Dictionary:
 static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 	var d: Dictionary = db.items[stack.id]
 	var lines := PackedStringArray([
-		"%s · %s · 무게 %.2fkg · 가치 %d" % [CATEGORY_NAMES.get(d.category, d.category), RARITY_NAMES[int(d.rarity)], float(d.weight) * int(stack.qty), int(d.price) * int(stack.qty)],
+		"%s · %d레벨 · 무게 %.2fkg · 가치 %d" % [CATEGORY_NAMES.get(d.category, d.category), int(d.rarity), float(d.weight) * int(stack.qty), int(d.price) * int(stack.qty)],
 		d.desc,
 	])
 	if d.has("weapon"):
 		var mods: Array = stack.get("mods", {}).values()
 		var w: Dictionary = Combat.apply_mods(d.weapon, mods.map(func(m): return db.items[m].mod)) if d.weapon.has("mag_size") else d.weapon
-		lines.append("피해 %d · 관통 %d" % [w.damage, w.penetration])
+		lines.append("피해 %d · 관통 %d" % [w.damage, w.penetration] + (" · 치명타 ×%.1f" % float(w.crit_mult) if w.has("crit_mult") else ""))
 		if w["class"] == "melee":
 			lines.append("근접 · 초당 %.1f회 · 거리 %.1fm · 범위 %d°" % [float(w.rpm) / 60.0, float(w.range), int(w.arc_deg)])
 		else:
 			var per: String = "%d발씩 분당 %d회" % [int(w.burst_count), int(w.rpm)] if w.get("trigger") == "burst" else "%drpm" % int(w.rpm)
 			lines.append("%s %s · 탄창 %d발%s" % [TRIGGER_NAMES[w.get("trigger", "auto")], per, w.mag_size,
-					" · 한 발에 %d알" % int(w.pellets) if int(w.get("pellets", 1)) > 1 else ""])
-			lines.append("재장전 %.1f초 · 사거리 %dm · 탄속 %dm/s" % [w.reload_sec, w.range, int(w.bullet_speed)])
+					" · %d알로 나뉨" % int(w.pellets) if int(w.get("pellets", 1)) > 1 else ""])
+			lines.append("재장전 %.1f초 · 탄속 %dm/s" % [w.reload_sec, int(w.bullet_speed)])
+			lines.append("사거리 %dm (%dm부터 피해 ×%.1f)" % [w.range, int(Combat.full_range(w, db.rules)), float(db.rules.falloff_mult)])
 			lines.append("구경 %s · 같은 구경 탄은 모두 사용" % Combat.caliber(db.items, w))
 			lines.append("부착 칸: " + ", ".join(w.mod_slots.map(func(s): return MOD_SLOT_NAMES[s])))
 			if stack.has("dur"):
@@ -260,8 +261,10 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 			mods.append("관통 %+d" % int(a.penetration))
 		if float(a.get("armor_mult", 1.0)) != 1.0:
 			mods.append("방어구 마모 ×%.1f" % float(a.armor_mult))
-		if a.has("damage"):
-			mods.append("알 %d개 · 피해 %d" % [int(a.get("pellets", 1)), int(a.damage)])
+		if a.has("crit_add"):
+			mods.append("치명타 %+.1f" % float(a.crit_add))
+		if a.has("pellets"):
+			mods.append("알 %d개" % int(a.pellets))
 		if a.has("range_mult"):
 			mods.append("사거리 ×%.1f" % float(a.range_mult))
 		lines.append(" · ".join(mods))

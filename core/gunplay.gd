@@ -118,10 +118,11 @@ static func update(sim, dt: float) -> void:
 	for b in sim.bullets:
 		var step := minf(float(b.speed) * dt, float(b.left))
 		var t := trace(sim, b.pos, b.dir, step, b.by, Grid.OVER_COVER - (float(b.w.range) - float(b.left)))
+		var flown: float = float(b.w.range) - float(b.left) + t.dist
 		if t.hit == -1:
-			hit_player(sim, b.w, b.dir)
+			hit_player(sim, b.w, b.dir, flown)
 		elif t.hit >= 0:
-			hit_enemy(sim, t.hit, b.w)
+			hit_enemy(sim, t.hit, b.w, flown)
 		var stop: Vector2 = b.pos + b.dir * t.dist
 		var through := Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
@@ -178,14 +179,20 @@ static func trace(sim, from: Vector2, dir: Vector2, max_range: float, shooter: i
 	return {"dist": end, "hit": hit}
 
 
-static func hit_player(sim, w: Dictionary, dir: Vector2) -> void:
-	var slot := "helmet" if sim.rng.randf() < float(sim.rules.headshot_chance) else "armor"
+## 머리에 맞았는지. 총알만 머리 판정이 있고 근접·폭발은 몸통이다
+static func _head(sim, w: Dictionary) -> bool:
+	return w.has("crit_mult") and sim.rng.randf() < float(sim.rules.headshot_chance)
+
+
+static func hit_player(sim, w: Dictionary, dir: Vector2, flown := 0.0) -> void:
+	var head := _head(sim, w)
+	var slot := "helmet" if head else "armor"
 	var armor_stack = sim.loadout.equipment.get(slot)
 	var armor = sim.db.items[armor_stack.id].armor if armor_stack != null else null
-	var r := Combat.hit(w, armor_stack, armor, sim.rules)
+	var r := Combat.hit(w, armor_stack, armor, sim.rules, flown, head, float(sim.diff.enemy_damage))
 	if armor_stack != null:
 		armor_stack.dur = r.armor_dur
-	sim.player.hp -= r.damage * float(sim.diff.enemy_damage)
+	sim.player.hp -= r.damage
 	sim.player.extract_t = 0.0
 	sim.player.heal_left = 0.0  # 피격되면 치료가 끊긴다
 	sim.events.append({"type": "player_hit", "damage": r.damage, "dir": dir})
@@ -194,18 +201,20 @@ static func hit_player(sim, w: Dictionary, dir: Vector2) -> void:
 		sim.events.append({"type": "bleed"})
 
 
-static func hit_enemy(sim, index: int, w: Dictionary) -> void:
+static func hit_enemy(sim, index: int, w: Dictionary, flown := 0.0) -> void:
 	var e: Dictionary = sim.enemies[index]
 	var def: Dictionary = sim.db.enemies[e.id]
-	var armor = sim.db.items[def.armor].armor if def.has("armor") else null
-	var r := Combat.hit(w, {"dur": e.armor_dur} if armor else null, armor, sim.rules)
-	e.armor_dur = maxf(0.0, r.armor_dur)
+	var head := _head(sim, w)
+	var slot := "helmet" if head else "armor"
+	var armor = sim.db.items[def[slot]].armor if def.has(slot) else null
+	var r := Combat.hit(w, {"dur": e[slot + "_dur"]} if armor else null, armor, sim.rules, flown, head)
+	e[slot + "_dur"] = maxf(0.0, r.armor_dur)
 	e.hp -= r.damage
 	if e.state != "attack":
 		e.state = "search"
 		e.last_known = sim.player.pos
 		EnemyAI.path_to(sim, e, sim.player.pos)
-	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage})
+	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage, "head": head})
 	if e.hp <= 0.0:
 		kill_enemy(sim, index)
 	elif not e.bleeding and rolls_bleed(sim, w):

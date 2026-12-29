@@ -139,7 +139,7 @@ func _physics_process(dt: float) -> void:
 				_lift = sim.lifts[e.index]
 				hud.show_lift(_lift.floors, _lift.at)
 			"enemy_hit":
-				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0)
+				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
 				_enemies[e.index].flash()
 			"enemy_died":
 				_fallen[e.index] = BAR_LINGER

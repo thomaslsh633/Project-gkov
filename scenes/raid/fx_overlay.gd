@@ -23,17 +23,17 @@ var exit_area := Rect2()               # 탈출 표시가 움직이는 영역 (�
 var exit_dir := Vector2.ZERO           # 화면 밖 탈출 지점 쪽 (화면에 보이면 0: 바닥 이름표로 충분하다)
 var exit_text := ""
 var _marks: Array = []     # {pos, t, kill}
-var _nums: Array = []      # {pos, text, t, big}
+var _nums: Array = []      # {pos, text, t, big, head}
 var _sounds: Array = []    # {angle, clear, t}
 
 
-## 내가 맞힌 적: 화면 좌표, 피해량, 이번 탄에 죽었는지. 숫자는 체력 막대를 가리지 않게 그 오른쪽에
-func hit(pos: Vector2, damage: float, kill: bool) -> void:
+## 내가 맞힌 적: 화면 좌표, 피해량(소수 첫째 자리까지), 이번 탄에 죽었는지, 머리에 맞았는지. 숫자는 체력 막대를 가리지 않게 그 오른쪽에
+func hit(pos: Vector2, damage: float, kill: bool, head := false) -> void:
 	_marks.append({"pos": pos, "t": KILL_SEC if kill else MARK_SEC, "kill": kill})
 	if numbers:
 		if _nums.size() >= MAX_NUMS:
 			_nums.pop_front()
-		_nums.append({"pos": pos + Vector2(randf_range(38.0, 52.0), randf_range(-34.0, -14.0)), "text": str(roundi(damage)), "t": NUM_SEC, "big": kill})
+		_nums.append({"pos": pos + Vector2(randf_range(38.0, 52.0), randf_range(-34.0, -14.0)), "text": "%.1f" % damage, "t": NUM_SEC, "big": kill or head, "head": head})
 	queue_redraw()
 
 
@@ -106,7 +106,8 @@ func _draw() -> void:
 		var p: Vector2 = n.pos - Vector2(0, NUM_RISE * (1.0 - a))
 		var w := font.get_string_size(n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 		draw_string_outline(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.7 * a))
-		draw_string(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1, a))
+		for k in 2 if n.head else 1:  # 머리 명중은 한 번 더 겹쳐 굵게
+			draw_string(font, p - Vector2(w / 2.0 - k, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1, a))
 	for s in _sounds:  # 캐릭터 둘레의 호. 선명한 소리는 밝고 굵은 선, 희미한 소리는 옅게 번진 띠
 		var rim := edge_point(view, origin, origin + Vector2.from_angle(s.angle) * view.size.length(), EDGE)
 		var r := clampf(origin.distance_to(rim), SOUND_R_MIN, SOUND_R)

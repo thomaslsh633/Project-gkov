@@ -2,16 +2,28 @@
 extends RefCounted
 
 
+## 한 알의 피해 = 무기 피해 × 탄 계수(with_ammo) ÷ 알 수 × 난이도(scale) × 사거리 × 치명타 × 방어. 최소 1
 ## weapon: 아이템 정의의 "weapon" 블록 / armor_stack: 피격 부위 장착 스택(없으면 null)
 ## armor: 그 아이템 정의의 "armor" 블록(없으면 null) / rules: data/rules.json
-static func hit(weapon: Dictionary, armor_stack, armor, rules: Dictionary) -> Dictionary:
-	var damage := float(weapon.damage)
+## flown: 총알이 날아온 거리(근접·폭발은 0) / head: 총알이 머리에 맞음
+static func hit(weapon: Dictionary, armor_stack, armor, rules: Dictionary, flown := 0.0, head := false, scale := 1.0) -> Dictionary:
+	var base := float(weapon.damage) / int(weapon.get("pellets", 1))
+	var damage := base * scale
+	if flown > 0.0 and flown > full_range(weapon, rules):
+		damage *= float(rules.falloff_mult)
+	if head:
+		damage *= float(weapon.crit_mult)
 	var dur := -1.0  # -1 = 방어구 없음
 	if armor_stack != null and armor != null and float(armor_stack.dur) > 0.0:
-		if int(weapon.penetration) < int(armor.class):
-			damage *= float(rules.armor_block_mult)
-		dur = maxf(0.0, float(armor_stack.dur) - float(weapon.damage) * float(rules.armor_wear_per_damage) * float(weapon.get("armor_mult", 1.0)))
-	return {"damage": damage, "armor_dur": dur}
+		var lack := maxi(int(armor.class) - int(weapon.penetration), 0)  # 모자란 관통: 1이면 2/3, 2면 1/2
+		damage *= float(rules.armor_curve) / (lack + float(rules.armor_curve))
+		dur = maxf(0.0, float(armor_stack.dur) - base * float(rules.armor_wear_per_damage) * float(weapon.get("armor_mult", 1.0)))
+	return {"damage": maxf(damage, 1.0), "armor_dur": dur}
+
+
+## 제 피해가 들어가는 거리. 이보다 멀면 falloff_mult배
+static func full_range(weapon: Dictionary, rules: Dictionary) -> float:
+	return float(weapon.range) * float(rules.falloff_from)
 
 
 ## 연사 간격(초). 점사 무기는 한 묶음이 끝나고 다음 묶음까지의 간격이다.
@@ -20,11 +32,12 @@ static func fire_interval(weapon: Dictionary) -> float:
 
 
 ## 탄 종류를 반영한 무기 수치. ammo: 탄 아이템의 "ammo" 블록 (구경이 맞는 탄만 들어온다)
-## 슬러그처럼 알 수와 피해를 통째로 바꾸는 탄은 pellets·damage를 직접 적는다
+## 피해는 한 번 쏠 때의 합이라, 슬러그처럼 알 수(pellets)를 1로 바꾸면 한 알에 모두 실린다
 static func with_ammo(weapon: Dictionary, ammo: Dictionary) -> Dictionary:
 	var w := weapon.duplicate()
 	w.pellets = int(ammo.get("pellets", weapon.get("pellets", 1)))
-	w.damage = float(ammo.get("damage", weapon.damage)) * float(ammo.get("damage_mult", 1.0))
+	w.damage = float(weapon.damage) * float(ammo.get("damage_mult", 1.0))
+	w.crit_mult = float(weapon.crit_mult) + float(ammo.get("crit_add", 0.0))
 	w.spread_deg = float(weapon.spread_deg) * float(ammo.get("spread_mult", 1.0))
 	w.range = float(weapon.range) * float(ammo.get("range_mult", 1.0))
 	w.penetration = int(weapon.penetration) + int(ammo.get("penetration", 0))
