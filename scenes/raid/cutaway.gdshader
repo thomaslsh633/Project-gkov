@@ -9,8 +9,7 @@ uniform vec4 holes[16];        // xyz = 대상의 발밑에서 1m 위, w = 구�
 uniform int hole_count = 0;
 instance uniform float fade = 0.0;
 uniform sampler2D mask : filter_linear, repeat_disable;  // 흰색 = 보임
-uniform vec2 origin;            // mask 왼쪽 위의 월드 위치(m)
-uniform float span = 1.0;       // mask 한 변(m)
+uniform vec2 size = vec2(1.0);  // mask가 덮는 크기(m)
 uniform float darkness = 0.0;
 uniform float fog_y = 0.0;      // 안개 판의 높이. 그 아래는 판이 덮으니 두 번 어둡게 하지 않는다
 
@@ -58,7 +57,7 @@ void fragment() {
 		float most = 0.0;
 		for (int i = 0; i < 4; i++) {
 			vec2 d = vec2(float(i & 1) - 0.5, float(i >> 1) - 0.5) * 0.6;
-			float v = textureLod(mask, (p + d - origin) / span, 0.0).r;
+			float v = textureLod(mask, (p + d) / size, 0.0).r;
 			sum += v * 0.25;
 			most = max(most, v);
 		}

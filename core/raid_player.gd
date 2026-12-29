@@ -135,9 +135,50 @@ static func _heal(sim, dt: float, input: Dictionary, quick: String) -> void:
 			p.numb_t = maxf(p.numb_t, float(med.get("numb_sec", 0.0)))
 			sim.events.append({"type": "heal"})
 	elif Supplies.med_useful(sim, quick) or (input.get("heal", false) and Supplies.pick_heal(sim) != ""):
-		p.heal_item = quick if Supplies.med_useful(sim, quick) else Supplies.pick_heal(sim)
-		p.heal_left = float(sim.db.items[p.heal_item].consumable.use_sec)
-		p.burst_left = 0
+		_start_heal(sim, quick if Supplies.med_useful(sim, quick) else Supplies.pick_heal(sim))
+
+
+static func _start_heal(sim, id: String) -> void:
+	sim.player.heal_item = id
+	sim.player.heal_left = float(sim.db.items[id].consumable.use_sec)
+	sim.player.burst_left = 0
+
+
+static func _start_reload(sim, ws: Dictionary) -> void:
+	sim.player.reload_left = float(ws.reload_sec)
+	sim.player.burst_left = 0
+	sim.events.append({"type": "reload"})
+
+
+## 가방 창에서 고른 칸(at: Loadout.at의 자리)의 물건을 쓴다: 약은 치료를 시작하고, 탄은 그 탄으로 장전하고, 투척물은 바라보는 쪽으로 던진다. 결과는 {ok, reason}
+static func use(sim, at: Dictionary) -> Dictionary:
+	var p: Dictionary = sim.player
+	var stack = Loadout.at(sim.loadout, at)
+	if sim.outcome != "" or stack == null:
+		return {"ok": false, "reason": "쓸 수 없음"}
+	var def: Dictionary = sim.db.items[stack.id]
+	if def.has("consumable"):
+		if not Supplies.med_useful(sim, stack.id):
+			return {"ok": false, "reason": "지금은 필요 없습니다"}
+		_start_heal(sim, stack.id)
+	elif def.has("throw"):
+		Throwables.launch(sim, stack.id)
+	elif def.has("ammo"):
+		var guns := [p.slot, "primary", "secondary"].filter(func(s): return sim.defs.has(s) and Combat.ammo_fits(sim.db.items, sim.defs[s].weapon, stack.id))  # 든 총 먼저
+		if guns.is_empty():
+			return {"ok": false, "reason": "맞는 총이 없습니다"}
+		var slot: String = guns[0]
+		if p.ammo[slot] == stack.id and p.mag[slot] >= int(sim.defs[slot].weapon.mag_size):
+			return {"ok": false, "reason": "탄창이 가득 찼습니다"}
+		if p.ammo[slot] != stack.id:
+			Bag.return_rounds(sim, p.ammo[slot], p.mag[slot])
+			p.mag[slot] = 0
+			p.ammo[slot] = stack.id
+		p.slot = slot
+		_start_reload(sim, sim.defs[slot].weapon)
+	else:
+		return {"ok": false, "reason": "쓸 수 없음"}
+	return {"ok": true}
 
 
 ## 든 무기 ws: 재장전, 쏘기, 휘두르기. firing: 이번에 쏘려는지, semi: 한 발씩 쏘는 무기인지
@@ -157,9 +198,7 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 			p.mag[p.slot] += Supplies.take_ammo(sim, id, int(ws.mag_size) - p.mag[p.slot])
 	elif (input.get("reload", false) or (firing and p.mag[p.slot] == 0)) \
 			and p.mag[p.slot] < int(ws.mag_size) and Supplies.pick_ammo(sim, ws, p.ammo[p.slot]) != "":
-		p.reload_left = float(ws.reload_sec)
-		p.burst_left = 0
-		sim.events.append({"type": "reload"})
+		_start_reload(sim, ws)
 	if p.aiming or firing:
 		var target := Gunplay.auto_target(sim, Gunplay.reach(Gunplay.loaded(sim, p.slot)))
 		if target >= 0:
@@ -207,6 +246,8 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 			Interact.use_door(sim, target.door)
 		elif target.lift >= 0:
 			Lift.use(sim, target.lift)
+		elif target.npc >= 0:
+			Interact.talk(sim, target.npc)
 		elif target.crate >= 0 and not p.moving:
 			if sim.crates[target.crate].items != null:
 				Interact.open_crate(sim, target.crate)

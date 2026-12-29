@@ -10,9 +10,9 @@ const Lift = preload("res://core/lift.gd")
 const Supplies = preload("res://core/supplies.gd")
 
 
-## 상호작용 버튼이 쓸 것 하나 {crate, door, lift} (번호, -1 없음): 상자, 문, 엘리베이터 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
+## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc} (번호, -1 없음): 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 static func target(sim) -> Dictionary:
-	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim)}
+	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim)}
 	var best := ""
 	var best_d := INF
 	for k in found:
@@ -62,6 +62,24 @@ static func _near_door(sim) -> int:
 			best = i
 			best_d = gap
 	return best
+
+
+static func _near_npc(sim) -> int:
+	for i in sim.npcs.size():
+		var at: Vector2 = sim.npcs[i].pos
+		if at.distance_to(sim.player.pos) <= float(sim.rules.interact_range) and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, at):
+			return i
+	return -1
+
+
+## 말을 건다: 서로 마주 보고, 화면이 스토리 연출을 연다
+static func talk(sim, i: int) -> void:
+	var n: Dictionary = sim.npcs[i]
+	sim.player.search = -2  # 버튼을 뗄 때까지 다시 말을 걸지 않는다
+	if n.pos != sim.player.pos:
+		sim.player.facing = (n.pos - sim.player.pos).normalized()
+		n.facing = -sim.player.facing
+	sim.events.append({"type": "talk", "index": i})
 
 
 ## 문을 여닫는다. 잠겨 있으면 맞는 열쇠를 하나 쓰고 열고, 열쇠가 없으면 무엇이 필요한지 알린다

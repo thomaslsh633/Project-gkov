@@ -145,6 +145,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for en in m.get("enemies", []):
 			if not db.enemies.has(en):
 				e.append("maps/%s: enemies '%s' 없음" % [id, en])
+		for n in m.get("npcs", []):
+			if not db.npcs.has(n):
+				e.append("maps/%s: npcs '%s' 없음" % [id, n])
 		if int(m.large.length[0]) < 28 or int(m.large.floors) < 2:
 			e.append("maps/%s: large.length는 28 이상, large.floors는 2 이상" % id)
 		if int(m.large.length[1]) + 8 > int(m.size[0]):
@@ -166,6 +169,12 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				e.append("maps/%s: spawn_safe_radius가 '%s'의 시야보다 작아 시작하자마자 발견됨" % [id, en])
 		if m.get("crate_tables", []).is_empty() or m.get("enemies", []).is_empty():
 			e.append("maps/%s: crate_tables/enemies 비어 있음" % id)
+
+	for id in db.get("npcs", {}):
+		if not resource_exists.call(db.npcs[id].skin):
+			e.append("npcs/%s: skin 파일 없음 '%s'" % [id, db.npcs[id].skin])
+		if db.npcs[id].lines.is_empty():
+			e.append("npcs/%s: lines 비어 있음" % id)
 
 	var rules: Dictionary = db.rules
 	var ctl: Dictionary = rules.controls

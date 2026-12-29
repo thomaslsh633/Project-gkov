@@ -10,6 +10,7 @@ const TABLES := {
 	"traders": "traders.json",
 	"loot_tables": "loot_tables.json",
 	"enemies": "enemies.json",
+	"npcs": "npcs.json",
 	"maps": "maps.json",
 	"conditions": "conditions.json",
 	"difficulty": "difficulty.json",

@@ -11,6 +11,7 @@ const Marks = preload("res://scenes/raid/raid_marks.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const RaidControls = preload("res://scenes/raid/raid_controls.gd")
 const RaidWindow = preload("res://scenes/raid/raid_window.gd")
+const StoryPanel = preload("res://scenes/raid/story_panel.gd")
 const PauseMenu = preload("res://scenes/raid/pause_menu.gd")
 
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
@@ -25,6 +26,7 @@ var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면
 var stage := Rect2()     # 캐릭터의 발이 머물 화면 영역: 조작키와 위쪽 정보에 가리지 않는 안쪽 (raid.gd가 카메라를 밀 때 쓴다)
 var controls := RaidControls.new()  # 스틱·버튼. 입력은 controls.read()
 var window := RaidWindow.new()      # 가방·전리품·층 선택 창
+var story := StoryPanel.new()       # 스토리 연출의 대사. 보이는 동안 나머지 HUD는 숨는다
 var menu := PauseMenu.new()
 
 var _root: Control
@@ -137,6 +139,7 @@ func _ready() -> void:
 	_fill(window)
 	window.db = db
 	window.closed.connect(_cover.bind(false))
+	_fill(story)
 	_fill(menu)
 	menu.practice = practice
 
@@ -177,7 +180,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_ESCAPE:
 			_back()
-		elif event.physical_keycode == KEY_I and not menu.is_open:
+		elif event.physical_keycode == KEY_I and not menu.is_open and not story.visible:
 			if window.is_open:
 				window.close()
 			else:
@@ -198,6 +201,8 @@ func _notification(what: int) -> void:
 func _back() -> void:
 	if menu.is_open:
 		menu.close()
+	elif story.visible:
+		story.close()
 	elif window.is_open:
 		window.close()
 	else:
@@ -285,6 +290,19 @@ func show_lift(floors: int, at: int) -> void:
 	window.show_lift(floors, at)
 
 
+## 대사를 띄운다. 끝나면 story.is_open이 꺼지고, 카메라가 돌아온 뒤 hide_story를 부른다
+func show_story(who: String, lines: Array) -> void:
+	_cover(true)
+	_time.get_parent().visible = false
+	_flash.color.a = 0.0
+	story.open(who, lines)
+
+
+func hide_story() -> void:
+	story.visible = false
+	_cover(false)
+
+
 func _open_menu() -> void:
 	controls.release_all()
 	menu.open()
@@ -292,7 +310,7 @@ func _open_menu() -> void:
 
 ## 창이나 메뉴가 떠 있어 게임 화면을 조작할 수 없는지
 func _covered() -> bool:
-	return window.is_open or menu.is_open
+	return window.is_open or menu.is_open or story.visible
 
 
 ## 창이 떠 있는 동안 남은 시간과 피격 표시만 남기고 HUD를 숨긴다
@@ -300,7 +318,7 @@ func _cover(on: bool) -> void:
 	if on:
 		controls.release_all()
 	for c in _root.get_children():
-		if c not in [window, menu, _flash, _time.get_parent()]:
+		if c not in [window, story, menu, _flash, _time.get_parent()]:
 			c.visible = not on
 	_time.get_parent().visible = true
 	_progress.get_parent().visible = false  # 다음 show_state가 상황에 맞게 다시 켠다

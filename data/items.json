@@ -1,7 +1,7 @@
 [
   { "id": "pistol_p12", "name": "P-12 권총", "short": "P-12", "category": "weapon", "rarity": 1, "weight": 0.9, "price": 350, "max_stack": 1,
     "desc": "어디서나 구할 수 있는 9mm 권총. 가볍고 다루기 쉽다.",
-    "weapon": { "class": "pistol", "damage": 22, "penetration": 2, "rpm": 360, "mag_size": 12, "reload_sec": 1.6, "spread_deg": 3.0, "range": 20, "crit_mult": 1.5, "ammo": "ammo_9mm", "bullet_speed": 36, "durability": 120, "mod_slots": ["muzzle", "tactical", "mag"] } },
+    "weapon": { "class": "pistol", "damage": 22, "penetration": 1, "rpm": 360, "mag_size": 12, "reload_sec": 1.6, "spread_deg": 3.0, "range": 20, "crit_mult": 1.5, "ammo": "ammo_9mm", "bullet_speed": 36, "durability": 120, "mod_slots": ["muzzle", "tactical", "mag"] } },
   { "id": "pistol_r44", "name": "R44 리볼버", "short": "R44", "category": "weapon", "rarity": 3, "weight": 1.3, "price": 950, "max_stack": 1,
     "desc": "여섯 발짜리 대구경 리볼버. 누를 때마다 한 발씩 묵직하게 나간다.",
     "weapon": { "class": "pistol", "trigger": "semi", "damage": 45, "penetration": 3, "rpm": 180, "mag_size": 6, "reload_sec": 2.6, "spread_deg": 2.2, "range": 28, "crit_mult": 1.5, "ammo": "ammo_44", "bullet_speed": 45, "durability": 140, "mod_slots": ["scope", "muzzle", "grip", "tactical", "mag"] } },

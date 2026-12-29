@@ -344,7 +344,7 @@ func _draw_bullets() -> void:
 | melee_pipe ✓ | 쇠파이프 | melee | — | dmg 30, rpm 100, arc 100° | — | — |
 | melee_wrench ✓ | 대형 렌치 | melee | — | dmg 38, rpm 80, arc 90° | — | P2 |
 | melee_axe ✓ | 소방 도끼 | melee | — | dmg 55, rpm 60, arc 70°, 방어구 파괴 ↑ | — | P2 |
-| pistol_p12 ✓ | P-12 권총 | pistol | auto | dmg 22, mag 12, 탄속 36 | 9mm | — |
+| pistol_p12 ✓ | P-12 권총 | pistol | auto | dmg 22, 관통 1, mag 12, 탄속 36 | 9mm | — |
 | pistol_r44 ✓ | R44 리볼버 | pistol | semi | dmg 45, mag 6, 장전 2.6초, 탄속 45, 전술 칸만 | .44 | P2 |
 | smg_v9 ✓ | V9 기관단총 | smg | auto | 탄속 41 | 9mm | — |
 | smg_k45 ✓ | K45 기관단총 | smg | auto | dmg 26, rpm 650, 탄속 37 | .45 | P2 |

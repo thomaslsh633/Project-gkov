@@ -47,6 +47,7 @@ const SHAPE := {
 		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"]},
 		"skin": "text", "drop_table": "text",
 	}},
+	"npcs": {"*": {"id": "text", "name": "text", "skin": "text", "lines": ["text"]}},  # 레이드에서 말을 거는 사람
 	"maps": {"*": {
 		"id": "text", "name": "text", "danger": "int>0", "time_limit_sec": "num>0", "extract_hold_sec": "num>0",
 		"crate_search_sec": "num>0", "body_search_sec": "num>0", "spawn_safe_radius": "num>0", "enemy_spacing": "num>0",
@@ -55,6 +56,7 @@ const SHAPE := {
 		"fences": "range", "cover": "range", "grass": "range",
 		"under?": {"stairs": "range", "crates": "range", "enemies": "range", "crate_tables": ["text"]},  # 지하 시설
 		"vault?": {"key": "text", "table": "text"},  # 잠긴 방
+		"npcs?": ["text"],  # 출발점 근처에 서 있다
 		"conditions": ["text"],
 	}},
 	"conditions": {"*": {"id": "text", "name": "text", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},

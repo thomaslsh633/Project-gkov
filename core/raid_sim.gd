@@ -11,11 +11,12 @@
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
+##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창) lift(엘리베이터) throwables(투척)
+##   raid_player(내 행동) enemy_ai(적) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
@@ -53,7 +54,9 @@ var enemies: Array = []
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
+var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
+var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격자점 (Senses.corners)
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
@@ -79,6 +82,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	if not layout.get("under", {}).is_empty():
 		under_row = layout.size.y - rows
 	_build_paths()
+	corners = Senses.corners(layout.walls, layout.size, rows)
 	lifts = layout.get("buildings", []).filter(func(b): return b.has("lift")).map(func(b): return Lift.make(b, rows))
 
 	var pr: Dictionary = rules.player
@@ -110,6 +114,8 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		})
 	for c in layout.crates:
 		crates.append({"pos": center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
+	for n in layout.get("npcs", []):
+		npcs.append({"id": n.id, "pos": center(n.cell), "facing": Vector2.DOWN, "moving": false})
 	for d in layout.get("doors", []):
 		doors.append({"cell": d.cell, "dir": d.dir, "pos": Interact.door_pos(self, d), "key": d.key, "open": d.get("open", false)})
 		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
@@ -176,11 +182,12 @@ func hud() -> Dictionary:
 		"reserve": Supplies.reserve(self, w.weapon) if w and not melee else 0,
 		"can_swap": player.mag.size() > 1,
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": target.crate >= 0 or target.door >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
+		"can_interact": target.crate >= 0 or target.door >= 0 or target.npc >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,
 		"door": target.door,
 		"lift": target.lift,
-		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
+		"npc": target.npc,
+		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"bleeding": player.bleeding,

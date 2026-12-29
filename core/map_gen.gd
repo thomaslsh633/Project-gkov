@@ -1,5 +1,5 @@
 ## 레이드 지도 생성 (시드 기반). 지도 데이터를 손으로 그리지 않고 maps.json의 범위 값으로 만든다.
-## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}],
+## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}], npcs: [{cell, id}],
 ##   doors: [{cell, dir, key(빈 글자면 안 잠긴 방문), open}](cell의 dir 쪽 경계. 문짝은 cell 쪽으로 열린다),
 ##   buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸], lift: 엘리베이터 칸의 Rect2i (대형 건물만)}],
 ##   under: {} 또는 지하 시설 {rooms, halls: [Rect2i], stairs: [계단실 왼쪽 위 칸]} (모두 평면 자리) }
@@ -19,6 +19,7 @@ const CORRIDOR := 2     # 대형 건물의 복도 폭
 const ROOM_DEPTH := 5   # 대형 건물의 방 깊이
 const LIFT := Vector2i(BAY, 3)  # 대형 건물의 엘리베이터 칸. 문은 남쪽 가운데 2칸, 그 앞 두 줄은 복도로 트인 자리
 const AJAR := 0.3       # 처음부터 열려 있는 방문의 비율
+const NPC_NEAR := 14.0  # 말을 걸 수 있는 사람은 출발점에서 이 거리 안에 선다
 const HATCH := Vector2i(4, 8)  # 지하로 내려가는 입구 건물
 const ROOMS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3)]  # 작은 건물과 지하 방의 크기 (BAY 단위)
 const SIDES: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
@@ -29,7 +30,7 @@ static func generate(map: Dictionary, rng: RandomNumberGenerator, enemy_mult := 
 	var m := {}
 	for attempt in 30:
 		m = _try(map, rng, enemy_mult)
-		if _all_reachable(m):
+		if _all_reachable(m) and m.npcs.size() == map.get("npcs", []).size():
 			return m
 	push_error("map_gen: 30번 시도해도 연결된 지도를 못 만듦 (%s)" % map.get("id"))
 	return m
@@ -148,7 +149,22 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 	if not under.is_empty():
 		_stock_under(map, walls, size, under, doorway, crates, enemies, spawn, enemy_mult, rng)
 
-	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": extracts, "crates": crates, "enemies": enemies,
+	# 사람: 출발점 근처의 트인 땅. 둘레 두 칸이 비어 있어 얼굴 가까이 카메라가 들어간다
+	var npcs := []
+	var open := []
+	for y in range(2, ground.y - 2):
+		for x in range(2, ground.x - 2):
+			var c := Vector2i(x, y)
+			if c.distance_to(spawn) <= NPC_NEAR and _vacant(walls, ground, c, taken, corners) \
+					and range(25).all(func(i): return walls[(y - 2 + i / 5) * size.x + x - 2 + i % 5] == 0):
+				open.append(c)
+	for id in map.get("npcs", []):
+		if not open.is_empty():
+			var c: Vector2i = open[rng.randi_range(0, open.size() - 1)]
+			npcs.append({"cell": c, "id": id})
+			open = open.filter(func(o): return o.distance_to(c) > 3.0)
+
+	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": extracts, "crates": crates, "enemies": enemies, "npcs": npcs,
 		"doors": doors, "buildings": buildings, "under": under}
 
 
@@ -450,5 +466,5 @@ static func _all_reachable(m: Dictionary) -> bool:
 			if seen[n.y * size.x + n.x] == 0:
 				seen[n.y * size.x + n.x] = 1
 				stack.append(n)
-	var targets: Array = m.extracts + m.crates.map(func(o): return o.cell) + m.enemies.map(func(o): return o.cell)
+	var targets: Array = m.extracts + m.crates.map(func(o): return o.cell) + m.enemies.map(func(o): return o.cell) + m.npcs.map(func(o): return o.cell)
 	return targets.all(func(c: Vector2i): return seen[c.y * size.x + c.x] == 1)

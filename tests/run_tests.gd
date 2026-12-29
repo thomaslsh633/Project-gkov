@@ -44,6 +44,7 @@ const Gunplay = preload("res://core/gunplay.gd")
 const Interact = preload("res://core/interact.gd")
 const Senses = preload("res://core/senses.gd")
 const Supplies = preload("res://core/supplies.gd")
+const RaidPlayer = preload("res://core/raid_player.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -87,6 +88,9 @@ func _initialize() -> void:
 		_test_data_shape_033()
 		_test_new_data_033()
 		_test_damage_037()
+		_test_fog_038()
+		_test_use_038()
+		_test_npc_038()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -101,6 +105,7 @@ func _initialize() -> void:
 		_test_sprint_hud_032()
 		_test_hud_parts_034()
 		_test_aim_fan_035()
+		_test_story_038()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -396,7 +401,7 @@ func test_combat_and_loot() -> void:
 	var rifle: Dictionary = db.items.rifle_r5.weapon
 	var plate := Inventory.new_stack(db.items, "vest_plate", 1)
 	var hit := Combat.hit(pistol, plate, db.items.vest_plate.armor, db.rules)
-	check(is_equal_approx(hit.damage, 22 * 0.5) and hit.armor_dur < plate.dur, "관통이 2 모자라면 절반 + 내구도 소모")
+	check(is_equal_approx(hit.damage, 22 * 2.0 / 5) and hit.armor_dur < plate.dur, "관통이 3 모자라면 2/5 + 내구도 소모")
 	var light := Inventory.new_stack(db.items, "vest_light", 1)
 	check(is_equal_approx(Combat.hit(rifle, light, db.items.vest_light.armor, db.rules).damage, 34.0), "관통하면 전체 피해")
 	light.dur = 0.0
@@ -959,7 +964,7 @@ func _test_vision() -> void:
 			ahead = maxf(ahead, to.length())
 		if absf(to.angle_to(Vector2.LEFT)) < 0.1:
 			behind = minf(behind, to.length())
-	check(poly.size() == 40, "시야 경계 = 광선 수 + 시야각 모서리 4개")
+	check(poly.size() >= 40, "시야 경계 = 고정 광선 + 시야각 모서리 4개 + 벽 끝")
 	check(absf(ahead - 4.5) < 0.05, "앞쪽 광선은 벽 면에서 멈춤")
 	check(absf(behind - near) < 0.05, "뒤쪽 광선은 가까운 원까지")
 
@@ -1333,7 +1338,7 @@ func _test_ammo_014() -> void:
 	check(Combat.ammo_fits(db.items, pistol, "ammo_9mm_ap") and not Combat.ammo_fits(db.items, pistol, "ammo_556")
 			and not Combat.ammo_fits(db.items, db.items.melee_pipe.weapon, "ammo_9mm"), "구경이 맞는 탄만")
 	var ap := Combat.with_ammo(pistol, db.items.ammo_9mm_ap.ammo)
-	check(ap.penetration == 4 and is_equal_approx(ap.damage, 22 * 0.85) and is_equal_approx(ap.bullet_speed, 39.6), "철갑탄: 관통 +2, 피해 ×0.85, 탄속 ×1.1")
+	check(ap.penetration == 3 and is_equal_approx(ap.damage, 22 * 0.85) and is_equal_approx(ap.bullet_speed, 39.6), "철갑탄: 관통 +2, 피해 ×0.85, 탄속 ×1.1")
 	var vest: Dictionary = db.items.vest_light.armor
 	var plain_wear: float = float(vest.durability) - Combat.hit(pistol, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
 	var ap_wear: float = float(vest.durability) - Combat.hit(ap, {"dur": float(vest.durability)}, vest, db.rules).armor_dur
@@ -3497,9 +3502,9 @@ func _test_damage_037() -> void:
 	var head: Array = fire.call(1.0, 5, "rifleman")
 	var vest := float(db.items.vest_light.armor.durability)
 	var cap := float(db.items.helmet_light.armor.durability)
-	check(not body[0].head and body[0].damage == 22.0 and body[1].armor_dur < vest and body[1].helmet_dur == cap, "몸통: 조끼가 닳음")
-	check(head[0].head and head[0].damage == 33.0 and head[1].armor_dur == vest and head[1].helmet_dur < cap, "머리: 치명타, 헬멧이 닳음")
-	check(is_equal_approx(fire.call(1.0, 5, "heavy_guard")[0].damage, 33.0 / 2), "중무장 경비: 헬멧이 머리 명중도 줄임")
+	check(not body[0].head and is_equal_approx(body[0].damage, 22.0 * 2 / 3) and body[1].armor_dur < vest and body[1].helmet_dur == cap, "몸통: 조끼가 닳음")
+	check(head[0].head and is_equal_approx(head[0].damage, 33.0 * 2 / 3) and head[1].armor_dur == vest and head[1].helmet_dur < cap, "머리: 치명타, 헬멧이 닳음")
+	check(is_equal_approx(fire.call(1.0, 5, "heavy_guard")[0].damage, 33.0 * 2 / 5), "중무장 경비: 헬멧이 머리 명중도 줄임")
 	var sim = head[2]
 	sim.events.clear()
 	Gunplay.hit_enemy(sim, 0, db.items.melee_axe.weapon)
@@ -3637,7 +3642,7 @@ func _test_aim_fan_035() -> void:
 	check(inside, "한 바퀴 돌려도 끝점이 모두 지도 안, 제자리에 그려짐")
 	raid._process(0.1)
 	var fog: ShaderMaterial = raid._ground_fog.material_override
-	check(["mask", "origin", "span", "darkness"].all(func(k): return raid._blocks.mat.get_shader_parameter(k) == fog.get_shader_parameter(k)) and fog.get_shader_parameter("mask") != null, "벽에 드리우는 시야 그림자는 바닥의 것과 같음")
+	check(["mask", "size", "darkness"].all(func(k): return raid._blocks.mat.get_shader_parameter(k) == fog.get_shader_parameter(k)) and fog.get_shader_parameter("mask") != null, "벽에 드리우는 시야 그림자는 바닥의 것과 같음")
 	raid.free()
 
 	var L := _room_layout(40, 40)
@@ -3654,6 +3659,170 @@ func _test_aim_fan_035() -> void:
 		var far := Grid.ray(L.walls, L.size, aimer.player.pos, d.normalized(), 60.0, Grid.OVER_COVER)
 		straight = straight and d.length() <= far + 0.01
 	check(straight and absf(fan[0].distance_to(aimer.player.pos) - fan[-1].distance_to(aimer.player.pos)) > 1.0, "테두리가 벽을 넘지 않고 모서리에서 꺾임: %s" % [fan])
+
+
+## 0.38: 조금씩 움직여도 벽·연막의 그림자 끝이 제자리(정확한 직선)에 있다. 광선 간격만큼 튀면 화면에서 자글거린다
+func _test_fog_038() -> void:
+	var L := _room_layout(40, 40)
+	for y in range(10, 20):
+		Grid.put_side(L.walls, L.size, Vector2i(20, y), Vector2i.LEFT, Grid.WALL)
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.facing = Vector2.RIGHT
+	sim.smokes = [{"pos": Vector2(16, 26), "r": 2.0, "left": 9.0}]
+	var wall_ok := true
+	var smoke_ok := true
+	for i in 60:
+		sim.player.pos = Vector2(8.0, 22.0 + i * 0.03)
+		var poly: PackedVector2Array = Senses.vision_polygon(sim)
+		var off: Vector2 = Vector2(20.0 + Grid.HALF, 20.0) - sim.player.pos  # 벽 아래 끝을 스치는 선. 벽 두께의 절반까지는 봐준다
+		for side in [-1.0, 1.0]:
+			var p: Vector2 = sim.player.pos + off * 1.8 + off.orthogonal().normalized() * -side * 0.35
+			wall_ok = wall_ok and Geometry2D.is_point_in_polygon(p, poly) == (side > 0.0)
+			var to: Vector2 = sim.smokes[0].pos - sim.player.pos
+			p = sim.player.pos + to.rotated(asin(2.0 / to.length()) * side) * 1.6
+			smoke_ok = smoke_ok and Geometry2D.is_point_in_polygon(p + to.orthogonal().normalized() * -side * 0.1, poly) \
+					and not Geometry2D.is_point_in_polygon(p - to.orthogonal().normalized() * -side * 0.1, poly)
+	check(wall_ok, "움직여도 벽 그림자의 끝이 벽 끝을 스치는 선 위에 있음")
+	check(smoke_ok, "움직여도 연막 그림자의 끝이 연막을 스치는 선 위에 있음")
+	var at: PackedVector2Array = Senses.corners(L.walls, L.size, 40)[0]
+	check(Vector2(20, 10) in at and Vector2(20, 20) in at and not Vector2(20, 15) in at and Vector2(1, 1) in at and at.size() == 6, "그림자가 시작되는 곳: 벽 끝과 꺾인 곳만 %s" % [at])
+	Grid.put_side(L.walls, L.size, Vector2i(20, 14), Vector2i.LEFT, Grid.DOOR)
+	at = Senses.corners(L.walls, L.size, 40)[0]
+	check(Vector2(20, 14) in at and Vector2(20, 15) in at, "문의 양 끝도 (열면 그림자가 생긴다)")
+
+
+## 0.38: 출격 중 가방에서 약·탄·투척물·수리 도구를 쓴다
+func _test_use_038() -> void:
+	var L := _room_layout(20, 10)
+	var gear := _raid_loadout()
+	gear.equipment.primary = Inventory.new_stack(db.items, "pistol_p12", 1)
+	gear.equipment.primary.dur = 40.0
+	gear.equipment.bag = Inventory.new_stack(db.items, "bag_large", 1)
+	gear.backpack = ["bandage", "ammo_9mm", "ammo_9mm_ap", "throw_smoke", "kit_weapon", "gold_watch"].map(func(id): return Inventory.new_stack(db.items, id, 30 if id.begins_with("ammo") else 1))
+	var sim = RaidSim.new(db, "factory", gear, 1, L)
+	var at := func(id: String) -> Dictionary:
+		for i in sim.loadout.backpack.size():
+			if sim.loadout.backpack[i].id == id:
+				return {"src": "backpack", "index": i}
+		return {}
+	var act := func(id: String, page := "raid") -> Array:
+		return HideoutLogic.actions(at.call(id), sim.loadout.merged({"stash": []}), db, page, "").map(func(a): return a.label)
+	check("사용" in act.call("bandage") and "장전" in act.call("ammo_9mm_ap") and "던지기" in act.call("throw_smoke") and act.call("kit_weapon").any(func(s): return s.begins_with("주무기 고치기")), "레이드 가방: 쓸 수 있는 물건마다 동작이 뜸")
+	check(not act.call("gold_watch").any(func(s): return s in ["사용", "장전", "던지기"]) and not "사용" in act.call("bandage", "gear"), "전리품과 거점에는 쓰기가 없음")
+	check(HideoutLogic.actions({"src": "loot", "index": 0}, sim.loadout.merged({"loot": [Inventory.new_stack(db.items, "bandage", 1)]}), db, "raid", "").all(func(a): return a.method != "use"), "상자 안의 약은 챙긴 다음에")
+
+	check(not RaidPlayer.use(sim, at.call("bandage")).ok and sim.player.heal_left == 0.0, "다치지 않았으면 약을 쓰지 않음")
+	sim.player.hp = 50.0
+	check(RaidPlayer.use(sim, at.call("bandage")).ok and sim.player.heal_left > 0.0, "가방에서 약을 쓰면 치료 시작")
+	for i in 70:
+		sim.tick(1.0 / 30.0, {})
+	check(sim.player.hp > 60.0 and at.call("bandage").is_empty(), "시간이 지나면 낫고 하나 줄어듦")
+
+	check(sim.player.ammo.primary == "ammo_9mm" and not RaidPlayer.use(sim, at.call("ammo_9mm")).ok, "가득 찬 탄창에 같은 탄은 장전하지 않음")
+	check(RaidPlayer.use(sim, at.call("ammo_9mm_ap")).ok and sim.player.mag.primary == 0 and sim.player.reload_left > 0.0, "다른 탄을 고르면 그 탄으로 재장전")
+	for i in 90:
+		sim.tick(1.0 / 30.0, {})
+	check(sim.player.ammo.primary == "ammo_9mm_ap" and sim.player.mag.primary == 12 and Inventory.count(sim.loadout.backpack, "ammo_9mm") == 30 and Inventory.count(sim.loadout.backpack, "ammo_9mm_ap") == 18, "빼낸 탄은 배낭으로, 넣은 탄만 줄어듦")
+
+	var watch: Dictionary = at.call("gold_watch")
+	check(not RaidPlayer.use(sim, watch).ok and not RaidPlayer.use(sim, {"src": "backpack", "index": 99}).ok and not RaidPlayer.use(sim, {}).ok, "못 쓰는 물건과 빈 칸")
+	check(RaidPlayer.use(sim, at.call("throw_smoke")).ok and sim.throws.size() == 1 and at.call("throw_smoke").is_empty(), "투척물은 바로 던져짐")
+	var before: float = sim.loadout.equipment.primary.dur
+	check(Bag.gear(sim, "use_kit", ["backpack", at.call("kit_weapon").index, "primary"]).ok and sim.loadout.equipment.primary.dur == before + float(db.items.kit_weapon.tool.amount)
+			and at.call("kit_weapon").is_empty() and sim.player.mag.primary == 12, "수리 도구: 장착한 총이 고쳐지고 탄창은 그대로")
+
+
+## 0.38: 지도에 선 사람과 말 걸기
+func _test_npc_038() -> void:
+	var rng := RandomNumberGenerator.new()
+	var fine := true
+	for s in 6:
+		rng.seed = s
+		var m := MapGen.generate(db.maps.factory, rng)
+		fine = fine and m.npcs.size() == db.maps.factory.npcs.size()
+		for n in m.npcs:
+			fine = fine and n.cell.distance_to(m.spawn) <= MapGen.NPC_NEAR and not m.buildings.any(func(b): return b.rect.has_point(n.cell))
+			for i in 25:
+				var c: Vector2i = n.cell + Vector2i(i % 5 - 2, i / 5 - 2)
+				fine = fine and m.walls[c.y * m.size.x + c.x] == 0
+	check(fine, "사람은 출발점 근처의 트인 땅에 서 있음")
+
+	var L := _room_layout(20, 10)
+	L.npcs = [{"cell": Vector2i(10, 5), "id": "scout"}]
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(8.5, 5.5)
+	check(sim.hud().npc == -1, "멀면 말을 걸 수 없음")
+	sim.player.pos = Vector2(9.5, 5.5)
+	sim.player.facing = Vector2.UP
+	var h: Dictionary = sim.hud()
+	check(h.npc == 0 and h.can_interact and h.interact_label == "대화", "가까이 가면 대화 버튼")
+	var talks := 0
+	for i in 5:
+		sim.tick(1.0 / 30.0, {"interact": true})
+		talks += sim.events.filter(func(e): return e.type == "talk").size()
+	check(talks == 1 and sim.player.facing.is_equal_approx(Vector2.RIGHT) and sim.npcs[0].facing.is_equal_approx(Vector2.LEFT), "한 번 누르면 한 번만 말을 걸고 서로 마주 봄")
+
+	var bad: Dictionary = db.duplicate(true)
+	bad.maps.factory.npcs = ["nobody"]
+	bad.npcs.scout.lines = []
+	bad.npcs.scout.skin = "none"
+	var errors := "\n".join(DataValidator.validate(bad, func(skin): return skin != "none"))
+	check("npcs 'nobody' 없음" in errors and "npcs/scout: lines 비어 있음" in errors and "npcs/scout: skin 파일 없음 'none'" in errors, "사람 데이터 검사: %s" % errors)
+
+
+## 0.38: 스토리 연출: 레이드가 멈추고, 카메라가 얼굴 앞까지 갔다가 제자리로 돌아온다
+func _test_story_038() -> void:
+	var L := _room_layout(40, 40)
+	L.npcs = [{"cell": Vector2i(20, 20), "id": "scout"}]
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), load("res://skins/player.png"), 1, {}, L)
+	raid.set_process(false)
+	raid.set_physics_process(false)
+	raid.sim.player.pos = Vector2(20.9, 21.3)
+	for i in 60:
+		raid._process(0.05)
+	var home: Transform3D = raid._cam.transform
+	var left: float = raid.sim.time_left
+	raid._talk(0)
+	var story = raid.hud.story
+	check(story.is_open and not raid.hud.controls.visible, "연출이 열리면 HUD가 숨음")
+	var face: Vector3 = raid._npcs[0].position + Vector3(0, 1.5, 0)
+	var kept := true
+	for i in 30:
+		raid._process(1.0 / 30.0)
+		kept = kept and not raid._cam.is_position_behind(face) and Rect2(200, 60, 880, 600).has_point(raid._cam.unproject_position(face))
+	check(kept, "다가가는 내내 말하는 사람이 화면 안")
+	check(raid._cam.position.distance_to(face) < 2.5 and raid._cam.fov < 40.0, "얼굴 앞까지 다가감")
+	raid._physics_process(1.0 / 30.0)
+	check(raid.sim.time_left == left, "연출 동안 레이드가 멈춤")
+	var lines: Array = db.npcs.scout.lines
+	story.advance()
+	check(story._shown >= lines[0].length() and story._at == 0, "나오는 중에 누르면 마저 보여 줌")
+	for i in (lines.size() - 1) * 2:
+		story.advance()
+	check(story.is_open and story._at == lines.size() - 1, "다 나온 뒤에 누르면 다음 대사")
+	story.advance()
+	check(not story.is_open and not raid.hud.controls.visible, "마지막 대사에서 누르면 끝나고, 카메라가 돌아올 때까지 HUD는 숨어 있음")
+	for i in 30:
+		raid._process(1.0 / 30.0)
+	check(raid._shot.is_empty() and raid.hud.controls.visible and not story.visible and raid._cam.fov == Raid.CAMERA_FOV and raid._cam.position.distance_to(home.origin) < 0.5 and raid._cam.basis.is_equal_approx(home.basis), "제자리로 돌아오고 HUD가 다시 뜸")
+	raid._talk(0)
+	raid._process(0.1)
+	raid.hud._back()
+	check(not story.is_open and not raid.hud.menu.is_open, "뒤로 가기는 연출을 끝냄")
+	for i in 30:
+		raid._process(1.0 / 30.0)
+
+	# 가방에서 쓰기: 되면 창이 닫히고, 안 되면 이유가 뜬다
+	raid.sim.loadout.pouch = [Inventory.new_stack(db.items, "bandage", 1)]
+	raid._open_bag()
+	raid.hud.window.gear_requested.emit({"method": "use", "args": [{"src": "pouch", "index": 0}]})
+	check(raid.hud.window.is_open and raid.sim.player.heal_left == 0.0, "필요 없는 약: 창이 그대로")
+	raid.sim.player.hp = 40.0
+	raid.hud.window.gear_requested.emit({"method": "use", "args": [{"src": "pouch", "index": 0}]})
+	check(not raid.hud.window.is_open and raid.sim.player.heal_left > 0.0, "약을 쓰면 창이 닫히고 치료가 시작됨")
+	raid.free()
 
 
 ## HUD의 부품(조작부·창·일시정지 메뉴)이 서로 이어져 있는지. 사격장이면 메뉴가 다르다

@@ -6,6 +6,7 @@ const Grid = preload("res://core/grid.gd")
 const Lift = preload("res://core/lift.gd")
 const Gunplay = preload("res://core/gunplay.gd")
 
+const BESIDE := 0.0005   # 벽 끝의 양옆으로 쏘는 광선이 벌어지는 각도(라디안)
 const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알린다. 더 큰 소리는 바로 (연사가 파형으로 뒤덮이지 않게)
 
 
@@ -64,9 +65,9 @@ static func _vision_half(sim) -> float:
 
 
 ## 보이는 영역의 경계: 플레이어에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
-## 광선은 월드 기준 고정 각도로 쏜다. 바라보는 방향 기준으로 쏘면 돌 때마다 표본 위치가 바뀌어 벽 그림자가 떨린다.
-## 시야각 경계 양쪽에 광선을 하나씩 더 쏴서 부채꼴 모서리를 또렷하게 한다.
-static func vision_polygon(sim, rays := 360) -> PackedVector2Array:
+## 그림자의 끝이 되는 방향(벽 끝, 연막 가장자리, 시야각 경계)은 양옆으로 하나씩 정확히 쏜다: 고른 간격으로만 쏘면 움직일 때 그림자 끝이 한 칸씩 튄다.
+## 나머지는 둥근 시야 끝을 그리는 것이라 월드 기준 고정 각도로 성기게 쏜다.
+static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 	var walls: PackedByteArray = sim.layout.walls  # 매 프레임 수백 번 쓰니 한 번만 꺼낸다
 	var size: Vector2i = sim.layout.size
 	var at: Vector2 = sim.player.pos
@@ -77,8 +78,18 @@ static func vision_polygon(sim, rays := 360) -> PackedVector2Array:
 	var angles := []
 	for i in rays:
 		angles.append(-PI + TAU * i / rays)
-	for edge in [-half, half]:
-		angles.append_array([wrapf(base + edge - 0.001, -PI, PI), wrapf(base + edge + 0.001, -PI, PI)])
+	var ends := [base - half, base + half]
+	for p in sim.corners[floori(at.y / sim.rows)]:
+		var to: Vector2 = p - at
+		var d := to.length_squared()
+		if d < far * far and (d < near * near or absf(angle_difference(base, to.angle())) <= half):
+			ends.append(to.angle())
+	for s in sim.smokes:
+		var to: Vector2 = s.pos - at
+		if to.length() > s.r:
+			ends.append_array([to.angle() - asin(s.r / to.length()), to.angle() + asin(s.r / to.length())])
+	for a in ends:
+		angles.append_array([wrapf(a - BESIDE, -PI, PI), wrapf(a + BESIDE, -PI, PI)])
 	angles.sort()
 	var pts := PackedVector2Array()
 	for a in angles:
@@ -90,3 +101,30 @@ static func vision_polygon(sim, rays := 360) -> PackedVector2Array:
 				reach = minf(reach, maxf(t, float(sim.rules.vision.smoke_near)))
 		pts.append(at + d * Grid.ray(walls, size, at, d, reach))
 	return pts
+
+
+## 그림자가 시작될 수 있는 격자점: 벽이 끝나거나 꺾이거나 문과 만나는 곳. 층(격자의 rows줄)마다 한 묶음. 문이 여닫혀도 같아서 시작할 때 한 번만 찾는다
+static func corners(walls: PackedByteArray, size: Vector2i, rows: int) -> Array:
+	var out := []
+	for f in size.y / rows:
+		out.append(PackedVector2Array())
+	for i in walls.size():
+		var c := Vector2i(i % size.x, i / size.x)
+		if c.x > 0 and c.y > 0 and walls[i] in [Grid.OPEN, Grid.WALL] and walls[i] == walls[i - 1] and walls[i] == walls[i - size.x] and walls[i] == walls[i - size.x - 1]:
+			continue  # 빈 땅이나 속이 찬 곳 한가운데 (대부분)
+		var up := _shade(walls, size, c + Vector2i.UP, Vector2i.LEFT)
+		var down := _shade(walls, size, c, Vector2i.LEFT)
+		var left := _shade(walls, size, c + Vector2i.LEFT, Vector2i.UP)
+		var right := _shade(walls, size, c, Vector2i.UP)
+		var straight: bool = (up == down and left + right == 0 and up != Grid.DOOR) or (left == right and up + down == 0 and left != Grid.DOOR)
+		if not straight:
+			out[c.y / rows].append(Vector2(c))
+	return out
+
+
+## 칸 c의 dir 쪽 경계에서 시야를 막는 것 (없으면 0)
+static func _shade(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vector2i) -> int:
+	var kind := Grid.side(walls, size, c, dir)
+	if kind in [Grid.WALL, Grid.DOOR, Grid.STEP]:
+		return kind
+	return Grid.WALL if (Grid.at(walls, size, c) == Grid.WALL) != (Grid.at(walls, size, c + dir) == Grid.WALL) else 0

@@ -52,6 +52,9 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 		if src == "slot":
 			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
 		else:
+			var d: Dictionary = db.items[stack.id]
+			if src != "loot" and (d.has("consumable") or d.has("throw") or _loads(profile, db, stack.id)):
+				out.append(_act("던지기" if d.has("throw") else "장전" if d.has("ammo") else "사용", "use", [sel]))  # 레이드에서만: RaidPlayer.use
 			out.append_array(_use_actions(sel, stack, profile, db))
 			for to in ["backpack", "pouch"]:
 				if to != src:
@@ -77,17 +80,18 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	if repair > 0:
 		out.append(_act("수리  (-%d)" % repair, "repair", [src, sel.index]))
 	out.append_array(_use_actions(sel, stack, profile, db))
-	if db.items[stack.id].has("tool"):
-		for slot in db.rules.equipment_slots:
-			if Loadout.kit_fits(db, profile.equipment[slot], stack.id):
-				out.append(_act("%s 고치기 +%d" % [SLOT_NAMES.get(slot, slot), int(db.items[stack.id].tool.amount)], "use_kit", [src, sel.index, slot]))
 	for to in ["backpack", "pouch", "stash"]:
 		if to != src and (to != "backpack" or Loadout.capacity(profile, db, "backpack") > 0):
 			out.append(_act(MOVE_LABELS[to], "move", [src, sel.index, to]))
 	return out
 
 
-## 컨테이너에 있는 물건을 쓰는 동작: 부착, 장착, 퀵슬롯 지정 (거점과 레이드 공통)
+## 장착한 총 가운데 이 탄을 쓰는 것이 있는지
+static func _loads(profile: Dictionary, db: Dictionary, id: String) -> bool:
+	return ["primary", "secondary"].any(func(s): return profile.equipment.get(s) != null and Combat.ammo_fits(db.items, db.items[profile.equipment[s].id].weapon, id))
+
+
+## 컨테이너에 있는 물건을 쓰는 동작: 부착, 장착, 장비 고치기, 퀵슬롯 지정 (거점과 레이드 공통)
 static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary, db: Dictionary) -> Array:
 	var out := []
 	for slot in ["primary", "secondary"]:
@@ -97,6 +101,8 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 	for slot in db.rules.equipment_slots:
 		if Loadout.fits(db, slot, stack.id):
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [sel.src, sel.index, slot]))
+		if Loadout.kit_fits(db, profile.equipment.get(slot), stack.id):
+			out.append(_act("%s 고치기 +%d" % [SLOT_NAMES.get(slot, slot), int(db.items[stack.id].tool.amount)], "use_kit", [sel.src, sel.index, slot]))
 	if db.items[stack.id].category in Loadout.QUICK_CATEGORIES:
 		var list := Loadout.quick(profile, db)
 		for i in list.size():

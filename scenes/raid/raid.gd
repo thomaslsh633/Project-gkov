@@ -18,15 +18,16 @@ const RaidRules = preload("res://core/raid_rules.gd")
 const Lift = preload("res://core/lift.gd")
 const Bag = preload("res://core/bag.gd")
 const Gunplay = preload("res://core/gunplay.gd")
+const RaidPlayer = preload("res://core/raid_player.gd")
 const Senses = preload("res://core/senses.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
-const FOG_MASK_PX := 320  # 시야 mask 해상도
+const MASK_PX := 10.0     # 시야 mask의 1m당 화소. shortcut: 지도 한 층 전체를 덮는다, 한 변이 200m가 넘는 지도가 생기면 나를 따라다니게 바꾼다
+const MASK_BLUR := 0.25   # 시야 경계를 흐리는 간격(m). 경계의 폭은 이것의 네 배쯤
 const FOG_DARK := 0.3      # 시야 밖을 어둡게 하는 정도 (밝기 70%)
-const FOG_EDGE := 2.0     # mask가 시야 거리보다 더 덮는 여유(m)
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
 const HOLE_CRATE := 1.2
@@ -34,6 +35,10 @@ const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_IDLE := 2.0   # 카메라가 바라보는 쪽으로 늘 앞서 나가는 거리(m)
 const LOOK_AIM := 4.5    # 겨누거나 쏘는 동안. 배율 조준경은 여기에 더한다 (mod.look_ahead)
 const LOOK_RATE := 4.0   # 바라보는 쪽을 바꿀 때 따라 도는 빠르기
+const STORY_SEC := 0.7    # 스토리 연출: 카메라가 얼굴 앞까지 다가가고 돌아오는 시간
+const STORY_FOV := 34.0
+const STORY_AT := Vector3(0, 1.5, 2.1)  # 말하는 사람의 앞(+Z)에서 본 카메라 자리
+const STORY_TURN := deg_to_rad(38.0)    # 비스듬히: 마주 선 내 등에 가리지 않게
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
 const SKY := Color(0.05, 0.05, 0.05)
 const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
@@ -55,7 +60,6 @@ var _input := {}
 var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 항목)
 var _ride := -1          # 나를 태우고 움직이는 엘리베이터의 번호
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
-var _fog_span: float     # mask 한 변(m). 나를 따라다닌다
 var _env: Environment
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
@@ -68,19 +72,38 @@ var _throw_mark: MeshInstance3D  # 던질 자리와 범위
 var _lamp: SpotLight3D           # 손전등
 var _shake_t := 0.0
 var _buzz_t := 0.0
+var _state := {}         # 마지막 sim.hud()
+var _npcs: Array = []    # sim.npcs와 같은 순서
+var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, look: 그때 보던 곳, eye·face: 다가갈 자리와 볼 곳, k: 0~1 다가간 정도}. 비어 있지 않으면 레이드는 멈춰 있다
 
 
 ## 보이는 영역을 플레이어 중심 삼각형 부채로 그린다. 경계가 벽에 붙어 점이 겹쳐도 다각형 분할이 실패하지 않는다.
+## 방금 전까지의 부채들을 옅게 겹쳐 더한 평균이라, 시야가 바뀐 곳은 BLEND_SEC에 걸쳐 부드럽게 밝아지고 어두워진다
 class FogFan extends Node2D:
-	var center := Vector2.ZERO
-	var pts := PackedVector2Array()
-	const WHITE := [Color.WHITE, Color.WHITE, Color.WHITE]
+	const BLEND_SEC := 0.12
+	var _fans := []  # [지난 시간, 점들(맨 앞이 가운데)]
+	var _order := PackedInt32Array()
+
+	func _init() -> void:
+		material = CanvasItemMaterial.new()
+		material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+
+	func push(dt: float, center: Vector2, pts: PackedVector2Array) -> void:
+		for f in _fans:
+			f[0] += dt
+		_fans = _fans.filter(func(f): return f[0] < BLEND_SEC)
+		var fan := PackedVector2Array([center])
+		fan.append_array(pts)
+		fan.append(pts[0])
+		_fans.append([0.0, fan])
+		for i in range(_order.size() / 3 + 1, fan.size() - 1):
+			_order.append_array([0, i, i + 1])
+		queue_redraw()
 
 	func _draw() -> void:
-		var cols := PackedColorArray(WHITE)
-		for i in pts.size():
-			draw_primitive(PackedVector2Array([center, pts[i], pts[(i + 1) % pts.size()]]), cols, PackedVector2Array())
-var _state := {}         # 마지막 sim.hud()
+		var one := PackedColorArray([Color(Color.WHITE / _fans.size(), 1.0)])
+		for f in _fans:
+			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _order.slice(0, (f[1].size() - 2) * 3), f[1], one)
 
 
 ## settings: 전역 설정 사전 (GameState.SETTINGS_DEFAULT). 빠진 키는 기본값
@@ -109,6 +132,13 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.window.drop_requested.connect(func(from: String, index: int):
 		_after_transfer(Bag.drop(sim, from, index)))
 	hud.window.gear_requested.connect(func(a: Dictionary):
+		if a.method == "use":
+			var used := RaidPlayer.use(sim, a.args[0])
+			if used.ok:
+				hud.window.close()  # 치료·장전이 되는 동안 움직일 수 있게
+			else:
+				_show_window(used.reason)
+			return
 		var r: Dictionary = Bag.gear(sim, a.method, a.args)
 		if a.method == "set_quick":  # 지정은 물건을 옮기지 않으니 계속 고르고 있는다
 			r.sel = hud.window.sel
@@ -120,7 +150,7 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 
 
 func _physics_process(dt: float) -> void:
-	if sim == null or sim.outcome != "" or hud.menu.is_open:
+	if sim == null or sim.outcome != "" or hud.menu.is_open or not _shot.is_empty():
 		return
 	_input = {} if hud.window.is_open else hud.controls.read()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
 	for k in ["move", "aim"]:  # 스틱은 화면 방향이다
@@ -138,6 +168,8 @@ func _physics_process(dt: float) -> void:
 			"lift":
 				_lift = sim.lifts[e.index]
 				hud.show_lift(_lift.floors, _lift.at)
+			"talk":
+				_talk(e.index)
 			"enemy_hit":
 				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
 				_enemies[e.index].flash()
@@ -164,6 +196,9 @@ func _physics_process(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	if sim == null:
+		return
+	if not _shot.is_empty():
+		_film(dt)
 		return
 	_ride = Lift.riding(sim)
 	_place(_player, sim.player, dt, sim.player.aiming or sim.player.trigger)
@@ -193,6 +228,11 @@ func _process(dt: float) -> void:
 				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(sim.flat(c.pos)):
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
+	for i in _npcs.size():
+		_place(_npcs[i], sim.npcs[i], dt, false)
+		_npcs[i].visible = _on_view(sim.npcs[i].pos)
+		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
+			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
 	_blocks.update(dt, sim.flat(sim.player.pos), story, Senses.vision_range(sim), show, _ride)
 	_update_fog(dt, story)
 	var aim := Gunplay.aim(sim)
@@ -229,6 +269,8 @@ func _process(dt: float) -> void:
 		hud.show_ring(_cam.unproject_position(_at(sim.doors[_state.door].pos, 1.0)), -1.0)
 	elif _state.get("lift", -1) >= 0 and _ride < 0:
 		hud.show_ring(_cam.unproject_position(_at(Lift.door_pos(sim, sim.lifts[_state.lift], story), 1.0)), -1.0)
+	elif _state.get("npc", -1) >= 0:
+		hud.show_ring(_cam.unproject_position(_at(sim.npcs[_state.npc].pos, 1.0)), -1.0)
 	elif i >= 0 and i < sim.crates.size():
 		var c: Dictionary = sim.crates[i]
 		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
@@ -276,26 +318,18 @@ func _process(dt: float) -> void:
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
 func _update_fog(dt: float, story: int) -> void:
-	var scale := FOG_MASK_PX / _fog_span
-	var origin := ((sim.flat(sim.player.pos) - Vector2.ONE * _fog_span / 2.0) * scale).floor() / scale  # 픽셀에 맞춰 옮겨야 경계가 떨리지 않는다
-	var lift: Vector2 = origin + sim.player.pos - sim.flat(sim.player.pos)
-	var pts := Senses.vision_polygon(sim)
-	for i in pts.size():
-		pts[i] = (pts[i] - lift) * scale
-	_fog_fan.center = (sim.player.pos - lift) * scale
-	_fog_fan.pts = pts
-	_fog_fan.queue_redraw()
+	_fog_fan.position = (sim.flat(sim.player.pos) - sim.player.pos) * MASK_PX
+	_fog_fan.scale = Vector2.ONE * MASK_PX
+	_fog_fan.push(dt, sim.player.pos, Senses.vision_polygon(sim))
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에 깐다
-	_ground_fog.material_override.set_shader_parameter("origin", origin if story <= 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
+	_ground_fog.material_override.set_shader_parameter("blind", story > 0)  # 위층에 있으면 땅은 모두 시야 밖
 	var m: ShaderMaterial = _upper_fog.material_override
-	m.set_shader_parameter("origin", origin)
 	var dark: float = move_toward(m.get_shader_parameter("darkness"), FOG_DARK if story > 0 else 0.0, dt * FOG_DARK / RaidBlocks.FADE_SEC)
 	m.set_shader_parameter("darkness", dark)
 	_upper_fog.visible = dark > 0.0 and _ride < 0
 	if story > 0:
 		_upper_fog.position.y = story * RaidBlocks.STORY + 0.2  # 옆 건물의 지붕보다 위
-	_blocks.mat.set_shader_parameter("origin", origin)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else dark if story > 0 else FOG_DARK)
 	_blocks.mat.set_shader_parameter("fog_y", (_upper_fog if story > 0 else _ground_fog).position.y)
 
@@ -351,6 +385,30 @@ func _on_stage(lead: Vector2) -> Vector2:
 		lead = Vector2(feet.x - at.x, feet.z - at.z)
 	_cam.position = now
 	return lead
+
+
+## 스토리 연출을 연다: 레이드를 멈추고 카메라가 말하는 사람의 얼굴 앞으로 다가간다
+func _talk(i: int) -> void:
+	var npc: Dictionary = sim.db.npcs[sim.npcs[i].id]
+	_place(_player, sim.player, 0.0, false)
+	_place(_npcs[i], sim.npcs[i], 0.0, false)
+	var face: Vector3 = _npcs[i].position + Vector3(0, STORY_AT.y, 0)
+	var eye: Vector3 = _npcs[i].position + STORY_AT.rotated(Vector3.UP, _npcs[i].rotation.y + STORY_TURN)
+	_shot = {"from": _cam.position, "look": _cam.position - _cam.basis.z * _cam.position.distance_to(face), "eye": eye, "face": face, "k": 0.0}
+	hud.show_story(npc.name, npc.lines)
+
+
+## 스토리 연출의 한 프레임: 대사가 있는 동안 다가가고, 끝나면 돌아와 레이드를 이어 간다
+func _film(dt: float) -> void:
+	_shot.k = move_toward(_shot.k, 1.0 if hud.story.is_open else 0.0, dt / STORY_SEC)
+	var k := smoothstep(0.0, 1.0, _shot.k)
+	_cam.position = _shot.from.lerp(_shot.eye, k)
+	_cam.look_at(_shot.look.lerp(_shot.face, k))  # 돌면서 다가가도 말하는 사람이 화면에서 벗어나지 않는다
+	_cam.fov = lerpf(CAMERA_FOV, STORY_FOV, k)
+	hud.story.modulate.a = k
+	if _shot.k == 0.0 and not hud.story.is_open:
+		_shot = {}
+		hud.hide_story()
 
 
 ## 창을 새로 연다: 가운데는 물건을 누를 때까지 비워 둔다
@@ -416,27 +474,25 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	for c in L.extracts:
 		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5), _surface).add_child(Style.world_sign("출구" if hud.practice else "탈출", Vector3(0, 0.6, 0)))
 
-	var mask := SubViewport.new()
-	mask.size = Vector2i(FOG_MASK_PX, FOG_MASK_PX)
-	_fog_span = 2.0 * (float(db.rules.vision.range) + FOG_EDGE)
-	mask.disable_3d = true
-	mask.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(mask)
-	var black := ColorRect.new()
-	black.color = Color.BLACK
-	black.size = Vector2(mask.size)
-	mask.add_child(black)
+	# 시야 mask: 보이는 영역을 또렷하게 그리고(sharp), 반 크기로 흐리게 거른 것(mask)을 바닥과 벽이 읽는다
 	_fog_fan = FogFan.new()
-	mask.add_child(_fog_fan)
-	_blocks.mat.set_shader_parameter("mask", mask.get_texture())
-	_blocks.mat.set_shader_parameter("span", _fog_span)
+	var sharp := _mask_view(ground * MASK_PX, _fog_fan)
+	var soft := ColorRect.new()
+	soft.size = ground * MASK_PX / 2.0
+	soft.material = ShaderMaterial.new()
+	soft.material.shader = preload("res://scenes/raid/vision_blur.gdshader")
+	soft.material.set_shader_parameter("sharp", sharp)
+	soft.material.set_shader_parameter("gap", Vector2.ONE * MASK_BLUR / ground)
+	var mask := _mask_view(soft.size, soft)
+	_blocks.mat.set_shader_parameter("mask", mask)
+	_blocks.mat.set_shader_parameter("size", ground)
 	var fog_mesh := PlaneMesh.new()
 	fog_mesh.size = ground
 	for upper in [false, true]:
 		var fog_mat := ShaderMaterial.new()
 		fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
-		fog_mat.set_shader_parameter("mask", mask.get_texture())
-		fog_mat.set_shader_parameter("span", _fog_span)
+		fog_mat.set_shader_parameter("mask", mask)
+		fog_mat.set_shader_parameter("size", ground)
 		fog_mat.set_shader_parameter("darkness", FOG_DARK)
 		var fog := _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
 		if upper:
@@ -484,6 +540,23 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 		if not skins.has(skin):
 			skins[skin] = load(DataRegistry.SKIN_PATH % skin)
 		_enemies.append(_character(db.rig, skins[skin]))
+	for n in sim.npcs:
+		_npcs.append(_character(db.rig, load(DataRegistry.SKIN_PATH % db.npcs[n.id].skin)))
+
+
+## 검은 바탕에 what을 그리는 화면 밖 그림
+func _mask_view(size: Vector2, what: CanvasItem) -> ViewportTexture:
+	var v := SubViewport.new()
+	v.size = Vector2i(size)
+	v.disable_3d = true
+	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var black := ColorRect.new()
+	black.color = Color.BLACK
+	black.size = size
+	v.add_child(black)
+	v.add_child(what)
+	add_child(v)
+	return v.get_texture()
 
 
 ## 풀숲: 칸마다 어두운 바닥 한 장과 키가 다른 블록 풀 9포기. 자리는 칸 번호로 정해져 늘 같다
