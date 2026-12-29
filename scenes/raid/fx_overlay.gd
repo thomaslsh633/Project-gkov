@@ -1,4 +1,4 @@
-## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 피격 방향, 화면 밖 공격자 화살표, 화면 밖 탈출 지점.
+## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 소리 난 방향, 화면 밖 공격자 화살표, 화면 밖 탈출 지점.
 ## UI라서 무채색만 쓴다. 노드를 만들지 않고 _draw로만 그린다. 좌표는 모두 화면 좌표로 받는다.
 extends Control
 
@@ -7,8 +7,12 @@ const KILL_SEC := 0.3
 const NUM_SEC := 0.6
 const NUM_RISE := 24.0
 const MAX_NUMS := 12
-const DIR_SEC := 0.8
-const DIR_ARC := deg_to_rad(40.0)
+const SOUND_SEC := 0.8
+const SOUND_R := 170.0     # 소리 방향 호: 캐릭터에서 떨어진 거리. 그쪽 화면 끝이 가까우면 당기되 몸은 가리지 않는다
+const SOUND_R_MIN := 56.0
+const SOUND_LEN := 120.0   # 호의 길이
+const SOUND_MERGE := deg_to_rad(20.0)  # 이보다 가까운 방향의 소리는 하나로 본다
+const SOUND_BLUR := 28.0   # 가장 희미한 소리가 번지는 폭
 const EXIT_GAP := 80.0     # 탈출 표시가 캐릭터와 떨어지는 거리
 const EDGE := 36.0         # 화면 밖 화살표: 가장자리에서 들어온 거리
 
@@ -20,7 +24,7 @@ var exit_dir := Vector2.ZERO           # 화면 밖 탈출 지점 쪽 (화면에
 var exit_text := ""
 var _marks: Array = []     # {pos, t, kill}
 var _nums: Array = []      # {pos, text, t, big}
-var _dirs: Array = []      # {angle, t}
+var _sounds: Array = []    # {angle, clear, t}
 
 
 ## 내가 맞힌 적: 화면 좌표, 피해량, 이번 탄에 죽었는지. 숫자는 체력 막대를 가리지 않게 그 오른쪽에
@@ -33,11 +37,14 @@ func hit(pos: Vector2, damage: float, kill: bool) -> void:
 	queue_redraw()
 
 
-## 내가 맞음: from = 총알이 온 쪽 (지도 방향. 지도 +y = 화면 아래)
-func hurt(from: Vector2) -> void:
-	_dirs.append({"angle": from.angle(), "t": DIR_SEC})
-	if _dirs.size() > 4:
-		_dirs.pop_front()
+## 보이지 않는 곳에서 난 소리: 화면에서의 방향과 선명도(0~1). 같은 쪽에서는 지금 더 선명한 것 하나만 남는다
+func sound(angle: float, clear: float) -> void:
+	var near := _sounds.filter(func(s): return absf(angle_difference(s.angle, angle)) < SOUND_MERGE)
+	if near.any(func(s): return s.clear * s.t / SOUND_SEC > clear):
+		return
+	for s in near:
+		_sounds.erase(s)
+	_sounds.append({"angle": angle, "clear": clear, "t": SOUND_SEC})
 	queue_redraw()
 
 
@@ -75,9 +82,9 @@ static func edge_point(rect: Rect2, center: Vector2, target: Vector2, margin: fl
 
 
 func _process(dt: float) -> void:
-	if _marks.is_empty() and _nums.is_empty() and _dirs.is_empty():
+	if _marks.is_empty() and _nums.is_empty() and _sounds.is_empty():
 		return
-	for list in [_marks, _nums, _dirs]:
+	for list in [_marks, _nums, _sounds]:
 		for it in list:
 			it.t -= dt
 		list.assign(list.filter(func(it): return it.t > 0.0))
@@ -100,11 +107,18 @@ func _draw() -> void:
 		var w := font.get_string_size(n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 		draw_string_outline(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.7 * a))
 		draw_string(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1, a))
-	var ring := minf(view.size.x, view.size.y) * 0.42
-	for d in _dirs:  # 캐릭터 둘레의 호: 맞은 방향. 화면 밖으로 나가지 않게 당긴다
-		var a: float = d.t / DIR_SEC
-		var rim := edge_point(view, origin, origin + Vector2.from_angle(d.angle) * view.size.length(), EDGE)
-		draw_arc(origin, minf(ring, origin.distance_to(rim)), d.angle - DIR_ARC / 2.0, d.angle + DIR_ARC / 2.0, 20, Color(1, 1, 1, 0.75 * a), 6.0, true)
+	for s in _sounds:  # 캐릭터 둘레의 호. 선명한 소리는 밝고 굵은 선, 희미한 소리는 옅게 번진 띠
+		var rim := edge_point(view, origin, origin + Vector2.from_angle(s.angle) * view.size.length(), EDGE)
+		var r := clampf(origin.distance_to(rim), SOUND_R_MIN, SOUND_R)
+		var half := minf(SOUND_LEN / r, PI / 2.0) / 2.0
+		var a: float = lerpf(0.05, 0.6, s.clear) * s.t / SOUND_SEC
+		var pts := PackedVector2Array()
+		var tint := PackedColorArray()
+		for i in 21:
+			pts.append(origin + Vector2.from_angle(s.angle + half * (i / 10.0 - 1.0)) * r)
+			tint.append(Color(1, 1, 1, a * sin(PI * i / 20.0)))  # 양 끝은 옅어진다
+		for k in 5:  # 겹친 가운데가 가장 밝다
+			draw_polyline_colors(pts, tint, lerpf(4.0, 10.0, s.clear) + k / 4.0 * SOUND_BLUR * (1.0 - s.clear), true)
 	if exit_dir != Vector2.ZERO:  # 속이 빈 꺾쇠 두 개 + 거리
 		var from := origin.clamp(exit_area.position, exit_area.end)
 		var p := edge_point(exit_area, from, from + exit_dir * view.size.length(), 0.0)

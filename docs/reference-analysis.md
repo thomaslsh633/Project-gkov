@@ -133,7 +133,7 @@
 shot       {from, dir, by}                       # 기존 그대로 (총구 위치는 화면이 from + dir × 0.75로 계산)
 impact     {at, dir, surface, by, speed, flown}  # surface: "wall" | "ground"(사거리 끝) | "body"
 enemy_hit  {index, at, damage}
-player_hit {damage, dir}                         # dir: 총알이 날아온 방향 → 피격 방향 호
+player_hit {damage, dir}                         # dir: 총알이 날아온 방향 → 피격 방향 호 (0.31에서 뺌)
 ```
 적 헤드샷 판정(`head`)과 무기 class(`cls`)는 쓰는 곳이 생길 때(탄종·사운드) 추가합니다.
 
@@ -148,7 +148,7 @@ player_hit {damage, dir}                         # dir: 총알이 날아온 방�
 | 히트마커 ✓ | `enemy_hit`(by 플레이어) | HUD 오버레이에 짧은 사선 4개. 헤드샷은 크게 | 0.15초 | — |
 | 처치 마커 ✓ | `enemy_hit` 후 체력 0 | 히트마커를 크고 굵게 | 0.3초 | — |
 | 데미지 숫자 ✓ | `enemy_hit` | 위로 24px 떠오르며 사라짐. 헤드샷은 굵고 크게. 흰색만 | 0.6초 | 12 |
-| 피격 방향 ✓ | `player_hit`(dir) | 화면 가장자리 호(arc). 방향 = from − 플레이어 | 0.8초 | 4 |
+| 소리 난 방향 ✓ | `noise`(at, kind, volume) | 캐릭터 둘레 호(arc). 0.31에서 피격 방향 호를 대신함 | 0.8초 | — |
 | 화면 밖 적 ✓ | 공격 상태 + 화면 밖 | 가장자리 화살표 + 거리 | 상시 | 6 |
 | 화면 흔들림 ✓ | `player_hit` | 카메라 위치 흔들림 0.12m에서 줄어듦 | 0.1초 | 설정 |
 | 진동 ✓ | `shot`(플레이어)·`player_hit` | `Input.vibrate_handheld(15 / 40)`. 연사 중에는 0.1초에 한 번 | — | 설정 |

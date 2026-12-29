@@ -74,6 +74,7 @@ func _initialize() -> void:
 		await _test_raid_window_027()
 		_test_combat_fx_029()
 		_test_camera_030()
+		_test_sound_dir_031()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -2543,9 +2544,9 @@ func _test_view_025() -> void:
 	foe.pos = sim.player.pos + Vector2(6, 0)
 	foe.facing = Vector2.LEFT
 	for i in 150:
-		if raid.hud.fx._dirs.is_empty():
+		if raid.hud.fx._sounds.is_empty():
 			raid._physics_process(1.0 / 30.0)
-	check(not raid.hud.fx._dirs.is_empty() and absf(angle_difference(raid.hud.fx._dirs[0].angle, on_screen.call(foe.pos - sim.player.pos).angle())) < 0.2, "피격 표시는 화면에서 쏜 적 쪽")
+	check(not raid.hud.fx._sounds.is_empty() and absf(angle_difference(raid.hud.fx._sounds[0].angle, on_screen.call(foe.pos - sim.player.pos).angle())) < 0.2, "소리 표시는 화면에서 쏜 적 쪽")
 	raid.queue_free()
 
 
@@ -3231,6 +3232,84 @@ func _test_camera_030() -> void:
 		check(hud.fx.origin.distance_to(raid._screen(sim.player.pos)) < 0.01, "방향 표시의 기준은 캐릭터")
 		raid.free()
 	check(range(8).all(func(i): return far.mod_2x[i] > far[""][i] + 1.5) and is_equal_approx(snappedf(far.mod_2x[0], 0.1), 10.5), "배율을 달면 더 멀리: %s" % [far])
+
+
+## 0.31 소리 난 방향: 보이지 않는 적의 소리가 캐릭터 둘레에 그 방향으로, 가깝고 클수록 선명하게. 맞은 방향 호는 없다
+func _test_sound_dir_031() -> void:
+	var L := _room_layout(90, 90)
+	L.spawn = Vector2i(45, 45)
+	L.extracts = [Vector2i(80, 80)]
+	L.map = db.maps.factory
+	L.enemies = [{"cell": Vector2i(35, 45), "id": "scrapper"}]
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, L)
+	var sim = raid.sim
+	var fx: FxOverlay = raid.hud.fx
+	var foe: Dictionary = sim.enemies[0]
+	var hear := func(at: Vector2, kind: String) -> Dictionary:  # 그 자리에서 난 소리 하나가 만든 표시
+		fx._sounds.clear()
+		foe.pos = at
+		foe.seen = false
+		foe.noise_t = 0.0
+		sim.events.clear()
+		sim.noise(foe, kind)
+		for e in sim.events:
+			raid._hear(e)
+		return fx._sounds[0] if fx._sounds.size() == 1 else {}
+	# 실제 판: 등 뒤에서 쏘는 적
+	sim.player.hp = 1000.0
+	sim.player.facing = Vector2.RIGHT
+	foe.facing = Vector2.RIGHT
+	var loud := 0.0
+	var shown := true
+	for i in 90:
+		raid._physics_process(1.0 / 60.0)
+		raid._process(1.0 / 60.0)
+		for s in fx._sounds:
+			loud = maxf(loud, s.clear)
+			shown = shown and absf(angle_difference(s.angle, (raid._screen(foe.pos) - raid._screen(sim.player.pos)).angle())) < 0.1
+	check(not foe.seen and loud > 0.6 and shown, "등 뒤에서 쏜 적의 방향이 뜸 (선명도 %.2f)" % loud)
+	# 8방향: 화면에서 적이 있는 쪽과 같다. 아주 멀어 카메라 뒤로 넘어가는 자리도 그쪽을 가리킨다
+	var p: Vector2 = sim.player.pos
+	var right := true
+	for k in 8:
+		var dir := Vector2.from_angle(k * TAU / 8.0)
+		var near: Dictionary = hear.call(p + dir * 6.0, "shot")
+		right = right and absf(angle_difference(near.angle, (raid._cam.unproject_position(raid._at(foe.pos)) - raid._cam.unproject_position(raid._player.position)).angle())) < 0.01
+		right = right and absf(angle_difference(near.angle, hear.call(p + dir * 44.0, "shot").angle)) < 0.01
+	check(right, "8방향 모두 화면에서 적이 있는 쪽")
+	# 선명도: 가까울수록, 큰 소리일수록
+	var clear := func(kind: String, d: float) -> float: return hear.call(p + Vector2(-d, 0), kind).clear
+	check(clear.call("step", 3.0) > clear.call("step", 6.0) and clear.call("step", 6.0) > clear.call("step", 12.0) and clear.call("shot", 5.0) > clear.call("shot", 40.0), "가까울수록 선명")
+	check(clear.call("shot", 5.0) > clear.call("door", 5.0) and clear.call("door", 5.0) > clear.call("step", 5.0) and clear.call("step", 5.0) > clear.call("walk", 5.0), "같은 거리면 총성 > 문 > 뜀 > 걸음")
+	check(clear.call("walk", 1.5) < clear.call("shot", 1.5) * 0.5, "코앞이어도 걸음은 총성만큼 선명하지 않음")
+	check(is_equal_approx(hear.call(p + Vector2(-6.0, sim.rows), "step").angle, hear.call(p + Vector2(-6.0, 0), "step").angle), "위층 소리도 평면에서의 방향")
+	check(hear.call(p + Vector2(-9.0, 0), "walk").is_empty(), "들리지 않는 거리면 뜨지 않음")
+	check(hear.call(p + Vector2(-0.5, 0), "step").is_empty(), "바로 위아래층 소리는 방향이 없음")
+	# 같은 쪽 소리는 하나로: 큰 소리가 남고, 옅어진 뒤에는 새 소리로 바뀐다
+	fx._sounds.clear()
+	fx.sound(0.0, 0.8)
+	fx.sound(0.1, 0.3)
+	check(fx._sounds.size() == 1 and fx._sounds[0].clear == 0.8, "같은 쪽의 작은 소리는 큰 소리에 묻힘")
+	fx.sound(PI, 0.3)
+	check(fx._sounds.size() == 2, "다른 쪽 소리는 따로")
+	fx._process(FxOverlay.SOUND_SEC * 0.7)
+	fx.sound(-0.1, 0.3)
+	check(fx._sounds.size() == 2 and fx._sounds.any(func(s): return s.angle == -0.1 and s.clear == 0.3), "큰 소리가 옅어지면 다음 소리가 뜸")
+	fx._process(FxOverlay.SOUND_SEC)
+	check(fx._sounds.is_empty(), "0.8초 뒤 사라짐")
+	# 맞기만 해서는 뜨지 않는다 (보이는 적이 쏜 총알)
+	foe.pos = p + Vector2(6, 0)
+	sim.player.facing = Vector2.RIGHT
+	raid._physics_process(1.0 / 60.0)  # 여기서부터 보인다
+	fx._sounds.clear()
+	var hurt := false
+	for i in 120:
+		raid._physics_process(1.0 / 60.0)
+		hurt = hurt or sim.events.any(func(e): return e.type == "player_hit")
+	check(hurt and foe.seen and fx._sounds.is_empty(), "보이는 적에게 맞을 때는 방향 표시 없음")
+	raid.free()
 
 
 ## 거점의 모딩 화면: 장비 탭의 버튼 → 전체 화면 → 칸 고르기 → 달기·떼기 → 뒤로

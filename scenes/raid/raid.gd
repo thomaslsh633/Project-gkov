@@ -141,13 +141,14 @@ func _physics_process(dt: float) -> void:
 			"enemy_died":
 				_fallen[e.index] = BAR_LINGER
 			"player_hit":
-				hud.fx.hurt(-e.dir.rotated(CAMERA_YAW))
 				_shake()
 				_buzz(40)
 			"explosion":
 				if e.at.distance_to(sim.player.pos) < e.radius * 3.0:
 					_shake()
 					_buzz(60)
+			"noise":
+				_hear(e)
 			"glass":
 				_blocks.shatter(e.cell, e.dir)
 			"shot":
@@ -196,7 +197,7 @@ func _process(dt: float) -> void:
 	_lead = _lead.lerp(_on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
 	var home := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
 	var target := home + Vector3(_lead.x, 0, _lead.y)
-	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
+	_cam.position = _cam.position.lerp(target, minf(1.0, dt * 6.0))
 	var off := _on_stage(Vector2(_cam.position.x - home.x, _cam.position.z - home.z))  # 구르며 물러나면 카메라가 뒤처진다: 그래도 화면 안에
 	_cam.position.x = home.x + off.x
 	_cam.position.z = home.z + off.y
@@ -315,6 +316,16 @@ func _on_view(p: Vector2) -> bool:
 
 func _screen(p: Vector2) -> Vector2:
 	return _cam.unproject_position(_at(p, AIM_HEIGHT))
+
+
+## 보이지 않는 적의 소리: 캐릭터 둘레에 그 방향을 띄운다. 가까울수록, 큰 소리일수록 선명하다
+func _hear(e: Dictionary) -> void:
+	var off := sim.flat(e.at) - sim.flat(sim.player.pos)
+	if off.length() < 1.0:  # 바로 위아래층: 방향이 없다 (바닥 파형의 ▲▼가 알려 준다)
+		return
+	off = off.normalized()  # 바닥의 한 직선은 화면에서도 한 직선이라, 가까운 점으로 재도 방향이 같다. 먼 점은 카메라 뒤로 넘어간다
+	var to := _cam.unproject_position(_player.position + Vector3(off.x, 0, off.y)) - _cam.unproject_position(_player.position)
+	hud.fx.sound(to.angle(), e.volume * sqrt(sim.rules.noise[e.kind] / float(sim.rules.noise.shot)))
 
 
 ## 카메라를 lead만큼 밀면 캐릭터는 화면에서 반대로 간다: 조작키 없는 안쪽(hud.stage)을 벗어나지 않을 만큼만 민다
@@ -453,6 +464,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_throw_mark.visible = false
 
 	_player = _character(db.rig, player_skin)
+	_player.position = _at(sim.player.pos)
+	_cam.position = _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)  # 첫 tick의 소리도 화면 자리를 잰다
 	_lamp = SpotLight3D.new()  # 모델 앞면(+Z)을 비춘다. 손 높이에서는 바닥에 거의 안 비쳐서 머리 위로 올렸다
 	_lamp.rotation = Vector3(-0.24, PI, 0)
 	_lamp.position = Vector3(0, 2.6, 0)
