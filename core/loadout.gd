@@ -38,17 +38,15 @@ static func _has(profile: Dictionary, container: String) -> bool:
 
 
 ## 자리(sel)에 있는 스택. 없으면 null
-## sel: {src: 컨테이너, index} / {src: "slot", slot: 장비 칸} / {src: "quick", index: 퀵슬롯}(등록한 물건과 들고 있는 수)
+## sel: {src: 컨테이너, index} / {src: "slot", slot: 장비 칸}
 static func at(profile: Dictionary, sel: Dictionary):
 	var src: String = sel.get("src", "")
 	if src == "slot":
 		return profile.equipment.get(sel.slot)
-	var list: Array = profile.get(src, []) if src == "quick" or _has(profile, src) else []
+	var list: Array = profile[src] if _has(profile, src) else []
 	if sel.get("index", -1) < 0 or sel.index >= list.size():
 		return null
-	if src != "quick":
-		return list[sel.index]
-	return null if list[sel.index] == "" else {"id": list[sel.index], "qty": Inventory.count(profile.backpack + profile.pouch, list[sel.index])}
+	return list[sel.index]
 
 
 ## 컨테이너 사이 이동 (스택 통째로).

@@ -24,7 +24,7 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"overweight_speed_mult", "armor_block_mult", "armor_wear_per_damage", "sell_price_mult",
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
-	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "mod_slots_by_rarity", "quick_slots", "xp"]
+	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "mod_slots_by_rarity", "quick_slots", "start_quick", "xp"]
 const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
@@ -255,6 +255,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for k in ["floor_sec", "door_sec"]:  # 한 층을 가는 시간, 문이 닫히는 시간
 		if float(rules.get("lift", {}).get(k, 0)) <= 0:
 			e.append("rules: lift.%s 없음 또는 0 이하" % k)
+	for id in rules.get("start_quick", []):
+		if not items.get(id, {}).get("category") in Loadout.QUICK_CATEGORIES:
+			e.append("rules: start_quick의 '%s'는 의약품이나 투척물이 아님" % id)
 	for entry in rules.get("starter_kit", []):
 		_ref(e, items, "rules: starter_kit", entry.get("id"))
 	for slot in rules.get("equipment_slots", {}):

@@ -18,7 +18,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"backpack": [],
 		"pouch": [],
 		"equipment": equipment,
-		"quick": Loadout.quick({}, db),
+		"quick": Loadout.quick({"quick": db.rules.start_quick}, db),
 		"raid": null,
 		"traders": {},
 		"quests": {},
@@ -60,7 +60,8 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 				p.stash.append(cleaned[0])  # 슬롯 규칙이 바뀐 장착품은 버리지 않고 창고로
 				warnings.append("장착 해제되어 창고로 이동: %s" % cleaned[0].id)
 	p.stash.append_array(loose)
-	p.quick = Loadout.quick(data, db)
+	if data.has("quick"):  # 퀵슬롯이 없던 세이브는 처음 지정으로 시작한다
+		p.quick = Loadout.quick(data, db)
 	var traders = data.get("traders", {})
 	if typeof(traders) == TYPE_DICTIONARY:
 		for tid in traders:

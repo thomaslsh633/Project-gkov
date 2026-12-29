@@ -2,7 +2,7 @@
 ## 좌표: 지도 칸 단위 Vector2 (1칸 = 1m). 화면은 공개 상태를 읽어 그리고 events로 연출한다.
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
-##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림) }
+##          fire: bool(사격 버튼을 누르고 있음), interact, reload, swap, roll, cancel: bool (이번 프레임에 눌림) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
@@ -86,7 +86,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
-		"heal_left": 0.0, "heal_item": "", "throw_id": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
+		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
 	for slot in WEAPON_SLOTS:
 		_fit_gun(slot)
@@ -181,11 +181,8 @@ func hud() -> Dictionary:
 		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
-		"can_heal": _pick_heal() != "",
 		"bleeding": player.bleeding,
 		"status": _status(),
-		"heal_label": _heal_label(),
-		"throw_label": Throwables.label(self),
 		"quick": Loadout.quick(loadout, db).map(_quick_state),
 		"extract_vec": (_center(near_extract) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
@@ -267,8 +264,6 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		w = _weapon_def(p.slot)
 
 	var quick := _quick_id(input.get("quick", -1))
-	if quick != "" and db.items[quick].has("throw"):
-		p.throw_id = quick  # 이제부터 투척은 이것부터
 	if input.get("cancel", false):
 		p.heal_left = 0.0
 		p.reload_left = 0.0
@@ -284,8 +279,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 				p.bleeding = false
 			p.numb_t = maxf(p.numb_t, float(med.get("numb_sec", 0.0)))
 			events.append({"type": "heal"})
-	elif _med_useful(quick) or (input.get("heal", false) and _pick_heal() != ""):
-		p.heal_item = quick if _med_useful(quick) else _pick_heal()
+	elif _med_useful(quick):
+		p.heal_item = quick
 		p.heal_left = float(db.items[p.heal_item].consumable.use_sec)
 		p.burst_left = 0
 
@@ -334,8 +329,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		if p.aiming and ws.get("laser", false):  # 레이저가 닿은 자리를 본 적은 의심하고 찾아온다
 			EnemyAI.notice(self, p.pos + p.facing * _trace(p.pos, p.facing, _reach(_gun(p.slot)), -1).dist)
 
-	if input.get("throw", false) and p.heal_left <= 0.0:
-		Throwables.launch(self)
+	if quick != "" and db.items[quick].has("throw") and p.heal_left <= 0.0:
+		Throwables.launch(self, quick)
 
 	# 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다. 문은 걸어가면서도 여닫는다
 	var interact: bool = input.get("interact", false)
@@ -996,12 +991,12 @@ func _gun(slot: String) -> Dictionary:
 ## 왼쪽 위에 보일 상태 한 줄 (가장 급한 것 하나)
 func _status() -> String:
 	if player.bleeding:
-		return "⚠ 출혈 · 치료 버튼으로 멈춤" if _pick_heal() != "" else "⚠ 출혈 · 멈출 약이 없음"
+		return "⚠ 출혈"
 	if player.numb_t > 0.0:
-		return "진통제 %d초 · 무게를 잊음" % ceili(player.numb_t)
+		return "진통제 %d초" % ceili(player.numb_t)
 	if Loadout.overweight(loadout, db):
-		return "⚠ 과적 · 느려짐"
-	return "풀숲에 숨음 · 움직이면 드러남" if hidden() else ""
+		return "⚠ 과적"
+	return "풀숲에 숨음" if hidden() else ""
 
 
 func _nearest_crate() -> int:
@@ -1101,43 +1096,8 @@ func _use_med(id: String) -> void:
 			loadout[c].erase(used)
 
 
-## 치료 버튼이 쓸 물건: 모자란 체력을 채우는 것 중 가장 작은 것, 모두 모자라면 가장 큰 것. 쓸 데가 없으면 ""
-## (퀵슬롯 없이 버튼 하나로 고르기: 모바일 조작 한계)
-## 피를 흘리면 출혈을 멈추는 물건만 고른다 (체력이 가득해도 버튼이 켜진다). 효과만 있는 약은 그 효과가 필요할 때:
-## 지혈대는 피를 흘리면 가장 먼저, 진통제는 다친 데 없이 무게로 느려졌을 때
-func _pick_heal() -> String:
-	var need: float = float(rules.player.hp) - player.hp
-	var slowed: bool = need <= 0.0 and not player.bleeding and player.numb_t <= 0.0 and Loadout.speed_mult(loadout, db) < 1.0
-	for s in loadout.backpack + loadout.pouch:
-		var med: Dictionary = db.items[s.id].get("consumable", {})
-		if med.get("heal", 1) <= 0 and ((player.bleeding and med.get("stop_bleed", false)) or (slowed and med.has("numb_sec"))):
-			return s.id
-	if need <= 0.0 and not player.bleeding:
-		return ""
-	var best := ""
-	var best_heal := 0.0
-	for s in loadout.backpack + loadout.pouch:
-		if db.items[s.id].get("consumable", {}).get("heal", 0) <= 0:
-			continue
-		if player.bleeding and not db.items[s.id].consumable.get("stop_bleed", false):
-			continue
-		var h := float(db.items[s.id].consumable.heal)
-		var covers: bool = h >= need
-		var best_covers: bool = best_heal >= need
-		if best == "" or (covers and (not best_covers or h < best_heal)) or (not covers and not best_covers and h > best_heal):
-			best = s.id
-			best_heal = h
-	return best
-
-
-## 치료 버튼 글자: 고른 물건의 짧은 이름과 들고 있는 개수(여러 번 쓰는 약은 남은 횟수) (없으면 "")
-func _heal_label() -> String:
-	return _count_label(_pick_heal())
-
-
+## 퀵슬롯 버튼 글자: 짧은 이름과 들고 있는 개수 (여러 번 쓰는 약은 남은 횟수)
 func _count_label(id: String) -> String:
-	if id == "":
-		return ""
 	var n := 0
 	for s in loadout.backpack + loadout.pouch:
 		if s.id == id:
@@ -1160,9 +1120,9 @@ func _med_useful(id: String) -> bool:
 			or (med.has("numb_sec") and player.numb_t <= 0.0)
 
 
-## 퀵슬롯 버튼에 보일 것 {label, enabled, throw}. 빈 칸은 {}
+## 퀵슬롯 버튼에 보일 것 {id, label, enabled, throw}. 빈 칸은 {}
 func _quick_state(id: String) -> Dictionary:
 	if id == "":
 		return {}
 	var held := _ammo_count(id) > 0
-	return {"label": _count_label(id), "throw": db.items[id].has("throw"), "enabled": held and (db.items[id].has("throw") or _med_useful(id))}
+	return {"id": id, "label": _count_label(id), "throw": db.items[id].has("throw"), "enabled": held and (db.items[id].has("throw") or _med_useful(id))}

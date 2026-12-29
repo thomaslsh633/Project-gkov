@@ -100,7 +100,11 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 		_after_transfer(sim.move(from, index, to, to_index)))
 	hud.drop_requested.connect(func(from: String, index: int):
 		_after_transfer(sim.drop(from, index)))
-	hud.gear_requested.connect(func(a: Dictionary): _after_transfer(sim.gear(a.method, a.args)))
+	hud.gear_requested.connect(func(a: Dictionary):
+		var r: Dictionary = sim.gear(a.method, a.args)
+		if a.method == "set_quick":  # 지정은 물건을 옮기지 않으니 계속 고르고 있는다
+			r.sel = hud.sel
+		_after_transfer(r))
 	hud.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
 	hud.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
 	hud.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
@@ -195,7 +199,8 @@ func _process(dt: float) -> void:
 			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
 	_lamp.visible = sim.lit() and not _opts.get("fx_low", false)
-	var spot := Throwables.spot(sim) if hud.throwing() else {}
+	var held: String = hud.throwing()
+	var spot := Throwables.spot(sim, held) if held != "" else {}
 	for g in sim.throws:  # 던진 수류탄은 터질 때까지 범위를 보여 준다 (물러설 수 있게)
 		if sim.db.items[g.id]["throw"].kind == "frag":
 			spot = {"pos": g.pos + g.dir * g.left, "radius": float(sim.db.items[g.id]["throw"].radius)}
@@ -306,9 +311,9 @@ func _edge(at: Vector3) -> Vector3:
 	return Plane(Vector3.UP, at.y).intersects_ray(_cam.project_ray_origin(p), _cam.project_ray_normal(p))
 
 
-## 창을 새로 연다: 든 무기를 골라 두어 가운데에 모딩 판이 뜬다
+## 창을 새로 연다: 가운데는 물건을 누를 때까지 비워 둔다
 func _open_bag() -> void:
-	hud.sel = {"src": "slot", "slot": sim.player.slot}
+	hud.sel = {}
 	_show_window()
 
 

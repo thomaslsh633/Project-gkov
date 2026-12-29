@@ -1,11 +1,11 @@
 ## 레이드 HUD: 정보 표시 + 터치 입력. 시뮬레이션을 모르고 값만 받아 그리며, read_input()으로 입력을 넘긴다.
 ## 멀티터치는 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
 ## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
-## 버튼 상호작용·재장전·치료·구르기. 투척(들고 있을 때만)은 누른 채 끌어 방향을 정하고 떼면 던진다. 취소는 치료·재장전 중에만.
-## 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
+## 버튼 상호작용·재장전·구르기·퀵 1~3. 퀵 버튼에 지정한 약은 누르면 쓰고, 투척물은 누른 채 끌어 방향을 정하고 떼면 던진다.
+## 취소는 치료·재장전 중에만. 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
 ## 조작키의 종류·자리·크기는 설정의 조작키 편집을 따른다 (touch_controls.gd의 layout). 왼손 모드는 조작부 전체를 좌우로 뒤집는다.
 ## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기,
-## R 재장전, H 치료, G 투척, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, I 가방, Esc 일시정지.
+## R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, I 가방, Esc 일시정지.
 ## 창(가방·총기 모딩·전리품)과 일시정지 메뉴도 여기서 그린다. 칸을 고르는 것만 여기서 하고, 옮기기·장착·부착은 신호로 보내면 받는 쪽이 다시 넘겨준다.
 extends CanvasLayer
 
@@ -15,7 +15,7 @@ signal bag_requested
 signal take_all_requested
 signal move_requested(from: String, index: int, to: String, to_index: int)  # 끌어 놓기
 signal drop_requested(from: String, index: int)                           # 창 밖으로 끌어 버리기
-signal gear_requested(action: Dictionary)  # 장착·해제·부착·퀵슬롯: HideoutLogic의 동작 (RaidSim.gear로 실행)
+signal gear_requested(action: Dictionary)  # 장착·해제·부착·퀵슬롯 지정: HideoutLogic의 동작 (RaidSim.gear로 실행)
 signal abandon_requested
 signal lift_requested(floor: int)  # 층 선택 창: 그 층으로 (지금 층이면 문 열기)
 signal lift_shut_requested
@@ -31,10 +31,9 @@ const Loadout = preload("res://core/loadout.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
-const THROW_AIM := 0.4   # 투척 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
+const THROW_AIM := 0.4   # 투척물 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 const LIFT_W := 260.0    # 층 선택 창의 폭
-const BAG_COLS := 6    # 가방 창 한 줄 칸 수 (장착 칸 6개와 맞춤)
-const LOOT_COLS := 4   # 전리품 창 한 줄 칸 수 (가운데에 모딩 판이 들어갈 자리를 남긴다)
+const COLS := 5          # 가방·전리품 창 한 줄 칸 수 (가운데에 상세 판이 들어갈 자리를 남긴다)
 const DETAIL_W := 440.0  # 가운데 판의 가장 넓은 폭
 
 
@@ -85,7 +84,7 @@ class Ring extends Control:
 			draw_colored_polygon(pts, Color(1, 1, 1, 0.8))
 
 
-## 가방·전리품 창의 칸: 끌어서 다른 칸에 놓으면 그 자리로 옮기거나 장착·부착·등록한다
+## 가방·전리품 창의 칸: 끌어서 다른 칸에 놓으면 그 자리로 옮기거나 장착·부착한다
 class DragCell extends ItemCell:
 	var hud: CanvasLayer
 	var at := {}  # 자리 (Loadout.at)
@@ -111,21 +110,18 @@ class DragCell extends ItemCell:
 			hud.move_requested.emit(data.src, data.index, at.src, at.index)
 
 
-## 창 바깥(게임 화면 쪽): 가방 칸을 여기에 놓으면 바닥에 버린다 (장비는 상자가 열려 있으면 상자로), 퀵슬롯은 비운다
+## 창 바깥(게임 화면 쪽): 가방 칸을 여기에 놓으면 바닥에 버린다 (장비는 상자가 열려 있으면 상자로)
 class DropZone extends Control:
 	var hud: CanvasLayer
 
 	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
-		return data is Dictionary and data.get("src") in ["backpack", "pouch", "slot", "quick"]
+		return data is Dictionary and data.get("src") in ["backpack", "pouch", "slot"]
 
 	func _drop_data(_at: Vector2, data: Variant) -> void:
-		match data.src:
-			"slot":
-				hud.gear_requested.emit({"method": "unequip", "args": [data.slot, "loot"]})
-			"quick":
-				hud.gear_requested.emit({"method": "set_quick", "args": [data.index, ""]})
-			_:
-				hud.drop_requested.emit(data.src, data.index)
+		if data.src == "slot":
+			hud.gear_requested.emit({"method": "unequip", "args": [data.slot, "loot"]})
+		else:
+			hud.drop_requested.emit(data.src, data.index)
 
 
 ## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{id: 누구인지, pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
@@ -205,7 +201,8 @@ var _stick: Stick
 var _pads := {}          # 이름 -> Pad
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
-var _throw_aim := Vector2.ZERO  # 투척 버튼에서 끈 방향 (길이 1 = 스틱 반지름)
+var _quick := []         # 마지막으로 그린 퀵슬롯 (RaidSim._quick_state)
+var _throw_aim := Vector2.ZERO  # 투척물 버튼에서 끈 방향 (길이 1 = 스틱 반지름)
 var _hp: ProgressBar
 var _hp_text: Label
 var _status: Label
@@ -375,7 +372,7 @@ func _input(event: InputEvent) -> void:
 					_swap_edge = true
 				_:
 					_pads[target].set_held(true)
-					if target == "throw":
+					if target.begins_with("quick"):
 						_throw_aim = Vector2.ZERO
 					elif target == "bag":
 						bag_requested.emit()
@@ -391,21 +388,25 @@ func _input(event: InputEvent) -> void:
 					pass
 				_:
 					_pads[target].set_held(false)
-					if target == "throw" and _pads.cancel.hit(event.position):
-						_pads["throw"].take_drop()  # 취소 버튼 위에서 뗐다: 던지지 않는다
+					if target.begins_with("quick") and _pads.cancel.hit(event.position):
+						_pads[target].take_drop()  # 취소 버튼 위에서 뗐다: 던지지 않는다
 	elif event is InputEventScreenDrag:
-		match _fingers.get(event.index):
+		var target: String = _fingers.get(event.index, "")
+		match target:
 			"stick":
 				_stick.drag(event.position)
 			"aim":
 				_aim_stick.drag(event.position)
-			"throw":
-				_throw_aim = ((event.position - _pads["throw"].get_global_rect().get_center()) / TouchControls.STICK_RADIUS).limit_length(1.0)
+			"quick1", "quick2", "quick3":
+				_throw_aim = ((event.position - _pads[target].get_global_rect().get_center()) / TouchControls.STICK_RADIUS).limit_length(1.0)
 
 
-## 투척 버튼을 누르고 있는지 (떨어질 자리를 보여 준다)
-func throwing() -> bool:
-	return _pads["throw"].held and _pads["throw"].visible
+## 누르고 있는 퀵 버튼의 투척물 id (떨어질 자리를 보여 준다). 없으면 ""
+func throwing() -> String:
+	for i in _quick.size():
+		if _quick[i].get("throw", false) and _pads["quick%d" % (i + 1)].held:
+			return _quick[i].id
+	return ""
 
 
 func _target_at(p: Vector2) -> String:
@@ -461,9 +462,17 @@ func read_input() -> Dictionary:
 	var arrows := Vector2(
 		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
-	var thrown: bool = _pads["throw"].take_drop()
 	var aim := _aim_stick.value() if _aim_stick.active else arrows
-	if (thrown or throwing()) and _throw_aim.length() > THROW_AIM:
+	var quick := -1
+	var aiming_throw := throwing() != ""
+	for i in int(db.rules.quick_slots):  # 약은 누른 순간, 투척물은 뗀 순간
+		var edge: bool = _pads["quick%d" % (i + 1)].take_edge()
+		var drop: bool = _pads["quick%d" % (i + 1)].take_drop()
+		var is_throw: bool = i < _quick.size() and _quick[i].get("throw", false)
+		if (drop if is_throw else edge) or _key_edge(KEY_1 + i):
+			quick = i
+			aiming_throw = aiming_throw or (is_throw and drop)
+	if aiming_throw and _throw_aim.length() > THROW_AIM:
 		aim = _throw_aim
 	var input := {
 		"move": _stick.value() if _stick.active else keys,
@@ -472,15 +481,10 @@ func read_input() -> Dictionary:
 		"interact": _pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or _pads.swap.take_edge() or _key_edge(KEY_TAB),
 		"reload": _pads.reload.take_edge() or _key_edge(KEY_R),
-		"heal": _pads.heal.take_edge() or _key_edge(KEY_H),
 		"roll": _pads.roll.take_edge() or _key_edge(KEY_SHIFT),
-		"throw": thrown or _key_edge(KEY_G),
 		"cancel": _pads.cancel.take_edge() or _key_edge(KEY_X),
-		"quick": -1,
+		"quick": quick,
 	}
-	for i in int(db.rules.quick_slots):
-		if _pads["quick%d" % (i + 1)].take_edge() or _key_edge(KEY_1 + i):
-			input.quick = i
 	_swap_edge = false
 	return input
 
@@ -512,19 +516,16 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_pads.fire.text = "공격" if s.melee else "사격"
 	_pads.fire2.text = _pads.fire.text
 	_bag.text = "배낭 " + s.bag
-	_pads.heal.enabled = s.can_heal
-	_pads.heal.text = s.heal_label if s.can_heal else "치료"
 	_pads.interact.enabled = s.can_interact
 	_pads.interact.text = "상호작용" if s.interact_label == "" else s.interact_label
 	_pads.roll.enabled = s.can_roll
-	_pads["throw"].visible = s.throw_label != "" and not window_open
-	_pads["throw"].text = s.throw_label
+	_quick = s.quick
 	for i in s.quick.size():
 		var pad: Pad = _pads["quick%d" % (i + 1)]
 		pad.visible = not s.quick[i].is_empty() and not window_open
 		pad.enabled = s.quick[i].get("enabled", false)
 		pad.text = s.quick[i].get("label", "")
-	_pads.cancel.visible = (s.progress.get("cancel", false) or throwing()) and not window_open
+	_pads.cancel.visible = (s.progress.get("cancel", false) or throwing() != "") and not window_open
 	if s.armed and not _was_armed and vibration:
 		Input.vibrate_handheld(20)  # 사격 버튼을 누른 순간 짧게
 	_was_armed = s.armed
@@ -579,16 +580,16 @@ func show_ring(screen_pos, ratio: float) -> void:
 
 # ---------- 가방·전리품 창 ----------
 
-## 왼쪽에 가방(장비·퀵슬롯·배낭·주머니), 가운데에 고른 물건(총이면 모딩 판), 오른쪽에 전리품.
+## 왼쪽에 가방(장비·주머니·배낭), 가운데에 누른 물건의 상세(총이면 모딩 판), 오른쪽에 전리품.
 ## loot가 null이면 열린 상자가 없어 전리품은 안 뜬다. 열려 있으면 내용만 다시 그린다. note: 하지 못한 이유 한 줄
 func show_window(loadout: Dictionary, loot, note := "") -> void:
 	_shown = [loadout, loot]
 	_open_window()
 	var view := _root.get_viewport_rect().size
 	var m := Style.safe_margins(_root)
-	var bag_w := _panel_w(BAG_COLS)
+	var side_w := _panel_w(COLS)
 
-	var bag := _window_panel(Vector2(m.left, m.top), Vector2(bag_w, view.y - m.top - m.bottom))
+	var bag := _window_panel(Vector2(m.left, m.top), Vector2(side_w, view.y - m.top - m.bottom))
 	bag.add_theme_constant_override("separation", 6)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 16)
@@ -605,21 +606,31 @@ func show_window(loadout: Dictionary, loot, note := "") -> void:
 	close.custom_minimum_size = Vector2(96, 48)
 	close.pressed.connect(close_window)
 	head.add_child(close)
-	var eq := _cell_grid(bag, BAG_COLS)
+	var eq := _cell_grid(bag, COLS)
 	for slot in HideoutLogic.SLOT_NAMES:
-		_window_cell(eq, {"src": "slot", "slot": slot}, HideoutLogic.SLOT_NAMES[slot])
-	_side_row(bag, "quick", int(db.rules.quick_slots), "퀵슬롯")
+		if slot != "bag":
+			_window_cell(eq, {"src": "slot", "slot": slot}, HideoutLogic.SLOT_NAMES[slot])
+	# 배낭 칸 옆에 안전 주머니: 줄을 따로 두면 화면 높이를 넘는다
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	bag.add_child(row)
+	var bag_cell := _window_cell(row, {"src": "slot", "slot": "bag"}, HideoutLogic.SLOT_NAMES.bag)
+	bag_cell.size_flags_vertical = Control.SIZE_SHRINK_END
+	var pouch := VBoxContainer.new()
+	pouch.add_theme_constant_override("separation", 0)
+	row.add_child(pouch)
+	var pouch_cap := Loadout.capacity(loadout, db, "pouch")
+	pouch.add_child(Style.label("안전 주머니  %d/%d" % [loadout.pouch.size(), pouch_cap], 14, Style.DIM))
+	_window_grid(pouch, loadout.pouch.size(), pouch_cap, "pouch", COLS - 1)
 	var cap := Loadout.capacity(loadout, db, "backpack")
 	bag.add_child(Style.label("배낭  %d/%d" % [loadout.backpack.size(), cap], 14, Style.DIM))
-	_window_grid(bag, loadout.backpack.size(), cap, "backpack", BAG_COLS)
-	var pouch_cap := Loadout.capacity(loadout, db, "pouch")
-	_side_row(bag, "pouch", maxi(pouch_cap, loadout.pouch.size()), "안전 주머니  %d/%d" % [loadout.pouch.size(), pouch_cap])
+	_window_grid(bag, loadout.backpack.size(), cap, "backpack", COLS)
 
 	var free_end: float = view.x - m.right
 	if loot != null:
-		free_end -= _panel_w(LOOT_COLS) + 8.0
+		free_end -= side_w + 8.0
 		_loot_panel(loot, Vector2(free_end + 8.0, m.top))
-	_detail_panel(m.left + bag_w + 8.0, free_end, m.top, view.y - m.top - m.bottom)
+	_detail_panel(m.left + side_w + 8.0, free_end, m.top, view.y - m.top - m.bottom)
 
 
 ## 창에 그린 것을 Loadout.at으로 찾을 수 있는 한 묶음으로 (전리품은 loot)
@@ -628,9 +639,9 @@ func shown() -> Dictionary:
 
 
 func _loot_panel(loot: Array, at: Vector2) -> void:
-	var right := _window_panel(at, Vector2(_panel_w(LOOT_COLS), 0))
+	var right := _window_panel(at, Vector2(_panel_w(COLS), 0))
 	right.add_child(Style.label("전리품 (%d)" % loot.size(), 22))
-	_window_grid(right, loot.size(), ceili((loot.size() + 1) / float(LOOT_COLS)) * LOOT_COLS, "loot", LOOT_COLS)  # 빈 칸을 남겨 끌어 놓을 자리를 둔다
+	_window_grid(right, loot.size(), ceili((loot.size() + 1) / float(COLS)) * COLS, "loot", COLS)  # 빈 칸을 남겨 끌어 놓을 자리를 둔다
 	if not loot.is_empty():
 		var all := Button.new()
 		all.text = "모두 가져가기"
@@ -639,7 +650,7 @@ func _loot_panel(loot: Array, at: Vector2) -> void:
 		right.add_child(all)
 
 
-## 가운데 판: 고른 물건의 정보와 동작. 총이면 부착 칸·수치·맞는 부착물이 뜬다
+## 가운데 판: 누른 물건의 상세와 동작. 총이면 부착 칸과 수치가 뜨고, 부착 칸을 누르면 아래에 그 칸의 부착물 목록이 뜬다
 func _detail_panel(from: float, to: float, top: float, height: float) -> void:
 	var p := shown()
 	var stack = Loadout.at(p, sel)
@@ -657,11 +668,12 @@ func _detail_panel(from: float, to: float, top: float, height: float) -> void:
 		scroll.add_child(parts)
 		var panel := ModPanel.new()
 		var picked := _mod_slot if _mod_slot in db.items[stack.id].weapon.mod_slots else ""
-		panel.setup(p, db, sel, picked, parts)
+		panel.setup(p, db, sel, picked, parts if picked != "" else null)
 		panel.slot_picked.connect(func(s): _mod_slot = s; _pick(sel))
 		panel.action_picked.connect(gear_requested.emit)
 		v.add_child(panel)
-		v.add_child(Style.label(ModPanel.parts_title(picked), 14, Style.DIM))
+		if picked != "":
+			v.add_child(Style.label(ModPanel.parts_title(picked), 14, Style.DIM))
 		v.add_child(scroll)
 	else:
 		v.add_child(Style.label(db.items[stack.id].name, 22, Style.ACCENT))
@@ -771,54 +783,31 @@ func _cell_grid(parent: Control, cols: int) -> GridContainer:
 
 ## 물건 count칸 뒤로 capacity까지 빈 칸을 채운다
 func _window_grid(parent: Control, count: int, capacity: int, src: String, cols: int) -> void:
-	# shortcut: 스크롤 없이 칸을 그대로 펼친다 (터치 스크롤과 끌어 놓기가 겹치지 않게). 큰 배낭(4줄 넘게)이 생기면 페이지 넘김을 붙인다
+	# shortcut: 스크롤 없이 칸을 그대로 펼친다 (터치 스크롤과 끌어 놓기가 겹치지 않게). 25칸이 넘는 배낭이 생기면 페이지 넘김을 붙인다
 	var grid := _cell_grid(parent, cols)
 	for i in maxi(count, capacity):
 		_window_cell(grid, {"src": src, "index": mini(i, count)})  # 빈 칸에 놓으면 맨 뒤로
 
 
-## 한 줄짜리 칸(퀵슬롯, 주머니)과 오른쪽 설명
-func _side_row(parent: Control, src: String, count: int, text: String) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	parent.add_child(row)
-	var grid := _cell_grid(row, count)
-	for i in count:
-		_window_cell(grid, {"src": src, "index": i}, str(i + 1) if src == "quick" else "")
-	var l := Style.label(text, 14, Style.DIM)
-	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(l)
-
-
-## 누르면 고르기 (전리품은 바로 가져오기), 두 번 누르면 빠른 이동, 길게 누르면 고르기
-func _window_cell(parent: Control, at: Dictionary, hint := "") -> void:
+## 누르면 가운데에 상세 (다시 누르면 닫기), 두 번 누르면 빠른 이동
+func _window_cell(parent: Control, at: Dictionary, hint := "") -> DragCell:
 	var p := shown()
 	var c := DragCell.new()
 	c.hud = self
 	c.at = at
 	c.stack = Loadout.at(p, at)
 	parent.add_child(c)
-	c.setup(c.stack, db, c.stack != null and at == sel, hint)
-	if c.stack != null and int(c.stack.qty) == 0:  # 퀵슬롯에 등록했지만 들고 있지 않다
-		c.modulate.a = 0.45
-	# 의약품·투척물을 고른 채 퀵슬롯을 누르면 그 칸에 등록한다 (빈 칸도 눌리게)
-	var register := HideoutLogic.drop_action(sel, at, p, db) if at.src == "quick" else {}
-	c.disabled = c.disabled and register.is_empty()
+	c.setup(c.stack, db, c.stack != null and at == sel, hint, Loadout.quick(p, db))
 	c.long_pressed.connect(func(): _pick(at))
 	c.double_tapped.connect(func():
 		if at.src == "slot":
 			gear_requested.emit({"method": "unequip", "args": [at.slot, "backpack"]})
-		elif at.src != "quick":
+		else:
 			transfer_requested.emit(at.src, at.index))
 	c.pressed.connect(func():
-		if c.long_done:
-			return
-		if at.src == "loot":
-			transfer_requested.emit("loot", at.index)
-		elif not register.is_empty():
-			gear_requested.emit(register)
-		else:
+		if not c.long_done:
 			_pick({} if at == sel else at))
+	return c
 
 
 # ---------- 일시정지 ----------

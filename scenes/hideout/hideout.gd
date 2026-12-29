@@ -28,7 +28,7 @@ const SEP := 12       # 열 사이
 const PAD := 16       # 패널 안쪽 여백 (좌우 합)
 const SCROLL_W := 14  # 세로 스크롤 막대 자리
 const BAR_H := 76     # 아래 동작 바 높이
-const BAR_ACTIONS := 4  # 동작 바에 보이는 버튼 수. 나머지는 상세 창에 있다
+const BAR_ACTIONS := 5  # 동작 바에 보이는 버튼 수. 나머지는 상세 창에 있다
 
 var game: Node
 var db: Dictionary
@@ -219,7 +219,7 @@ func refresh() -> void:
 
 
 func _gear_page(profile: Dictionary) -> void:
-	# 왼쪽: 장착 + 퀵슬롯 + 안전 주머니 | 배낭
+	# 왼쪽: 장착 + 안전 주머니 | 배낭
 	var col_a := _column(3 * _step() - GAP + PAD + SCROLL_W)
 	var slots := _section(col_a, "장착")
 	slots.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
@@ -230,12 +230,6 @@ func _gear_page(profile: Dictionary) -> void:
 		grid.add_child(box)
 		_cell(box, profile.equipment[slot], {"src": "slot", "slot": slot})
 		box.add_child(Style.label(HideoutLogic.SLOT_NAMES.get(slot, slot), 13, Style.DIM))
-	var quick := _section(col_a, "퀵슬롯")
-	quick.get_parent().size_flags_vertical = SIZE_SHRINK_BEGIN
-	var quick_grid := _new_grid(quick, 3)
-	for i in int(db.rules.quick_slots):
-		var at := {"src": "quick", "index": i}
-		_cell(quick_grid, Loadout.at(profile, at), at, str(i + 1))
 	_grid(_scroll(_section(col_a, "안전 주머니")), profile.pouch, Loadout.capacity(profile, db, "pouch"), "pouch", 3)
 
 	var cap := Loadout.capacity(profile, db, "backpack")
@@ -594,15 +588,9 @@ func _new_grid(parent: Control, columns: int) -> GridContainer:
 func _cell(parent: Control, stack, cell_sel: Dictionary, hint := "") -> void:
 	var c := ItemCell.new()
 	parent.add_child(c)
-	c.setup(stack, db, not cell_sel.is_empty() and cell_sel == sel, hint)
-	# 의약품·투척물을 고른 채 퀵슬롯을 누르면 그 칸에 등록한다 (빈 칸도 눌리게)
-	var register := HideoutLogic.drop_action(sel, cell_sel, game.profile, db) if cell_sel.get("src") == "quick" else {}
-	c.disabled = c.disabled and register.is_empty()
+	c.setup(stack, db, not cell_sel.is_empty() and cell_sel == sel, hint, Loadout.quick(game.profile, db))
 	c.pressed.connect(func():
 		if c.long_done:  # 길게 누른 뒤 손을 뗀 것은 선택으로 치지 않는다
-			return
-		if not register.is_empty():
-			_run(register)
 			return
 		sel = {} if cell_sel == sel and page != "mod" else cell_sel
 		refresh())
@@ -665,7 +653,8 @@ func _quick(cell_sel: Dictionary) -> void:
 func _run(action: Dictionary) -> void:
 	var r: Dictionary = game.callv(action.method, action.args)
 	if r.ok:
-		sel = r.get("sel", {}) if page == "mod" else {}  # 모딩 화면은 만지던 총을 계속 고르고 있는다
+		if action.method != "set_quick":  # 지정은 물건을 옮기지 않으니 계속 고르고 있는다
+			sel = r.get("sel", {}) if page == "mod" else {}  # 모딩 화면은 만지던 총을 계속 고르고 있는다
 		refresh()
 	else:
 		toast(r.reason)

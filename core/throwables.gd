@@ -7,32 +7,20 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Inventory = preload("res://core/inventory.gd")
 
 
-## 투척 버튼이 던질 물건(배낭·주머니 앞쪽부터)과 떨어질 자리: 바라보는 쪽으로 정해진 거리, 벽 앞에서 멈춘다.
-## 없으면 빈 사전. {id, pos, dist, radius}
-static func spot(sim) -> Dictionary:
-	var id := _next(sim)
-	if id == "":
-		return {}
+## 투척물 id가 떨어질 자리: 바라보는 쪽으로 정해진 거리, 벽 앞에서 멈춘다. {pos, dist, radius}
+static func spot(sim, id: String) -> Dictionary:
 	var far := float(sim.rules.player.throw_range)
 	var d := Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, sim.player.facing, far)
 	d = far if d >= far else maxf(0.0, d - 0.3)
-	return {"id": id, "pos": sim.player.pos + sim.player.facing * d, "dist": d, "radius": float(sim.db.items[id]["throw"].radius)}
+	return {"pos": sim.player.pos + sim.player.facing * d, "dist": d, "radius": float(sim.db.items[id]["throw"].radius)}
 
 
-## 투척 버튼 글자: 던질 물건과 개수. 없으면 "" (버튼을 숨긴다)
-static func label(sim) -> String:
-	var id := _next(sim)
-	return "" if id == "" else "%s %d" % [sim.db.items[id].short, Inventory.count(sim.loadout.backpack + sim.loadout.pouch, id)]
-
-
-static func launch(sim) -> void:
-	var s := spot(sim)
-	if s.is_empty():
-		return
-	sim._remove_carried(s.id, 1)
+static func launch(sim, id: String) -> void:
+	var s := spot(sim, id)
+	sim._remove_carried(id, 1)
 	sim.player.search = -1
-	var d: Dictionary = sim.db.items[s.id]["throw"]
-	sim.throws.append({"id": s.id, "pos": sim.player.pos, "dir": sim.player.facing, "left": s.dist, "dist": s.dist,
+	var d: Dictionary = sim.db.items[id]["throw"]
+	sim.throws.append({"id": id, "pos": sim.player.pos, "dir": sim.player.facing, "left": s.dist, "dist": s.dist,
 		"t": float(d.fuse_sec), "beeps": int(d.get("sec", 0))})
 	sim.events.append({"type": "throw"})
 
@@ -95,13 +83,3 @@ static func _blast(sim, at: Vector2, pos: Vector2, d: Dictionary) -> Dictionary:
 	var w := d.duplicate()
 	w.damage = float(d.damage) * lerpf(1.0, 0.3, ratio)
 	return w
-
-
-## 던질 물건의 id. 없으면 ""
-static func _next(sim) -> String:
-	if sim._ammo_count(sim.player.throw_id) > 0:  # 퀵슬롯에서 고른 것부터
-		return sim.player.throw_id
-	for s in sim.loadout.backpack + sim.loadout.pouch:
-		if sim.db.items[s.id].has("throw"):
-			return s.id
-	return ""

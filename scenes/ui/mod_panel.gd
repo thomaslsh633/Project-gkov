@@ -11,7 +11,7 @@ const Loadout = preload("res://core/loadout.gd")
 const ART := "res://art/guns/%s.png"  # 총 그림: 아이템 id로 넣으면 나온다. 없으면 빈 자리로 둔다
 
 
-## gun: 총의 자리 (Loadout.at). mod_slot: 고른 부착 칸. parts: 부착물 목록을 넣을 상자
+## gun: 총의 자리 (Loadout.at). mod_slot: 고른 부착 칸. parts: 부착물 목록을 넣을 상자 (null이면 목록 없음)
 func setup(profile: Dictionary, db: Dictionary, gun: Dictionary, mod_slot: String, parts: Control) -> void:
 	var stack: Dictionary = Loadout.at(profile, gun)
 	var def: Dictionary = db.items[stack.id]
@@ -30,7 +30,9 @@ func setup(profile: Dictionary, db: Dictionary, gun: Dictionary, mod_slot: Strin
 	var head := VBoxContainer.new()
 	frame.add_child(head)
 	head.add_child(Style.label(def.name, 22, Style.ACCENT))
-	head.add_child(Style.label(HideoutLogic.gun_summary(stack, db), 14, Style.DIM))
+	var summary := Style.label(HideoutLogic.gun_summary(stack, db), 14, Style.DIM)
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	head.add_child(summary)
 
 	var slots := _grid(3)
 	for s in def.weapon.mod_slots:
@@ -55,6 +57,8 @@ func setup(profile: Dictionary, db: Dictionary, gun: Dictionary, mod_slot: Strin
 		line.add_child(name)
 		line.add_child(Style.label(row[1], 14, Style.ACCENT if row[2] else Style.DIM))
 
+	if parts == null:
+		return
 	var list := HideoutLogic.mod_parts(profile, db, gun, mod_slot)
 	for a in list:
 		var b := Button.new()

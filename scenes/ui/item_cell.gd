@@ -1,4 +1,4 @@
-## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대, 희귀도 점(오른쪽 위, 흔함은 없음). 빈 칸도 같은 크기로 그린다.
+## 아이템 한 칸: 짧은 이름, 수량, 내구도 막대, 희귀도 점(오른쪽 위, 흔함은 없음), 지정한 퀵슬롯 번호. 빈 칸도 같은 크기로 그린다.
 ## 누르기(pressed) 외에 두 번 누르기(double_tapped)와 길게 누르기(long_pressed)를 알린다.
 extends Button
 
@@ -64,8 +64,8 @@ func _draw() -> void:
 		draw_rect(Rect2(Style.CELL_SIZE - 9, 6 + i * 7, 4, 4), Color(1, 1, 1, 0.45 + 0.13 * _dots))
 
 
-## stack이 null이면 빈 칸. hint는 빈 슬롯에 흐리게 보일 글자(예: "주무기").
-func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
+## stack이 null이면 빈 칸. hint는 빈 슬롯에 흐리게 보일 글자(예: "주무기"). quick은 Loadout.quick
+func setup(stack, db: Dictionary, selected: bool, hint := "", quick := []) -> void:
 	set_process(false)
 	custom_minimum_size = Vector2(Style.CELL_SIZE, Style.CELL_SIZE)
 	toggle_mode = true
@@ -92,6 +92,8 @@ func setup(stack, db: Dictionary, selected: bool, hint := "") -> void:
 		_corner(str(stack.qty), 13, Style.ACCENT, PRESET_BOTTOM_RIGHT)
 	if not stack.get("mods", {}).is_empty():
 		_corner("+%d" % stack.mods.size(), 12, Style.DIM, PRESET_BOTTOM_LEFT)  # 부착물 수
+	if stack.id in quick:
+		_corner("퀵%d" % (quick.find(stack.id) + 1), 12, Style.DIM, PRESET_BOTTOM_LEFT)
 	if stack.has("dur") and Inventory.max_durability(def) > 0.0:
 		var ratio := clampf(float(stack.dur) / Inventory.max_durability(def), 0.0, 1.0)
 		var bar := ColorRect.new()

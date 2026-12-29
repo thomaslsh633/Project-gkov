@@ -49,8 +49,6 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	var stack = Loadout.at(profile, sel)
 	if stack == null:
 		return out
-	if src == "quick":
-		return [_act("퀵슬롯 비우기", "set_quick", [sel.index, ""])]
 	if page == "raid":
 		if src == "slot":
 			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
@@ -90,7 +88,7 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	return out
 
 
-## 컨테이너에 있는 물건을 쓰는 동작: 부착, 장착, 퀵슬롯 등록 (거점과 레이드 공통)
+## 컨테이너에 있는 물건을 쓰는 동작: 부착, 장착, 퀵슬롯 지정 (거점과 레이드 공통)
 static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary, db: Dictionary) -> Array:
 	var out := []
 	for slot in ["primary", "secondary"]:
@@ -102,24 +100,20 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [sel.src, sel.index, slot]))
 	if db.items[stack.id].category in Loadout.QUICK_CATEGORIES:
 		var list := Loadout.quick(profile, db)
-		if stack.id in list:
-			out.append(_act("퀵슬롯 해제", "set_quick", [list.find(stack.id), ""]))
-		elif "" in list:
-			out.append(_act("퀵슬롯 등록", "set_quick", [list.find(""), stack.id]))
+		for i in list.size():
+			var mine: bool = list[i] == stack.id
+			var label: String = " 해제" if mine else "" if list[i] == "" else " · " + db.items[list[i]].short
+			out.append(_act("퀵 %d%s" % [i + 1, label], "set_quick", [i, "" if mine else stack.id]))
 	return out
 
 
-## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸·퀵슬롯이 낀 경우만 (칸끼리 옮기기는 RaidSim.move). 할 게 없으면 {}
+## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸이 낀 경우만 (칸끼리 옮기기는 RaidSim.move). 할 게 없으면 {}
 static func drop_action(from: Dictionary, to: Dictionary, profile: Dictionary, db: Dictionary) -> Dictionary:
 	var stack = Loadout.at(profile, from)
 	if stack == null or from == to:
 		return {}
-	if to.src == "quick":
-		return _act("퀵슬롯 등록", "set_quick", [to.index, stack.id]) if db.items[stack.id].category in Loadout.QUICK_CATEGORIES else {}
-	if from.src == "quick" or (from.src == "slot" and to.src == "slot"):
-		return {}
 	if from.src == "slot":
-		return _act("해제", "unequip", [from.slot, to.src])
+		return {} if to.src == "slot" else _act("해제", "unequip", [from.slot, to.src])
 	if to.src != "slot":
 		return {}
 	return _act("부착", "attach", [from.src, from.index, to]) if db.items[stack.id].has("mod") else _act("장착", "equip", [from.src, from.index, to.slot])
@@ -299,7 +293,7 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		lines.append({"frag": "범위 %.1fm · 피해 최대 %d · %.1f초 뒤 폭발" % [float(t.radius), int(t.get("damage", 0)), float(t.fuse_sec)],
 			"smoke": "범위 %.1fm · %d초 동안 시야를 가림" % [float(t.radius), int(t.get("sec", 0))],
 			"lure": "%d초 동안 소리로 적을 끌어들임" % int(t.get("sec", 0))}[t.kind])
-		lines.append("거리 %dm · 투척 버튼으로 던짐" % int(db.rules.player.throw_range))
+		lines.append("거리 %dm" % int(db.rules.player.throw_range))
 	if d.category == "key":
 		for id in db.maps:
 			if db.maps[id].get("vault", {}).get("key") == stack.id:
@@ -324,6 +318,10 @@ static func deploy_warnings(profile: Dictionary, db: Dictionary) -> PackedString
 			w.append("%s 탄약 없음 (%s)" % [def.name, Combat.caliber(db.items, def.weapon)])
 	if profile.equipment.get("bag") == null:
 		w.append("배낭 없음")
+	var usable := carried.filter(func(st): return db.items[st.id].category in Loadout.QUICK_CATEGORIES)
+	var quick := Loadout.quick(profile, db)
+	if not usable.is_empty() and not usable.any(func(st): return st.id in quick):
+		w.append("퀵슬롯 비어 있음")
 	if Loadout.overweight(profile, db):
 		w.append("과적")
 	return w
