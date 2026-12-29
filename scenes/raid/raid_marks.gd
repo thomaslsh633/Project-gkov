@@ -11,26 +11,33 @@ class AimView extends Control:
 	const TICK := 10.0
 	const TICK_PX := 300.0  # 총의 사거리 끝은 화면 밖일 수 있어 눈금은 이 거리 안에 그린다
 	var origin := Vector2.ZERO
-	var left := Vector2.ZERO
-	var right := Vector2.ZERO
+	var fan := PackedVector2Array()  # 바깥 테두리. 벽을 따라 꺾인다
 	var end := Vector2.ZERO
 	var on_enemy := false
 	var laser := false  # 레이저 부착물: 가운데 사격선을 늘 그린다
 
 	func _draw() -> void:
+		if fan.is_empty():
+			return
 		var edge := Color(1, 1, 1, 0.3 if on_enemy else 0.18)
 		if laser:
 			draw_line(origin, end, Color(1, 1, 1, 0.35), 1.5, true)
 			draw_circle(end, 3.5, Color(1, 1, 1, 0.8))
-		if left.distance_to(right) < LINE_PX:
+		if absf(origin.direction_to(fan[0]).angle_to(origin.direction_to(fan[-1]))) * origin.distance_to(end) < LINE_PX:
 			draw_line(origin, end, edge, 2.0, true)
 		else:
-			draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.05 if on_enemy else 0.03))
-			draw_polyline(PackedVector2Array([origin, left, right, origin]), edge, 1.5, true)
-		var far := minf(TICK_PX, origin.distance_to(end))
+			var pts := PackedVector2Array([origin]) + fan
+			var tris := PackedInt32Array()  # 벽에 붙어 점이 겹쳐도 실패하지 않게 삼각형을 직접 나눈다
+			for i in range(1, fan.size()):
+				tris.append_array([0, i, i + 1])
+			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), tris, pts, [Color(1, 1, 1, 0.05 if on_enemy else 0.03)])
+			pts.append(origin)
+			draw_polyline(pts, edge, 1.5, true)
 		for i in 4:
-			var d := origin.direction_to(left.lerp(right, i / 3.0))
-			draw_line(origin + d * (far - TICK), origin + d * far, Color(1, 1, 1, 0.45), 2.5, true)
+			var at := fan[i * (fan.size() - 1) / 3]
+			var d := origin.direction_to(at)
+			var far := minf(TICK_PX, origin.distance_to(at))
+			draw_line(origin + d * maxf(0.0, far - TICK), origin + d * far, Color(1, 1, 1, 0.45), 2.5, true)
 
 
 ## 상호작용 표시: 대상 한가운데 작은 흰 원. 수색이 진행되면 차오르고 끝나면 꽉 찬 원

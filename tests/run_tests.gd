@@ -99,6 +99,7 @@ func _initialize() -> void:
 		_test_sound_dir_031()
 		_test_sprint_hud_032()
 		_test_hud_parts_034()
+		_test_aim_fan_035()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -615,7 +616,7 @@ func _room_layout(w: int, h: int) -> Dictionary:
 
 func test_grid() -> void:
 	var L := _room_layout(16, 16)
-	check(is_equal_approx(Grid.ray(L.walls, L.size, Vector2(2.5, 2.5), Vector2.RIGHT, 50.0), 12.5), "광선은 벽 면까지")
+	check(absf(Grid.ray(L.walls, L.size, Vector2(2.5, 2.5), Vector2.RIGHT, 50.0) - 12.5) < 0.01, "광선은 벽 면까지")
 	check(is_equal_approx(Grid.ray(L.walls, L.size, Vector2(2.5, 2.5), Vector2.RIGHT, 5.0), 5.0), "사거리 안에 벽 없으면 사거리")
 	var p := Grid.move_box(L.walls, L.size, Vector2(14.5, 5.5), Vector2(0.9, 0.0), 0.3)
 	check(is_equal_approx(p.x, 15.0 - 0.3 - 0.001) and is_equal_approx(p.y, 5.5), "벽 앞에서 멈춤")
@@ -744,7 +745,7 @@ func test_raid_sim() -> void:
 	aimer.player.facing = Vector2.RIGHT
 	var a1: Dictionary = Gunplay.aim(aimer)
 	check(a1.enemy == 0 and a1.pos.distance_to(aimer.enemies[0].pos) < 0.5, "조준점이 적 위")
-	check(a1.left.distance_to(aimer.player.pos) <= a1.pos.distance_to(aimer.player.pos) + 0.01, "사격각은 맞는 적에서 끝남")
+	check(a1.fan[0].distance_to(aimer.player.pos) <= a1.pos.distance_to(aimer.player.pos) + 0.01, "사격각은 맞는 적에서 끝남")
 	aimer.player.facing = Vector2.DOWN
 	var a2: Dictionary = Gunplay.aim(aimer)
 	check(a2.enemy == -1 and absf(a2.pos.y - 15.0) < 0.05, "조준점이 벽에 닿는 곳")
@@ -882,7 +883,7 @@ func _test_controls() -> void:
 	_run(sp, 0.3, {"move": Vector2.DOWN, "aim": aim_only})
 	check(narrow < wide and Gunplay.aim(sp).spread_deg > narrow, "멈춰 겨누면 탄퍼짐 감소, 움직이면 증가")
 	var a: Dictionary = Gunplay.aim(sp)
-	check(a.left.distance_to(a.right) > 0.1 and a.aiming, "탄퍼짐 양쪽 경계선")
+	check(a.fan[0].distance_to(a.fan[-1]) > 0.1 and a.aiming, "탄퍼짐 양쪽 경계선")
 
 	# 걷기는 느리고 조용하다, 달리면 발소리를 듣고 온다
 	var LE := _room_layout(24, 24)
@@ -2333,9 +2334,9 @@ func _test_doors_023() -> void:
 	check(leaf.sign != null and leaf.sign.visible, "잠긴 문에는 이름표")
 	sim.loadout.pouch = [Inventory.new_stack(db.items, "key_office", 1)]
 	Interact.use_door(sim, 0)
-	blocks.update(RaidBlocks.SWING_SEC / 2.0, Vector2(12, 10), 1, {})
+	blocks.update(RaidBlocks.SWING_SEC / 2.0, Vector2(12, 10), 1, 28.0, {})
 	check(leaf.swing > 0.3 and leaf.swing < 0.7 and not leaf.sign.visible, "문짝은 서서히 열림")
-	blocks.update(1.0, Vector2(12, 10), 1, {})
+	blocks.update(1.0, Vector2(12, 10), 1, 28.0, {})
 	box = shape.call()
 	check(leaf.swing == 1.0 and absf(box.position.x - 12.0 - Grid.HALF) < 0.01 and box.end.x < 12.3 and absf(box.position.z - 11.0) < 0.01, "열린 문짝은 반 바퀴 돌아 문 옆의 벽에 붙음")
 	blocks.free()
@@ -2689,11 +2690,11 @@ func _test_under_024() -> void:
 	EnemyAI.hear(sim, sim.player.pos)
 	check(foe.state == "search", "지하끼리는 들림")
 	for i in 20:
-		blocks.update(0.05, sim.flat(sim.player.pos), -1, {})
+		blocks.update(0.05, sim.flat(sim.player.pos), -1, 28.0, {})
 	check(not blocks._outdoor.visible and blocks._under.visible and blocks._houses.all(func(h): return not h.layers.any(func(l): return l.visible)), "지하에서는 땅 위의 것이 모두 사라짐")
 	check(not blocks.roofed(Vector2(sim.layout.buildings[0].rect.get_center())), "지하에서는 지붕을 따지지 않음")
 	for i in 20:
-		blocks.update(0.05, Vector2(1, 1), 0, {})
+		blocks.update(0.05, Vector2(1, 1), 0, 28.0, {})
 	check(blocks._outdoor.visible and not blocks._under.visible, "계단에서 멀어지면 지하는 그리지 않음")
 	blocks.free()
 
@@ -2877,19 +2878,19 @@ func _test_lift_026() -> void:
 	var car: MultiMeshInstance3D = blocks._cars[0][1]
 	var leaf: Dictionary = blocks._leaves.filter(func(o): return o.door == l.doors[2])[0]
 	sim.enemies = []
-	blocks.update(1.0, at.call(), 1, {}, -1)
+	blocks.update(1.0, at.call(), 1, 28.0, {}, -1)
 	check(car.visible and car.multimesh.visible_instance_count == 1 and is_equal_approx(car.position.y, RaidBlocks.STORY), "서 있을 때는 그 층에 바닥만")
 	check(_bounds(blocks._leaf(leaf.door, 0.0)[0]).get_center().x > 22.4 and _bounds(blocks._leaf(leaf.door, 1.0)[0]).end.x < 22.0, "문짝은 옆의 벽 속으로 미끄러짐")
-	blocks.update(1.0, at.call(), 0, {}, -1)
+	blocks.update(1.0, at.call(), 0, 28.0, {}, -1)
 	check(not car.visible, "아래층에서는 위에 있는 칸을 그리지 않음")
 	Lift.go(sim, l, 0)
 	_run(sim, float(rule.door_sec) + 0.75)
-	blocks.update(1.0, at.call(), 1, {}, Lift.riding(sim))
+	blocks.update(1.0, at.call(), 1, 28.0, {}, Lift.riding(sim))
 	check(Lift.riding(sim) == 0 and car.visible and car.multimesh.visible_instance_count == -1 and not blocks._outdoor.visible \
 			and blocks._houses.all(func(h): return h.layers.all(func(n): return not n.visible) and h.signs.all(func(row): return row.all(func(n): return not n.visible))), "이동 중에는 엘리베이터 칸만 남음")
 	check(absf(blocks.height(sim.player.pos) - l.y * RaidBlocks.STORY) < 0.001 and l.y > 0.3 and l.y < 0.7, "나도 칸과 같은 높이로 움직임")
 	_run(sim, 1.0)
-	blocks.update(1.0, at.call(), 0, {}, Lift.riding(sim))
+	blocks.update(1.0, at.call(), 0, 28.0, {}, Lift.riding(sim))
 	check(l.at == 0 and Lift.riding(sim) == -1 and blocks._outdoor.visible and blocks._houses[0].layers[0].visible and not blocks._houses[0].layers[1].visible, "도착하면 새 층이 나타남")
 	blocks.free()
 	var bad: Dictionary = db.duplicate(true)
@@ -3531,6 +3532,46 @@ func _test_sprint_hud_032() -> void:
 
 
 ## 거점의 모딩 화면: 장비 탭의 버튼 → 전체 화면 → 칸 고르기 → 달기·떼기 → 뒤로
+## 사격각: 지도 끝에 닿은 점이 반대편으로 옮겨지지 않고, 벽 모서리를 따라 꺾이고, 어느 방향이든 바닥 높이에 휘지 않는다
+func _test_aim_fan_035() -> void:
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, RangeLayout.build(db.range))
+	var sim = raid.sim
+	sim.player.pos = Vector2(10.1, 6.6)
+	for e in sim.enemies:
+		e.hp = 0.0
+	var inside := true
+	var straight := true
+	for i in 720:
+		sim.player.facing = Vector2.from_angle(-PI + i * TAU / 720.0)
+		var a := Gunplay.aim(sim)
+		for p in a.fan:
+			inside = inside and p.x > 0.0 and p.y > 0.0 and p.x < sim.layout.size.x and p.y < sim.layout.size.y
+			var w: Vector3 = raid._at(p)
+			inside = inside and Vector2(w.x, w.z).distance_to(p) < 0.01 and absf(w.y) < 0.01
+	check(inside, "한 바퀴 돌려도 끝점이 모두 지도 안, 제자리에 그려짐")
+	raid._process(0.1)
+	var fog: ShaderMaterial = raid._ground_fog.material_override
+	check(["mask", "origin", "span", "darkness"].all(func(k): return raid._blocks.mat.get_shader_parameter(k) == fog.get_shader_parameter(k)) and fog.get_shader_parameter("mask") != null, "벽에 드리우는 시야 그림자는 바닥의 것과 같음")
+	raid.free()
+
+	var L := _room_layout(40, 40)
+	for y in range(10, 20):
+		L.walls[y * 40 + 22] = Grid.WALL  # 오른쪽 앞의 벽: 왼쪽은 트여 있다
+	L.spawn = Vector2i(20, 25)
+	var aimer := RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	aimer.player.facing = Vector2(0.22, -1.0).normalized()
+	aimer.player.moving = true
+	var fan: PackedVector2Array = Gunplay.aim(aimer).fan
+	check(fan.size() % 3 == 1, "눈금 4개가 테두리의 점에 놓임")
+	for i in fan.size():
+		var d: Vector2 = fan[i] - aimer.player.pos
+		var far := Grid.ray(L.walls, L.size, aimer.player.pos, d.normalized(), 60.0, Grid.OVER_COVER)
+		straight = straight and d.length() <= far + 0.01
+	check(straight and absf(fan[0].distance_to(aimer.player.pos) - fan[-1].distance_to(aimer.player.pos)) > 1.0, "테두리가 벽을 넘지 않고 모서리에서 꺾임: %s" % [fan])
+
+
 ## HUD의 부품(조작부·창·일시정지 메뉴)이 서로 이어져 있는지. 사격장이면 메뉴가 다르다
 func _test_hud_parts_034() -> void:
 	for practice in [false, true]:
@@ -3866,22 +3907,24 @@ func _test_buildings() -> void:
 	_run(sim, 4.0)
 	check(sim.floor_of(sim.enemies[0].pos) == 1 and sim.enemies[0].state == "attack", "쫓던 적이 계단으로 따라옴")
 
-	# 화면: 멀면 지붕이 덮고, 가까우면 위층과 지붕이 걷히고, 오를 때마다 그 층이 켜진다
+	# 화면: 시야 거리 밖이면 지붕이 덮고, 안이면 위층과 지붕이 통째로 걷히고, 오를 때마다 그 층이 켜진다
 	var blocks := RaidBlocks.new()
 	blocks.setup(sim.layout)
 	var h: Dictionary = blocks._houses[0]
 	var shown := func(): return h.layers.map(func(l): return l.visible)
-	blocks.update(1.0, Vector2(20, 20), 0, {})
-	check(shown.call() == [true, true, true, true] and blocks.roofed(Vector2(10, 10)), "멀리서는 지붕이 안을 가림")
-	blocks.update(0.1, Vector2(10, 15.5), 0, {})
+	blocks.update(1.0, Vector2(20, 20), 0, 5.0, {})
+	check(shown.call() == [true, true, true, true] and blocks.roofed(Vector2(10, 10)), "시야 거리 밖에서는 지붕이 안을 가림")
+	blocks.update(0.1, Vector2(20, 20), 0, 8.0, {})
 	check(h.fades[3] > 0.0 and h.fades[3] < 1.0, "지붕은 서서히 걷힘")
-	blocks.update(1.0, Vector2(10, 15.5), 0, {})
-	check(shown.call() == [true, false, false, false] and not blocks.roofed(Vector2(10, 10)), "가까이 가면 위층과 지붕이 걷혀 1층 내부가 보임")
-	blocks.update(1.0, Vector2(10, 10), 1, {})
+	blocks.update(1.0, Vector2(20, 20), 0, 8.0, {})
+	check(shown.call() == [true, false, false, false] and not blocks.roofed(Vector2(10, 10)) and not h.signs[0][0].visible, "시야 거리 안의 건물은 떨어져 있어도 1층 천장이 모두 걷힘 (이름표는 가까이에서만)")
+	blocks.update(1.0, Vector2(10, 15.5), 0, 8.0, {})
+	check(h.signs[0][0].visible, "다가가면 이름표가 보임")
+	blocks.update(1.0, Vector2(10, 10), 1, 8.0, {})
 	check(shown.call() == [true, true, false, false] and h.signs[1].size() == 2 and h.signs[1][0].visible and not h.signs[0][0].visible, "2층에 오르면 2층이 켜짐 (이름표도 2층 것만)")
-	blocks.update(1.0, Vector2(10, 10), 2, {})
+	blocks.update(1.0, Vector2(10, 10), 2, 8.0, {})
 	check(shown.call() == [true, true, true, false], "3층에 오르면 3층이 켜짐")
-	blocks.update(1.0, Vector2(10, 15.5), 1, {})
+	blocks.update(1.0, Vector2(10, 15.5), 1, 8.0, {})
 	check(shown.call() == [true, true, true, true], "다른 건물 2층에서 옆 건물은 덮인 그대로")
 	var half := RaidBlocks.STORY / 2.0
 	var smooth := true
@@ -3894,8 +3937,8 @@ func _test_buildings() -> void:
 	var show := {}
 	for i in 30:
 		show["o%d" % i] = Vector4(i, 1, 1, 1.5)
-	blocks.update(1.0, Vector2(10, 10), 0, show)
-	check(blocks._mat.get_shader_parameter("hole_count") == RaidBlocks.MAX_HOLES and blocks._holes.o0.w == 1.5, "컷어웨이 구멍은 16개까지")
-	blocks.update(1.0, Vector2(10, 10), 0, {})
-	check(blocks._holes.is_empty() and blocks._mat.get_shader_parameter("hole_count") == 0, "대상이 없어지면 구멍도 닫힘")
+	blocks.update(1.0, Vector2(10, 10), 0, 28.0, show)
+	check(blocks.mat.get_shader_parameter("hole_count") == RaidBlocks.MAX_HOLES and blocks._holes.o0.w == 1.5, "컷어웨이 구멍은 16개까지")
+	blocks.update(1.0, Vector2(10, 10), 0, 28.0, {})
+	check(blocks._holes.is_empty() and blocks.mat.get_shader_parameter("hole_count") == 0, "대상이 없어지면 구멍도 닫힘")
 	blocks.free()

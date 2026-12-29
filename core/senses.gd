@@ -13,7 +13,7 @@ const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알�
 static func can_see(sim, pos: Vector2) -> bool:
 	var to: Vector2 = pos - sim.player.pos
 	var d: float = to.length()
-	if d > _vision_range(sim):
+	if d > vision_range(sim):
 		return false
 	if d > float(sim.rules.vision.near_radius) and absf(sim.player.facing.angle_to(to)) > _vision_half(sim):
 		return false
@@ -21,7 +21,7 @@ static func can_see(sim, pos: Vector2) -> bool:
 
 
 ## 시야 거리. 밤·안개에는 짧고, 어두울 때 손전등이 달린 총을 들면 다시 길어진다
-static func _vision_range(sim) -> float:
+static func vision_range(sim) -> float:
 	return float(sim.rules.vision.range) * maxf(float(sim.cond.get("vision", 1.0)), Gunplay.handling(sim, "light", 0.0) if lit(sim) else 0.0)
 
 
@@ -71,7 +71,7 @@ static func vision_polygon(sim, rays := 360) -> PackedVector2Array:
 	var size: Vector2i = sim.layout.size
 	var at: Vector2 = sim.player.pos
 	var near := float(sim.rules.vision.near_radius)
-	var far := _vision_range(sim)
+	var far := vision_range(sim)
 	var half := _vision_half(sim)
 	var base: float = sim.player.facing.angle()
 	var angles := []

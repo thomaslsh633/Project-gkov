@@ -1,4 +1,4 @@
-## 레이드의 땅·벽·엄폐물·건물·지하 시설. 지붕 투명화(가까이 가면 지붕과 위층이 사라짐), 벽 컷어웨이, 층 전환을 맡는다.
+## 레이드의 땅·벽·엄폐물·건물·지하 시설. 지붕 투명화(시야 거리 안의 건물은 지붕과 위층이 사라짐), 벽 컷어웨이, 층 전환을 맡는다.
 ## 지도(layout)와 플레이어가 있는 자리만 읽는다. 층마다 노드 하나(블록 묶음, 그리기 1번)라 나중에 3D 모델로 바꿀 때는 _layer만 고치면 된다.
 extends Node3D
 
@@ -9,7 +9,7 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const WALL_HEIGHT := 2.0     # 야외의 담
 const COVER_HEIGHT := 1.0    # 낮은 엄폐물·난간: 총구 높이보다 낮게
 const STORY := 2.4           # 건물 한 층의 높이
-const ROOF_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 지붕이 걷힌다 (높은 건물은 가리는 만큼 더 멀리서부터)
+const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
 const FADE_SEC := 0.25
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
@@ -28,11 +28,11 @@ const ROOF := Color(0.5, 0.5, 0.5)
 const DOOR := Color(0.85, 0.85, 0.85)  # 벽보다 밝게: 닫힌 문이 뚫린 자리로 보이지 않게
 const GLASS := Color(0.85, 0.85, 0.85, 0.35)
 
-var _mat := ShaderMaterial.new()
+var mat := ShaderMaterial.new()  # 시야 그림자의 값은 raid.gd가 넣어 준다 (바닥의 안개 판과 같은 것)
 var _layout: Dictionary
 var _rows: int
 var _over: PackedByteArray    # 문·창·출입구 윗선보다 위의 벽: 뚫린 자리 없이 이어진다
-var _houses: Array = []      # {rect, near, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open}
+var _houses: Array = []      # {rect, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open}
 var _wells: Array = []       # 계단실 [평면 Rect2, 맨 아래층, 맨 위층]
 var _cars: Array = []        # 엘리베이터 칸 [RaidSim.lifts의 항목, 블록 묶음]. 첫 블록은 바닥, 나머지(벽과 닫힌 문)는 나를 태우고 움직일 때만 그린다
 var _outdoor: Node3D         # 땅과 야외
@@ -51,7 +51,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 		doors = doors + l.doors
 	_layout = layout
 	_rows = layout.get("rows", layout.size.y)
-	_mat.shader = preload("res://scenes/raid/cutaway.gdshader")
+	mat.shader = preload("res://scenes/raid/cutaway.gdshader")
 	var under: Dictionary = layout.get("under", {})
 	if not under.is_empty():
 		_under_row = layout.size.y - _rows
@@ -82,7 +82,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 		for p in b.stairs:
 			_wells.append([Rect2(p, MapGen.WELL), _lowest(b), b.floors - 1])
 		layers.append(_layer([_box(Rect2(b.rect).grow(Grid.HALF), b.floors * STORY, b.floors * STORY + 0.15, ROOF)]))
-		_houses.append({"rect": Rect2(b.rect), "near": maxf(ROOF_NEAR, b.floors * STORY / 2.0 + 0.5), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false})
+		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false})
 		for y in range(b.rect.position.y, b.rect.end.y + 1):
 			for x in range(b.rect.position.x, b.rect.end.x + 1):
 				rest[y * layout.size.x + x] = 0
@@ -112,9 +112,10 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 
 
 ## at: 플레이어의 평면 위치, story: 플레이어의 층 (-1 = 지하: 땅 위의 것은 모두 걷힌다)
+## sight: 시야 거리(m). 이 안의 건물은 보이든 안 보이든 천장이 걷혀 구조가 드러난다. 안 보이는 곳은 시야 그림자가 덮는다
 ## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
 ## show: 벽에 가려지면 안 되는 것들. 이름 -> 발밑에서 1m 위의 위치와 구멍 반지름(w). shortcut: 앞에서부터 16개까지만, 한 화면에 더 많아지면 셰이더 배열을 늘린다
-func update(dt: float, at: Vector2, story: int, show: Dictionary, ride := -1) -> void:
+func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1) -> void:
 	for i in _cars.size():
 		var l: Dictionary = _cars[i][0]
 		_cars[i][1].position.y = l.y * STORY
@@ -124,16 +125,16 @@ func update(dt: float, at: Vector2, story: int, show: Dictionary, ride := -1) ->
 	_outdoor.visible = _ground_fade < 1.0
 	_outdoor.set_instance_shader_parameter("fade", _ground_fade)
 	for h in _houses:
-		h.open = story < 0 or h.rect.has_point(at) or (story == 0 and h.rect.grow(h.near).has_point(at))
+		h.open = story < 0 or h.rect.has_point(at) or (story == 0 and h.rect.grow(sight).has_point(at))  # 위층에서는 바깥이 보이지 않으니 옆 건물은 덮인 그대로
 		for f in h.layers.size():
 			h.fades[f] = move_toward(h.fades[f], 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
 			h.layers[f].visible = h.fades[f] < 1.0
 			h.layers[f].set_instance_shader_parameter("fade", h.fades[f])
 		for f in h.signs.size():
 			for s in h.signs[f]:
-				s.visible = h.open and f == story and ride < 0
+				s.visible = h.rect.grow(SIGN_NEAR).has_point(at) and f == story and ride < 0
 	if _under:
-		_under.visible = story < 0 or ride < 0 and _wells.any(func(w): return w[1] < 0 and w[0].grow(ROOF_NEAR * 2.0).has_point(at))
+		_under.visible = story < 0 or ride < 0 and _wells.any(func(w): return w[1] < 0 and w[0].grow(sight).has_point(at))
 		for s in _under_signs:
 			s.visible = story < 0
 	for l in _leaves:
@@ -150,9 +151,9 @@ func update(dt: float, at: Vector2, story: int, show: Dictionary, ride := -1) ->
 		if _holes[k].w <= 0.0:
 			_holes.erase(k)
 	var list := PackedVector4Array(_holes.values().slice(0, MAX_HOLES))
-	_mat.set_shader_parameter("hole_count", list.size())
+	mat.set_shader_parameter("hole_count", list.size())
 	list.resize(MAX_HOLES)
-	_mat.set_shader_parameter("holes", list)
+	mat.set_shader_parameter("holes", list)
 
 
 ## 창유리 하나가 깨져 사라진다
@@ -322,6 +323,6 @@ func _layer(boxes: Array) -> MultiMeshInstance3D:
 		mm.set_instance_color(i, boxes[i][1])
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
-	mi.material_override = _mat
+	mi.material_override = mat
 	add_child(mi)
 	return mi

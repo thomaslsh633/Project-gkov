@@ -25,6 +25,7 @@ const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래
 const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
 const FOG_MASK_PX := 320  # 시야 mask 해상도
+const FOG_DARK := 0.4      # 시야 밖을 어둡게 하는 정도
 const FOG_EDGE := 2.0     # mask가 시야 거리보다 더 덮는 여유(m)
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
@@ -193,7 +194,7 @@ func _process(dt: float) -> void:
 				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(sim.flat(c.pos)):
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
-	_blocks.update(dt, sim.flat(sim.player.pos), story, show, _ride)
+	_blocks.update(dt, sim.flat(sim.player.pos), story, Senses.vision_range(sim), show, _ride)
 	_update_fog(dt, story)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
@@ -212,8 +213,7 @@ func _process(dt: float) -> void:
 		hud.show_aim({})
 	else:
 		hud.show_aim({
-			"origin": _screen(sim.player.pos), "left": _screen(aim.left), "right": _screen(aim.right),
-			"end": _screen(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
+			"origin": _screen(sim.player.pos), "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
 	var held: String = hud.controls.throwing()
@@ -296,6 +296,9 @@ func _update_fog(dt: float, story: int) -> void:
 	_upper_fog.visible = dark > 0.0 and _ride < 0
 	if story > 0:
 		_upper_fog.position.y = story * RaidBlocks.STORY + 0.2  # 옆 건물의 지붕보다 위
+	_blocks.mat.set_shader_parameter("origin", origin)
+	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else dark if story > 0 else FOG_DARK)
+	_blocks.mat.set_shader_parameter("fog_y", (_upper_fog if story > 0 else _ground_fog).position.y)
 
 
 ## 지도 좌표 -> 월드. 위층은 격자에서 rows줄씩 아래에 있지만 화면에서는 1층 바로 위에 놓인다. y는 그 자리 바닥에서의 높이
@@ -319,6 +322,12 @@ func _on_view(p: Vector2) -> bool:
 
 func _screen(p: Vector2) -> Vector2:
 	return _cam.unproject_position(_at(p, AIM_HEIGHT))
+
+
+## 사격각의 점: 닿은 곳이 계단이어도 위아래로 꺾이지 않게 내 총 높이의 평면에 놓는다
+func _gun_level(p: Vector2) -> Vector2:
+	var off: Vector2 = p - sim.player.pos
+	return _cam.unproject_position(_at(sim.player.pos, AIM_HEIGHT) + Vector3(off.x, 0, off.y))
 
 
 ## 보이지 않는 적의 소리: 캐릭터 둘레에 그 방향을 띄운다. 가까울수록, 큰 소리일수록 선명하다
@@ -420,6 +429,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	mask.add_child(black)
 	_fog_fan = FogFan.new()
 	mask.add_child(_fog_fan)
+	_blocks.mat.set_shader_parameter("mask", mask.get_texture())
+	_blocks.mat.set_shader_parameter("span", _fog_span)
 	var fog_mesh := PlaneMesh.new()
 	fog_mesh.size = ground
 	for upper in [false, true]:
@@ -427,6 +438,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 		fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
 		fog_mat.set_shader_parameter("mask", mask.get_texture())
 		fog_mat.set_shader_parameter("span", _fog_span)
+		fog_mat.set_shader_parameter("darkness", FOG_DARK)
 		var fog := _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
 		if upper:
 			fog_mat.set_shader_parameter("darkness", 0.0)
@@ -488,20 +500,23 @@ func _grass() -> void:
 				var p := c + Vector2(h % 7 + 0.5, h / 7 % 7 + 0.5) / 7.0
 				var tall := 0.25 + 0.1 * (h / 49 % 5)
 				at.append(Transform3D(Basis.from_scale(Vector3(0.18, tall, 0.18)), Vector3(p.x, tall / 2.0, p.y)))
-	_many(BoxMesh.new(), beds, _mat(RaidFx.GRASS.darkened(0.45)))
-	_many(BoxMesh.new(), at, _mat(RaidFx.GRASS))
+	_many(beds, RaidFx.GRASS.darkened(0.45))
+	_many(at, RaidFx.GRASS)
 
 
-func _many(mesh: Mesh, at: Array, mat: Material) -> void:
+## 벽과 같은 재질이라 시야 밖에서는 함께 어두워진다
+func _many(at: Array, color: Color) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
+	mm.use_colors = true
+	mm.mesh = BoxMesh.new()
 	mm.instance_count = at.size()
 	for i in at.size():
 		mm.set_instance_transform(i, at[i])
+		mm.set_instance_color(i, color)
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
-	mi.material_override = mat
+	mi.material_override = _blocks.mat
 	_surface.add_child(mi)
 
 

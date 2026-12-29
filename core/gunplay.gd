@@ -9,10 +9,12 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Senses = preload("res://core/senses.gd")
 const Interact = preload("res://core/interact.gd")
 
+const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
+
 
 ## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
 ## {pos: 탄이 닿는 곳, enemy: 맞는 적(-1 없음), aiming,
-##  spread_deg: 지금 탄퍼짐, left/right: 탄퍼짐 양쪽 경계선이 닿는 곳, look: 카메라를 더 내미는 거리, laser}
+##  spread_deg: 지금 탄퍼짐, fan: 탄퍼짐 안을 왼쪽 끝부터 고르게 나눈 방향마다 닿는 곳(3n+1개), look: 카메라를 더 내미는 거리, laser}
 static func aim(sim) -> Dictionary:
 	if sim.defs.get(sim.player.slot) == null:
 		return {}
@@ -25,17 +27,24 @@ static func aim(sim) -> Dictionary:
 	if melee(gun):  # 근접: 휘두르는 부채꼴 그대로
 		var arc := float(gun.arc_deg)
 		return {"pos": sim.player.pos + dir * rng_m, "enemy": target, "aiming": sim.player.aiming, "spread_deg": arc,
-			"left": sim.player.pos + dir.rotated(deg_to_rad(-arc / 2.0)) * rng_m, "right": sim.player.pos + dir.rotated(deg_to_rad(arc / 2.0)) * rng_m}
+			"fan": _fan(sim, dir, arc, func(_d): return rng_m)}
 	var t := trace(sim, sim.player.pos, dir, rng_m, -1)
 	var spread := float(gun.spread_deg) * spread_mult(sim)
-	var edges := []
-	for side in [-0.5, 0.5]:
-		var d := dir.rotated(deg_to_rad(spread * side))
-		var far := Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, rng_m, Grid.OVER_COVER)
-		edges.append(sim.player.pos + d * (minf(far, t.dist) if t.hit >= 0 else far))  # 적에게 닿으면 거기서 끝난다
+	var far: float = t.dist if t.hit >= 0 else rng_m  # 적에게 닿으면 거기서 끝난다
+	var fan := _fan(sim, dir, spread, func(d): return Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, far, Grid.OVER_COVER))
 	return {"pos": sim.player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
 		"aiming": sim.player.aiming, "look": handling(sim, "look_ahead", 0.0), "laser": gun.get("laser", false),
-		"spread_deg": spread, "left": edges[0], "right": edges[1]}
+		"spread_deg": spread, "fan": fan}
+
+
+## 부채꼴의 바깥 테두리. 벽 모서리·문틈·엄폐물을 따라 꺾이게 FAN_STEP마다 잰다 (양 끝만 재면 삼각형이 벽 너머를 덮는다)
+static func _fan(sim, dir: Vector2, deg: float, reach_at: Callable) -> PackedVector2Array:
+	var n := maxi(1, ceili(deg / FAN_STEP / 3.0)) * 3
+	var out := PackedVector2Array()
+	for i in n + 1:
+		var d := dir.rotated(deg_to_rad(deg * (float(i) / n - 0.5)))
+		out.append(sim.player.pos + d * reach_at.call(d))
+	return out
 
 
 ## 자동 사격통제 장치(부착물)를 단 총만: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적

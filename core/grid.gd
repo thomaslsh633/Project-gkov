@@ -13,6 +13,7 @@ const WINDOW := 6  # 유리 있는 창 (경계에만): 이동만 막고 시야�
 const SILL := 7    # 유리가 깨진 창 (경계에만)
 const OVER_COVER := 1.6  # 쏜 사람에게서 이 거리(m) 안의 엄폐물은 넘겨 쏜다
 const HALF := 0.12       # 경계에 선 벽 두께의 절반 (m)
+const INSIDE := 0.01     # 벽 칸이나 지도 끝에 닿은 광선은 HALF의 이만큼(약 1mm) 앞에서 멈춘다. 꼭 경계선이면 소수 오차로 이웃 층의 줄이 된다
 
 
 ## 칸의 종류
@@ -160,14 +161,14 @@ static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vect
 				x += 1
 				i += 1
 				if x >= size.x:
-					return t
+					return maxf(0.0, t - skin * INSIDE)
 				edge = walls[i] >> 5
 			else:
 				edge = walls[i] >> 5
 				x -= 1
 				i -= 1
 				if x < 0:
-					return t
+					return maxf(0.0, t - skin * INSIDE)
 		else:
 			t = ty
 			if t >= max_dist:
@@ -178,19 +179,19 @@ static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vect
 				y += 1
 				i += size.x
 				if y >= size.y:
-					return t
+					return maxf(0.0, t - skin * INSIDE)
 				edge = walls[i] >> 2 & 7
 			else:
 				edge = walls[i] >> 2 & 7
 				y -= 1
 				i -= size.x
 				if y < 0:
-					return t
+					return maxf(0.0, t - skin * INSIDE)
 		if edge != OPEN and edge < WINDOW and (edge != COVER or t >= cover_from):
 			return maxf(0.0, t - skin)
 		var kind := walls[i] & 3
 		if kind == WALL or (kind == COVER and t >= cover_from):
-			return t
+			return maxf(0.0, t - skin * INSIDE)
 	return max_dist
 
 
