@@ -89,7 +89,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	player = {
 		"pos": center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "sprinting": false, "tired": false, "step_t": 0.0,
-		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0,
+		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0, "assist": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}

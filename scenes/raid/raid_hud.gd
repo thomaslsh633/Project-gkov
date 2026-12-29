@@ -64,7 +64,14 @@ func _ready() -> void:
 	# 왼쪽 위: 체력·스태미나
 	var vitals := _panel(Vector2(m.left, m.top), 260)
 	_hp = _bar(vitals, "체력")
-	_hp_text = vitals.get_child(0)
+	_hp.custom_minimum_size.y = 20.0
+	_hp_text = Style.label("", 14)  # 막대 안의 수치. 막대가 희어서 검은 테두리를 두른다
+	_hp_text.add_theme_constant_override("outline_size", 8)
+	_hp_text.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hp.add_child(_hp_text)
+	_hp_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stamina = _bar(vitals, "스태미나")
 	_status = Style.label("", 15)  # 출혈·진통제·과적 중 가장 급한 것 한 줄
 	vitals.add_child(_status)
@@ -214,7 +221,7 @@ func _back() -> void:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
-	_hp_text.text = "체력 %d" % maxi(0, ceili(s.hp))
+	_hp_text.text = "%d / %d" % [maxi(0, ceili(s.hp)), int(s.hp_max)]
 	_status.text = s.status
 	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max

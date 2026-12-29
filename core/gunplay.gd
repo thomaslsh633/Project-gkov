@@ -21,12 +21,9 @@ static func aim(sim) -> Dictionary:
 	var gun := loaded(sim, sim.player.slot)
 	var rng_m := reach(gun)
 	var dir: Vector2 = sim.player.facing
-	var target := auto_target(sim, rng_m)
-	if target >= 0:
-		dir = (sim.enemies[target].pos - sim.player.pos).normalized()
 	if melee(gun):  # 근접: 휘두르는 부채꼴 그대로
 		var arc := float(gun.arc_deg)
-		return {"pos": sim.player.pos + dir * rng_m, "enemy": target, "aiming": sim.player.aiming, "spread_deg": arc,
+		return {"pos": sim.player.pos + dir * rng_m, "enemy": auto_target(sim, rng_m, dir), "aiming": sim.player.aiming, "spread_deg": arc,
 			"fan": _fan(sim, dir, arc, func(_d): return rng_m)}
 	var t := trace(sim, sim.player.pos, dir, rng_m, -1)
 	var spread := float(gun.spread_deg) * spread_mult(sim)
@@ -47,12 +44,23 @@ static func _fan(sim, dir: Vector2, deg: float, reach_at: Callable) -> PackedVec
 	return out
 
 
-## 자동 사격통제 장치(부착물)를 단 총만: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적
-static func auto_target(sim, max_range: float) -> int:
+## 자동 조준: 겨눈 방향 dir에서 적 쪽으로 부드럽게 당긴다. 스틱에서 assist_deg 넘게는 벗어나지 않고, 적이 사라지면 같은 빠르기로 풀린다
+static func assist(sim, dt: float, on: bool) -> void:
+	var p: Dictionary = sim.player
+	if not on and not p.moving:  # 겨누기를 그만두면 보던 쪽을 그대로 본다
+		p.assist = 0.0
+		return
+	var dir: Vector2 = p.facing if p.aiming or p.moving else p.facing.rotated(-p.assist)  # 이번 tick에 스틱이 정한 방향. 스틱을 안 만졌으면 당기기 전의 방향
+	var target := auto_target(sim, reach(loaded(sim, p.slot)), dir) if on else -1
+	var goal := dir.angle_to(sim.enemies[target].pos - p.pos) if target >= 0 else 0.0
+	p.assist = lerpf(p.assist, goal, 1.0 - exp(-dt * float(sim.ctl.assist_rate)))
+	p.facing = dir.rotated(p.assist)
+
+
+## 겨눈 방향 dir에서 자동 조준 폭(기본 rules.controls.assist_deg, 자동 사격통제 장치를 달면 그 값) 안에 보이는 가장 가까운 적
+static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 	var best := -1
-	var half := deg_to_rad(handling(sim, "assist_deg", 0.0))
-	if half <= 0.0:
-		return best
+	var half := deg_to_rad(maxf(float(sim.ctl.assist_deg), handling(sim, "assist_deg", 0.0)))
 	var best_d := max_range
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
@@ -60,7 +68,7 @@ static func auto_target(sim, max_range: float) -> int:
 			continue
 		var to: Vector2 = e.pos - sim.player.pos
 		var d := to.length()
-		if d < best_d and absf(sim.player.facing.angle_to(to)) <= half \
+		if d < best_d and absf(dir.angle_to(to)) <= half \
 				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, e.pos, Grid.OVER_COVER) and not Senses.smoke_between(sim, sim.player.pos, e.pos):
 			best = i
 			best_d = d

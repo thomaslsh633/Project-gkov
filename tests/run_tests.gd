@@ -1209,9 +1209,9 @@ func _test_inventory_012() -> void:
 	lo.backpack.append(Inventory.new_stack(db.items, "medkit", 1))
 	sim = RaidSim.new(db, "factory", lo, 1, _room_layout(16, 16))
 	check(Supplies.pick_heal(sim) == "" and sim.hud().heal.is_empty(), "체력이 가득하면 치료 버튼 꺼짐")
-	sim.player.hp = 90.0
+	sim.player.hp = 190.0
 	check(Supplies.pick_heal(sim) == "bandage" and sim.hud().heal.label == "붕대 2", "조금 다치면 붕대, 버튼에 이름·개수")
-	sim.player.hp = 55.0
+	sim.player.hp = 155.0
 	check(Supplies.pick_heal(sim) == "medkit", "붕대로 모자라면 구급 키트")
 	sim.player.hp = 10.0
 	check(Supplies.pick_heal(sim) == "medkit", "모두 모자라면 가장 큰 것")
@@ -1668,7 +1668,7 @@ func _test_items_016() -> void:
 	check(sim.hud().quick[2].enabled and sim.hud().quick[2].label == "대형구급 3", "구급상자: 남은 횟수 표시")
 	sim.tick(1.0 / 30.0, {"quick": 2})
 	_run(sim, 6.1)
-	check(sim.player.hp == 100.0 and sim.loadout.backpack.any(func(s): return s.id == "medkit_large" and s.dur == 2.0), "구급상자는 한 번에 한 회분만")
+	check(sim.player.hp == float(db.rules.player.hp) and sim.loadout.backpack.any(func(s): return s.id == "medkit_large" and s.dur == 2.0), "구급상자는 한 번에 한 회분만")
 	sim.player.hp = 20.0
 	for s in sim.loadout.backpack:
 		if s.id == "medkit_large":
@@ -1761,7 +1761,7 @@ func _test_tiles_017() -> void:
 	check(Gunplay.aim(sim).enemy == 0, "엄폐물 너머 적을 겨눔")
 	Gunplay.shoot(sim, sim.enemies[0].pos, Vector2.LEFT, db.items.dmr_l10.weapon, 0.0, 0)
 	_run(sim, 0.5)
-	check(sim.player.hp == 100.0, "멀리서 쏜 총알은 내 앞 엄폐물에 막힘")
+	check(sim.player.hp == float(db.rules.player.hp), "멀리서 쏜 총알은 내 앞 엄폐물에 막힘")
 	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
 	sim.enemies[0].id = "target_dummy"  # 움직이지 않는 표적
 	Gunplay.shoot(sim, sim.player.pos, Vector2.RIGHT, db.items.dmr_l10.weapon, 0.0, -1)
@@ -1771,7 +1771,7 @@ func _test_tiles_017() -> void:
 	seen = _run(sim, 1.0)
 	check(sim.enemies[0].state == "attack" and not "shot" in seen and sim.enemies[0].pos.distance_to(Vector2(18.5, 10.5)) > 1.0, "적은 엄폐물에 대고 쏘지 않고 돌아서 옴")
 	_run(sim, 6.0)
-	check(sim.player.hp < 100.0 or sim.outcome == "died", "돌아온 적은 쏜다")
+	check(sim.player.hp < float(db.rules.player.hp) or sim.outcome == "died", "돌아온 적은 쏜다")
 
 	# 풀숲: 가만히 있으면 적의 시야 거리가 절반
 	L = _room_layout(30, 30)
@@ -1842,9 +1842,9 @@ func _test_raid_017() -> void:
 	var seen := _run(sim, 1.5)
 	var hurt: Array = sim.enemies.map(func(e): return 500.0 - e.hp)
 	check("explosion" in seen and hurt[0] > 100.0 and hurt[1] > 30.0 and hurt[1] < hurt[0] * 0.6 and hurt[2] == 0.0, "폭발: 가까울수록 아프고 엄폐물 뒤는 안전 %s" % [hurt])
-	check(sim.player.hp == 100.0, "9m 밖의 나는 안 다침")
+	check(sim.player.hp == float(db.rules.player.hp), "9m 밖의 나는 안 다침")
 	Throwables.explode(sim, sim.player.pos + Vector2(1, 0), db.items.throw_frag["throw"])
-	check(sim.player.hp < 60.0, "내 수류탄에 나도 다침")
+	check(sim.player.hp < float(db.rules.player.hp) - 40.0, "내 수류탄에 나도 다침")
 
 	# 벽 앞에서는 벽 앞에 떨어진다
 	sim.player.pos = Vector2(25.0, 10.5)
@@ -1856,7 +1856,7 @@ func _test_raid_017() -> void:
 	sim.player.facing = Vector2.RIGHT
 	sim.smokes = [{"pos": Vector2(9.5, 10.5), "r": 2.0, "left": 5.0}]
 	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.LEFT)]
-	check(not Senses.can_see(sim, Vector2(14.5, 10.5)) and Senses.can_see(sim, Vector2(7.0, 10.5)) and Gunplay.auto_target(sim, 20.0) == -1, "연막 뒤는 안 보이고 조준 보정도 안 됨")
+	check(not Senses.can_see(sim, Vector2(14.5, 10.5)) and Senses.can_see(sim, Vector2(7.0, 10.5)) and Gunplay.auto_target(sim, 20.0, sim.player.facing) == -1, "연막 뒤는 안 보이고 조준 보정도 안 됨")
 	sim.tick(1.0 / 30.0, {})
 	check(sim.enemies[0].state == "patrol", "적도 연막 너머의 나를 못 봄")
 	var reach := 0.0
@@ -2413,7 +2413,7 @@ func _test_windows_023() -> void:
 	for i in 45:
 		sim.tick(dt, {})
 		broke += glass.call(sim)
-	check(sim.player.hp < 100.0 and broke == 1, "적이 창 너머로 쏘면 유리가 깨지고 맞음")
+	check(sim.player.hp < float(db.rules.player.hp) and broke == 1, "적이 창 너머로 쏘면 유리가 깨지고 맞음")
 	check(sim.enemies[1].state == "patrol", "적이 깬 유리에는 다른 적이 몰려오지 않음")
 	Interact.shatter(sim, Vector2i(10, 10), Vector2i.LEFT, true)
 	check(sim.enemies[1].state == "search", "내가 깬 유리 소리는 듣고 찾으러 옴")
@@ -3076,7 +3076,7 @@ func _test_quick_027() -> void:
 	check(not q[0].enabled and q[1].enabled and not q[2].enabled and RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(16, 16)).hud().quick == [{}, {}, {}], "퀵슬롯 버튼: 다치지 않으면 약 꺼짐, 없는 물건 꺼짐, 빈 칸 없음")
 	sim.tick(1.0 / 30.0, {"quick": 0})
 	check(sim.player.heal_left <= 0.0, "다치지 않았으면 약을 낭비하지 않음")
-	sim.player.hp = 90.0
+	sim.player.hp = 190.0
 	sim.tick(1.0 / 30.0, {"quick": 0})
 	check(sim.player.heal_item == "medkit" and sim.player.heal_left > 0.0, "붕대가 있어도 지정한 약을 씀")
 	sim.tick(1.0 / 30.0, {"quick": 1})
@@ -3360,7 +3360,7 @@ func _test_sound_dir_031() -> void:
 	raid.free()
 
 
-## 0.32 전력질주(스틱 끝까지 = 스태미나 소모)와 자동 조준(자동 사격통제 장치를 단 총만)
+## 0.32 전력질주(스틱 끝까지 = 스태미나 소모)와 자동 조준(0.39부터 기본 ±5도, 자동 사격통제 장치를 달면 ±15도)
 func _test_sprint_fcs_032() -> void:
 	var L := _room_layout(90, 24)
 	var pr: Dictionary = db.rules.player
@@ -3400,24 +3400,38 @@ func _test_sprint_fcs_032() -> void:
 	sim.tick(1.0 / 30.0, {"move": Vector2.RIGHT, "roll": true})
 	check(not sim.player.sprinting and sim.player.roll_left > 0.0, "전력질주하다 구르기")
 
-	# 자동 조준: 기본은 없음. 장치를 단 총만 앞 ±15도의 보이는 적에게 붙는다
-	var foe := Vector2(11.5, 12.5 + 6.0 * tan(deg_to_rad(8.0)))
-	for mods in [{}, {"tactical": "mod_laser"}, {"tactical": "mod_fcs"}]:
-		var fcs: bool = mods.get("tactical", "") == "mod_fcs"
+	# 자동 조준: 겨눈 방향의 폭 안에 있는 보이는 적 쪽으로 부드럽게 돈다. 기본 ±5도, 장치를 달면 ±15도
+	var sees := func(deg: float, mods := {}) -> Variant:
+		var s = fresh.call(mods)
+		s.player.facing = Vector2.RIGHT
+		s.enemies = [_idle_enemy(s.player.pos + Vector2.from_angle(deg_to_rad(deg)) * 6.0, Vector2.RIGHT)]
+		s.enemies[0].id = "target_dummy"
+		s.enemies[0].hp = 1000.0  # 쏘는 동안 쓰러지지 않게
+		return s
+	for c in [[4.0, {}, true], [-4.0, {}, true], [8.0, {}, false], [8.0, {"tactical": "mod_laser"}, false], [8.0, {"tactical": "mod_fcs"}, true], [18.0, {"tactical": "mod_fcs"}, false]]:
 		for input in [{"aim": Vector2.RIGHT}, {"fire": true}]:
-			sim = fresh.call(mods)
-			sim.player.facing = Vector2.RIGHT
-			sim.enemies = [_idle_enemy(foe, Vector2.RIGHT)]
-			sim.enemies[0].id = "target_dummy"
-			sim.tick(1.0 / 30.0, input)
-			var off: float = absf(sim.player.facing.angle_to(foe - sim.player.pos))
-			check((off < 0.001 and Gunplay.aim(sim).enemy == 0) if fcs else (sim.player.facing == Vector2.RIGHT and Gunplay.aim(sim).enemy == -1), "%s: 8도 옆의 적에게 %s (%s)" % [mods, "붙음" if fcs else "안 붙음", input.keys()])
-	sim.player.facing = Vector2.from_angle(deg_to_rad(-10.0))
-	sim.tick(1.0 / 30.0, {"aim": Vector2.from_angle(deg_to_rad(-10.0))})
-	check(Gunplay.aim(sim).enemy == -1, "18도 옆이면 장치도 안 붙음")
+			sim = sees.call(c[0], c[1])
+			var turns := []
+			for i in 30:
+				sim.tick(1.0 / 30.0, input)
+				turns.append(rad_to_deg(Vector2.RIGHT.angle_to(sim.player.facing)))
+			var goal: float = c[0] if c[2] else 0.0
+			check(absf(turns[-1] - goal) < 0.1 and (Gunplay.aim(sim).enemy == 0) == c[2], "%s도 옆의 적 %s: %s (%s)" % [c[0], c[1], "그쪽으로 돎" if c[2] else "안 돎", input.keys()])
+			var jump := 0.0  # 한 tick에 가장 많이 돈 각도
+			for i in turns.size():
+				jump = maxf(jump, absf(turns[i] - (turns[i - 1] if i else 0.0)))
+			check(jump <= absf(goal) * 0.35 and turns.all(func(t): return absf(t) <= absf(goal) + 0.001), "한 번에 붙지 않고 나눠서 돌고 지나치지 않음 (%.2f도)" % jump)
+	# 스틱에서 폭 넘게는 벗어나지 않고, 스틱을 돌리면 풀린다
+	sim = sees.call(4.0)
+	_run(sim, 1.0, {"aim": Vector2.RIGHT})
+	_run(sim, 1.0, {"aim": Vector2.from_angle(deg_to_rad(-3.0))})
+	check(absf(rad_to_deg(Vector2.RIGHT.angle_to(sim.player.facing)) + 3.0) < 0.1, "스틱이 적에게서 7도 벗어나면 스틱 방향으로 돌아옴")
+	_run(sim, 1.0, {"aim": Vector2.RIGHT})
+	var kept: Vector2 = sim.player.facing
+	_run(sim, 0.5)
+	check(sim.player.facing == kept, "스틱을 놓으면 보던 쪽을 그대로 봄")
 	sim.player.slot = "melee"
-	check(Gunplay.auto_target(sim, 20.0) == -1, "장치를 달지 않은 무기로 바꾸면 없음")
-	check(not db.rules.controls.has("assist_deg") and db.items.values().filter(func(it): return it.get("mod", {}).has("assist_deg")).size() == 1, "자동 조준은 장치 하나뿐")
+	check(Gunplay.auto_target(sim, 20.0, Vector2.from_angle(deg_to_rad(12.0))) == -1, "장치를 달지 않은 무기는 기본 폭")
 	check("자동 조준 ±15°" in HideoutLogic.mod_effects(db.items.mod_fcs.mod) and db.traders.quartermaster.stock.any(func(s): return s.id == "mod_fcs"), "효과 표시, 상인이 팖")
 	check(db.items.keys().filter(func(id): return db.items[id].has("weapon") and "tactical" in db.items[id].weapon.get("mod_slots", [])).all(func(id): return Loadout.mod_fits(db, id, "mod_fcs")), "전술 칸이 있는 총이면 모두 달 수 있음")
 
@@ -3822,6 +3836,15 @@ func _test_story_038() -> void:
 	raid.sim.player.hp = 40.0
 	raid.hud.window.gear_requested.emit({"method": "use", "args": [{"src": "pouch", "index": 0}]})
 	check(not raid.hud.window.is_open and raid.sim.player.heal_left > 0.0, "약을 쓰면 창이 닫히고 치료가 시작됨")
+
+	# 0.39 체력 막대 안의 수치 (올림). 머리 위 막대에는 지금 체력만
+	raid.sim.player.hp = 136.4
+	raid.hud.show_state(raid.sim.hud(), [])
+	raid._process(0.01)
+	check(raid.hud._hp_text.text == "137 / 200" and raid.hud._hp_text.get_parent() == raid.hud._hp and raid.hud._bars.items[0].text == "137", "체력 막대 안에 수치")
+	raid.sim.player.hp = -3.0
+	raid.hud.show_state(raid.sim.hud(), [])
+	check(raid.hud._hp_text.text == "0 / 200", "체력 수치는 0 아래로 내려가지 않음")
 	raid.free()
 
 
@@ -4136,9 +4159,9 @@ func _test_buildings() -> void:
 	sim.enemies[0].id = "target_dummy"
 	sim.player.facing = Vector2.DOWN
 	sim.loadout.equipment.primary.mods = {"tactical": "mod_fcs"}
-	check(not Senses.can_see(sim, sim.enemies[0].pos) and Gunplay.auto_target(sim, 20.0) == -1, "바로 위층의 적은 안 보임")
+	check(not Senses.can_see(sim, sim.enemies[0].pos) and Gunplay.auto_target(sim, 20.0, sim.player.facing) == -1, "바로 위층의 적은 안 보임")
 	Throwables.explode(sim, sim.player.pos + Vector2(0.5, 0), db.items.throw_frag["throw"])
-	check(sim.enemies[0].hp == 80.0 and sim.player.hp < 100.0, "폭발은 층을 넘지 않음")
+	check(sim.enemies[0].hp == 80.0 and sim.player.hp < float(db.rules.player.hp), "폭발은 층을 넘지 않음")
 
 	# 소리는 층을 넘는다: 3층 적이 계단으로 두 층을 내려와 찾는다. 보고 쫓던 적은 계단으로 따라 올라온다
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _tower_layout())

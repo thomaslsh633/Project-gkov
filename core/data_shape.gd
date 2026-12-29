@@ -101,7 +101,8 @@ const SHAPE := {
 			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "num>0", "throw_speed": "num>0"},
 		"controls": {
 			"move_dead": "num>=0", "walk_zone": "num>0", "sprint_zone": "num>0", "aim_dead": "num>0",
-			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0"},
+			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0",
+			"assist_deg": "num>=0", "assist_rate": "num>0"},  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"interact_range": "num>0", "extract_radius": "num>0",
 		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",

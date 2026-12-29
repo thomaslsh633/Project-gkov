@@ -157,7 +157,7 @@
     "consumable": { "heal": 60, "use_sec": 5.0, "stop_bleed": true } },
   { "id": "medkit_large", "name": "대형 구급상자", "short": "대형구급", "category": "consumable", "rarity": 4, "weight": 1.8, "price": 1600, "max_stack": 1,
     "desc": "세 번 쓸 수 있는 구급상자. 오래 걸리지만 완전히 낫는다.",
-    "consumable": { "heal": 100, "use_sec": 6.0, "uses": 3, "stop_bleed": true } },
+    "consumable": { "heal": 200, "use_sec": 6.0, "uses": 3, "stop_bleed": true } },
 
   { "id": "throw_frag", "name": "파편 수류탄", "short": "수류탄", "category": "throw", "rarity": 3, "weight": 0.5, "price": 380, "max_stack": 3,
     "desc": "떨어지고 잠시 뒤 터진다. 벽과 엄폐물 뒤는 안전하다. 던진 사람도 다친다.",

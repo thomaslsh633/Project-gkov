@@ -199,10 +199,7 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 	elif (input.get("reload", false) or (firing and p.mag[p.slot] == 0)) \
 			and p.mag[p.slot] < int(ws.mag_size) and Supplies.pick_ammo(sim, ws, p.ammo[p.slot]) != "":
 		_start_reload(sim, ws)
-	if p.aiming or firing:
-		var target := Gunplay.auto_target(sim, Gunplay.reach(Gunplay.loaded(sim, p.slot)))
-		if target >= 0:
-			p.facing = (sim.enemies[target].pos - p.pos).normalized()
+	Gunplay.assist(sim, dt, p.aiming or p.trigger or firing)  # 단발총은 쏜 뒤에도 누르고 있는 동안 계속 돈다
 	if firing and p.reload_left <= 0.0 and p.heal_left <= 0.0 and p.fire_cd <= 0.0 and (melee or p.mag[p.slot] > 0):
 		p.fire_cd = Combat.fire_interval(ws)
 		p.semi_done = semi

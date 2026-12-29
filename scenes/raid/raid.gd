@@ -278,7 +278,7 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_ring(null, -1.0)
 	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
-	var bars := [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	var bars := [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp), "text": str(maxi(0, ceili(sim.player.hp)))}]
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
 		if _fallen.get(k, 0.0) > 0.0 and _on_view(e.pos):
