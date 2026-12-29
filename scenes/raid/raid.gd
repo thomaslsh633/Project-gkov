@@ -25,7 +25,7 @@ const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래
 const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
 const FOG_MASK_PX := 320  # 시야 mask 해상도
-const FOG_DARK := 0.4      # 시야 밖을 어둡게 하는 정도
+const FOG_DARK := 0.3      # 시야 밖을 어둡게 하는 정도 (밝기 70%)
 const FOG_EDGE := 2.0     # mask가 시야 거리보다 더 덮는 여유(m)
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
@@ -37,7 +37,6 @@ const LOOK_RATE := 4.0   # 바라보는 쪽을 바꿀 때 따라 도는 빠르�
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
 const SKY := Color(0.05, 0.05, 0.05)
 const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
-const UPPER_DARK := 0.5   # 위층에 있을 때 아래층을 어둡게 하는 정도
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
 const BAR_LINGER := 0.8   # 쓰러진 적의 체력 막대가 마저 깎이는 동안 남아 있는 시간
@@ -291,7 +290,7 @@ func _update_fog(dt: float, story: int) -> void:
 	_ground_fog.material_override.set_shader_parameter("origin", origin if story <= 0 else Vector2(-1000, -1000))  # 위층에 있으면 땅은 모두 시야 밖
 	var m: ShaderMaterial = _upper_fog.material_override
 	m.set_shader_parameter("origin", origin)
-	var dark: float = move_toward(m.get_shader_parameter("darkness"), UPPER_DARK if story > 0 else 0.0, dt * UPPER_DARK / RaidBlocks.FADE_SEC)
+	var dark: float = move_toward(m.get_shader_parameter("darkness"), FOG_DARK if story > 0 else 0.0, dt * FOG_DARK / RaidBlocks.FADE_SEC)
 	m.set_shader_parameter("darkness", dark)
 	_upper_fog.visible = dark > 0.0 and _ride < 0
 	if story > 0:

@@ -3542,6 +3542,7 @@ func _test_aim_fan_035() -> void:
 	for e in sim.enemies:
 		e.hp = 0.0
 	var inside := true
+	var follows := true
 	var straight := true
 	for i in 720:
 		sim.player.facing = Vector2.from_angle(-PI + i * TAU / 720.0)
@@ -3550,6 +3551,14 @@ func _test_aim_fan_035() -> void:
 			inside = inside and p.x > 0.0 and p.y > 0.0 and p.x < sim.layout.size.x and p.y < sim.layout.size.y
 			var w: Vector3 = raid._at(p)
 			inside = inside and Vector2(w.x, w.z).distance_to(p) < 0.01 and absf(w.y) < 0.01
+		if i % 8 == 0:  # 실제로 그려지는 선
+			sim.player.aiming = true
+			raid._process(0.02)
+			var drawn = raid.hud._aim_view
+			var at: Vector3 = raid._at(sim.player.pos)
+			var ahead: Vector2 = raid._cam.unproject_position(at + Vector3(sim.player.facing.x, 0, sim.player.facing.y)) - raid._cam.unproject_position(at)
+			follows = follows and absf((drawn.end - drawn.origin).angle_to(ahead)) < 0.05
+	check(follows, "가만히 서서 한 바퀴 돌려도 화면의 사격선이 조준 방향을 따라감")
 	check(inside, "한 바퀴 돌려도 끝점이 모두 지도 안, 제자리에 그려짐")
 	raid._process(0.1)
 	var fog: ShaderMaterial = raid._ground_fog.material_override

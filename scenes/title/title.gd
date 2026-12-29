@@ -37,7 +37,7 @@ func bind(p_game: Node, p_db: Dictionary, p_slot: int) -> void:
 	var logo := Style.label("BLOCKFALL", 64)
 	logo.position = Vector2(m.left + 64, m.top + 40)
 	add_child(logo)
-	add_child(_at(Style.label("블록 회수업자", 20, Style.DIM), Vector2(m.left + 68, m.top + 126)))
+	add_child(_at(Style.label("블록 회수업자 · " + str(ProjectSettings.get_setting("application/config/version")), 20, Style.DIM), Vector2(m.left + 68, m.top + 126)))
 	_menu = VBoxContainer.new()
 	_menu.add_theme_constant_override("separation", 12)
 	_menu.position = Vector2(m.left + 64, m.top + 190)
