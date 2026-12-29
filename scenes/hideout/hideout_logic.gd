@@ -261,7 +261,7 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		if float(a.get("armor_mult", 1.0)) != 1.0:
 			mods.append("방어구 마모 ×%.1f" % float(a.armor_mult))
 		if a.has("damage"):
-			mods.append("알 %d개 · 피해 %d" % [int(a.pellets), int(a.damage)])
+			mods.append("알 %d개 · 피해 %d" % [int(a.get("pellets", 1)), int(a.damage)])
 		if a.has("range_mult"):
 			mods.append("사거리 ×%.1f" % float(a.range_mult))
 		lines.append(" · ".join(mods))

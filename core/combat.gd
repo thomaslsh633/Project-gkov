@@ -54,8 +54,8 @@ static func apply_mods(weapon: Dictionary, mods: Array) -> Dictionary:
 	var w := weapon.duplicate()
 	for m in mods:
 		w.spread_deg = float(w.spread_deg) * float(m.get("spread_mult", 1.0))
-		w.mag_size = int(round(float(w.mag_size) * float(m.get("mag_mult", 1.0))))
-		w.reload_sec = float(w.reload_sec) + float(m.get("reload_add", 0.0))
+		w.mag_size = maxi(1, roundi(float(w.mag_size) * float(m.get("mag_mult", 1.0))))
+		w.reload_sec = maxf(0.1, float(w.reload_sec) + float(m.get("reload_add", 0.0)))
 		w.bullet_speed = float(w.bullet_speed) * float(m.get("speed_mult", 1.0))
 		if m.has("noise"):  # 총소리가 들리는 거리 (없으면 무제한)
 			w.noise = minf(float(w.get("noise", INF)), float(m.noise))

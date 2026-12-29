@@ -60,7 +60,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 		Grid.put_side(_over, layout.size, d.cell, d.dir, Grid.WALL)
 	for b in layout.get("buildings", []):
 		for dir in MapGen.SIDES:
-			for c in MapGen._face(b.rect, dir):
+			for c in MapGen.face(b.rect, dir):
 				for f in b.floors:
 					Grid.put_side(_over, layout.size, c + Vector2i(0, f * _rows), dir, Grid.WALL)
 	var rest: PackedByteArray = layout.walls.duplicate()  # 건물을 뺀 야외

@@ -83,11 +83,11 @@ static func explode(sim, at: Vector2, d: Dictionary) -> void:
 	EnemyAI.hear(sim, at)
 
 
-## 폭발이 그 자리에 주는 무기 수치 (피해는 가장자리에서 30%). 안 닿으면 빈 사전
+## 폭발이 그 자리에 주는 무기 수치 (가장자리의 피해는 rules.blast_edge_mult배). 안 닿으면 빈 사전
 static func _blast(sim, at: Vector2, pos: Vector2, d: Dictionary) -> Dictionary:
 	var ratio := at.distance_to(pos) / float(d.radius)
 	if ratio > 1.0 or not Grid.line_of_sight(sim.layout.walls, sim.layout.size, at, pos, 0.0):
 		return {}
 	var w := d.duplicate()
-	w.damage = float(d.damage) * lerpf(1.0, 0.3, ratio)
+	w.damage = float(d.damage) * lerpf(1.0, float(sim.rules.blast_edge_mult), ratio)
 	return w

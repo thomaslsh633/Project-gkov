@@ -40,12 +40,23 @@ const Crafting = preload("res://core/crafting.gd")
 
 const SAVE := "user://test_save.json"
 
+
+## 테스트 도중의 스크립트·엔진 오류도 실패로 센다 (오류가 난 함수만 멈추고 테스트는 그냥 지나가 버리므로)
+class ErrorCounter extends Logger:
+	var lines := PackedStringArray()
+	func _log_error(_fn: String, file: String, line: int, code: String, why: String, _notify: bool, type: int, _trace: Array[ScriptBacktrace]) -> void:
+		if type != ERROR_TYPE_WARNING:
+			lines.append("%s:%d %s" % [file, line, why if why != "" else code])
+
+
+var errors := ErrorCounter.new()
 var failures := 0
 var checks := 0
 var db: Dictionary
 
 
 func _initialize() -> void:
+	OS.add_logger(errors)
 	var loaded := DataRegistry.load_db("res://data")
 	check(loaded.errors.is_empty(), "실제 데이터 검증 통과: %s" % "\n".join(loaded.errors))
 	db = loaded.db
@@ -65,6 +76,9 @@ func _initialize() -> void:
 		test_map_gen()
 		test_raid_sim()
 		_test_sprint_fcs_032()
+		_test_sprint_noise_033()
+		_test_data_shape_033()
+		_test_new_data_033()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -80,6 +94,7 @@ func _initialize() -> void:
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
+	check(errors.lines.is_empty(), "테스트 도중 오류: %s" % "\n".join(errors.lines))
 	print("%d개 검사 중 실패 %d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -425,23 +440,22 @@ func test_save_codec() -> void:
 	check(not SaveCodec.decode("not json", db).ok, "깨진 세이브는 거부")
 
 
+func _errs(bad: Dictionary) -> String:
+	return "\n".join(DataValidator.validate(bad, func(_p): return true))
+
+
 func test_validator_catches_bad_refs() -> void:
-	var bad := {
-		"items": {"gun": {"name": "x", "category": "weapon", "weight": 1, "price": 1, "max_stack": 1,
-			"weapon": {"class": "pistol", "damage": 1, "penetration": 1, "rpm": 1, "mag_size": 1, "reload_sec": 1,
-				"spread_deg": 1, "range": 1, "ammo": "missing_ammo"}}},
-		"traders": {"t": {"restock_raids": 1, "stock": [{"id": "nope", "qty": 1}]}},
-		"loot_tables": {}, "enemies": {}, "maps": {},
-		"rules": {}, "rig": {"texture_size": 128, "meters_per_texel": 0.03, "parts": [
-			{"id": "head", "size": [16, 16, 16], "uv": [100, 0], "outer_uv": [64, 0]}]},
-	}
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
-	check("missing_ammo" in errs, "없는 탄약 참조 잡음")
-	check("nope" in errs, "상인 목록의 없는 아이템 잡음")
-	check("rules: 'stash_slots' 없음" in errs, "빠진 규칙 잡음")
-	check("head: uv가 128x128" in errs, "텍스처 밖 UV 잡음")
-	check("파츠 'leg_l' 없음" in errs, "빠진 파츠 잡음")
-	check("base: layout" in errs, "거점 배치 없음 잡음")
+	var bad: Dictionary = db.duplicate(true)
+	bad.items.smg_v9.weapon.ammo = "missing_ammo"
+	bad.traders.quartermaster.stock[0].id = "nope"
+	bad.rig.parts[0].uv = [100, 0]
+	bad.rig.parts = bad.rig.parts.filter(func(p): return p.id != "leg_l")
+	bad.enemies.scrapper.behavior = "rsh"
+	bad.rules.player.radius = 0.6
+	bad.range.layout[1] += "."
+	var errs := _errs(bad)
+	for want in ["missing_ammo", "nope", "uv가 128x128", "파츠 'leg_l' 없음", "scrapper: behavior는", "player.radius는", "range: layout 줄 길이"]:
+		check(want in errs, "검증기: %s" % want)
 	var bad_base := {"layout": ["#####", "#P#G#", "#####"], "stations": {"G": {"name": "g", "page": "nowhere"}}, "interact_range": 1, "move_speed": 1}
 	var berrs := PackedStringArray()
 	DataValidator._validate_base(berrs, bad_base)
@@ -1045,7 +1059,7 @@ func _test_difficulty() -> void:
 	var db3: Dictionary = db.duplicate(true)
 	db3.items.melee_pipe.weapon.erase("arc_deg")
 	db3.items.smg_v9.weapon.erase("bullet_speed")
-	var errs := "\n".join(DataValidator.validate(db3, func(_p): return true))
+	var errs := _errs(db3)
 	check("melee_pipe: weapon.arc_deg 없음" in errs and "smg_v9: weapon.bullet_speed 없음" in errs, "근접·총기 필수 필드 검사")
 
 
@@ -1448,10 +1462,14 @@ func test_architecture() -> void:
 	for f in DirAccess.get_files_at("res://systems"):
 		if f.ends_with(".gd") and "res://scenes" in FileAccess.get_file_as_string("res://systems/" + f):
 			bad.append("systems/%s: res://scenes" % f)
+	var inner := RegEx.create_from_string("\\b([A-Z]\\w+|sim|game)\\._[a-z]\\w*")  # 밑줄로 시작하는 이름은 그 파일 안에서만 쓴다
 	for d in DirAccess.get_directories_at("res://scenes"):
 		for f in DirAccess.get_files_at("res://scenes/" + d):
-			if f.ends_with(".gd") and "Game." in FileAccess.get_file_as_string("res://scenes/%s/%s" % [d, f]):
+			var src := FileAccess.get_file_as_string("res://scenes/%s/%s" % [d, f]) if f.ends_with(".gd") else ""
+			if "Game." in src:
 				bad.append("scenes/%s/%s: Game 오토로드 직접 사용" % [d, f])
+			for m in inner.search_all(src):
+				bad.append("scenes/%s/%s: 남의 내부 함수 %s" % [d, f, m.get_string()])
 	for f in DirAccess.get_files_at("res://data"):
 		if f.ends_with(".json") and "res://" in FileAccess.get_file_as_string("res://data/" + f):
 			bad.append("data/%s: 경로" % f)
@@ -1536,10 +1554,11 @@ func _test_base_015() -> void:
 	# 검증기: 새 데이터의 잘못된 참조
 	var bad: Dictionary = db.duplicate(true)
 	bad.quests.q_first_haul.goal.id = "nothing"
-	bad.facilities.storage.levels[0].effect = {"speed": 2}
 	bad.range.target = "scrapper"
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
-	check("q_first_haul: goal.id 'nothing'" in errs and "효과 'speed'" in errs and "range: target" in errs, "의뢰·시설·사격장 데이터 검사")
+	var errs := _errs(bad)
+	check("q_first_haul: goal.id 'nothing'" in errs and "range: target" in errs, "의뢰·사격장 데이터 검사")
+	bad.facilities.storage.levels[0].effect = {"speed": 2}
+	check("모르는 항목 'levels[0].effect.speed'" in _errs(bad), "없는 시설 효과")
 
 
 ## 장착한 주무기만 바꾼 휴대품
@@ -1692,13 +1711,12 @@ func _test_items_016() -> void:
 	DirAccess.remove_absolute(SAVE)
 
 	var bad: Dictionary = db.duplicate(true)
-	bad.items.pistol_p12.erase("desc")
 	bad.items.mod_dot.mod.slot = "hat"
 	bad.items.kit_weapon.tool.repair = "shoes"
 	bad.items.rifle_t3.weapon.erase("burst_count")
 	bad.items.medkit_large.max_stack = 3
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
-	check("pistol_p12: 'desc' 없음" in errs and "mod_dot: mod.slot" in errs and "kit_weapon: tool.repair" in errs \
+	var errs := _errs(bad)
+	check("mod_dot: mod.slot" in errs and "kit_weapon: tool.repair" in errs \
 			and "rifle_t3: 점사" in errs and "medkit_large: 장착" in errs, "새 아이템 데이터 검사")
 
 
@@ -1900,7 +1918,7 @@ func _test_raid_017() -> void:
 	bad.maps.factory.conditions = ["snow"]
 	bad.maps.factory.vault.key = "gold_watch"
 	bad.enemies.scrapper.callouts.spot = []
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	var errs := _errs(bad)
 	for want in ["throw_smoke: throw.sec", "throw_frag: throw.kind", "conditions/fog: enemy_vision", "conditions 'snow'", "vault.key", "callouts.spot"]:
 		check(want in errs, "검증기: " + want)
 
@@ -2006,13 +2024,12 @@ func _test_crafting_018() -> void:
 	bad.recipes.kit_weapon.items[0].id = "nothing"
 	bad.recipes.ammo_9mm.items[0].id = "ammo_9mm"
 	bad.recipes.mod_2x.level = 99
-	bad.facilities.storage.levels[1].level = 0
+	bad.facilities.storage.levels[1].level = 99
 	bad.rules.xp.levels[3] = 1
 	bad.difficulty.custom.limits.enemy_vision = [0.5, 3.0]
-	bad.difficulty.custom.limits.enemy_hp = [0, 2]
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	var errs := _errs(bad)
 	for want in ["recipes/kit_weapon: items: 아이템 'nothing'", "recipes/ammo_9mm: 재료는 자기 자신이", "recipes/mod_2x: level은 1~", "facilities/storage 2단계: level은",
-			"xp.levels는 점점 커져야", "시작하자마자 발견됨", "difficulty/custom: limits.enemy_hp"]:
+			"xp.levels는 점점 커져야", "시작하자마자 발견됨"]:
 		check(want in errs, "검증기: %s" % want)
 
 
@@ -2266,7 +2283,7 @@ func _test_doors_023() -> void:
 		heard = heard or sim.events.any(func(e): return e.type == "noise" and e.kind == "door")
 		if not sim.doors[0].open and sim.enemies[0].door_t > 0.0:
 			waited += dt
-	check(sim.doors[0].open and heard and waited >= EnemyAI.DOOR_SEC - dt * 2 and sim.enemies[0].pos.x < 9.5, "적이 문 앞에서 %.1f초 멈췄다 열고 들어옴" % waited)
+	check(sim.doors[0].open and heard and waited >= float(db.rules.enemy_ai.door_sec) - dt * 2 and sim.enemies[0].pos.x < 9.5, "적이 문 앞에서 %.1f초 멈췄다 열고 들어옴" % waited)
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.DOOR, "key_office"))
 	sim.player.pos = Vector2(2.5, 2.5)
 	sim.enemies = [_idle_enemy(Vector2(13.5, 10.5), Vector2.RIGHT)]
@@ -2340,7 +2357,7 @@ func _test_doors_023() -> void:
 		for b in m.buildings:
 			for f in b.floors:
 				for dir in MapGen.SIDES:
-					for c in MapGen._face(b.rect, dir):
+					for c in MapGen.face(b.rect, dir):
 						gap += over.call(c + Vector2i(0, f * m.rows), dir)
 		blocks.free()
 	check(corner == 0, "문 양옆은 언제나 벽이고 문짝이 접힐 자리가 빔 (어긋남 %d)" % corner)
@@ -2464,7 +2481,7 @@ func _test_windows_023() -> void:
 		for b in m.buildings:
 			uneven += 0 if b.rect.size.x % MapGen.BAY == 0 and b.rect.size.y % MapGen.BAY == 0 else 1
 			for dir in MapGen.SIDES:
-				var row := MapGen._face(b.rect, dir)
+				var row := MapGen.face(b.rect, dir)
 				for k in row.size():
 					var top: int = kind.call(row[k] + Vector2i(0, m.rows * (b.floors - 1)), dir)
 					if b.kind != "vault" and b.floors > 1 and not MapGen.in_well(b, row[k]):
@@ -2866,7 +2883,7 @@ func _test_lift_026() -> void:
 	blocks.free()
 	var bad: Dictionary = db.duplicate(true)
 	bad.rules.lift.floor_sec = 0
-	check("\n".join(DataValidator.validate(bad, func(_p): return true)).contains("lift.floor_sec"), "엘리베이터 시간 데이터 검사")
+	check(_errs(bad).contains("lift.floor_sec"), "엘리베이터 시간 데이터 검사")
 
 
 ## 0.26 층 선택 창: 층 버튼과 문 열기·닫기가 실제로 엘리베이터를 움직인다
@@ -2919,7 +2936,7 @@ func _test_modding_027() -> void:
 	bad.items.shotgun_s12.weapon.mod_slots = ["scope", "grip", "stock", "mag"]
 	bad.items.mod_dot.mod.fits.append("pistol_x")
 	bad.rules.quick_slots = 5
-	var errs := "\n".join(DataValidator.validate(bad, func(_p): return true))
+	var errs := _errs(bad)
 	check(["pistol_p12: weapon.mod_slots", "smg_v9: weapon.mod_slots", "shotgun_s12: 'mag' 칸에", "'pistol_x'", "quick_slots"].all(func(t): return t in errs), "부착 칸 데이터 검사: " + errs)
 
 	# 창고에 있는 총에도 달 수 있고, 앞 칸이 빠져 밀린 총의 자리를 돌려준다
@@ -3388,6 +3405,94 @@ func _test_sprint_fcs_032() -> void:
 
 
 ## 0.32 화면: 스틱을 화면에서 끝까지 끌면 전력질주하고 바깥 링이 굵어진다. 지치면 스태미나 막대가 흐려진다
+## 0.33: 전력질주 발소리는 달리기보다 멀리 들린다
+func _test_sprint_noise_033() -> void:
+	var pr: Dictionary = db.rules.player
+	check(float(pr.sprint_noise_range) > float(pr.step_noise_range), "전력질주 소리가 달리기보다 큼")
+	for case in [[0.8, 8.0, false], [1.0, 8.0, true], [1.0, 11.0, false], [0.8, 5.0, true], [0.4, 3.0, false]]:  # 스틱, 적까지 거리, 들리는지
+		var L := _room_layout(40, 12)
+		L.spawn = Vector2i(5, 5)
+		L.enemies = [{"id": "scrapper", "cell": Vector2i(5 + int(case[1]), 5)}]
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+		sim.enemies[0].facing = Vector2.RIGHT  # 등지고 있어 보지는 못한다
+		sim.enemies[0].wait_t = 99.0
+		sim.tick(1.0 / 30.0, {"move": Vector2.UP * float(case[0])})
+		check((sim.enemies[0].state == "search") == case[2], "스틱 %.1f, %dm 밖의 적이 %s" % [case[0], int(case[1]), "들음" if case[2] else "못 들음"])
+
+
+## 0.33: 데이터의 형식 검사. 빠진 항목·틀린 형식·잘못 쓴 이름을 어느 파일의 무엇인지 알려 주고, 검사 도중 멈추지 않는다
+func _test_data_shape_033() -> void:
+	for case in [
+		[func(d): d.enemies.scrapper.erase("hp"), "enemies/scrapper: 'hp' 없음"],
+		[func(d): d.items.pistol_p12.erase("desc"), "items/pistol_p12: 'desc' 없음"],
+		[func(d): d.rules.erase("stash_slots"), "rules: 'stash_slots' 없음"],
+		[func(d): d.rules.erase("player"), "rules: 'player' 없음"],
+		[func(d): d.maps.factory.under.erase("stairs"), "maps/factory: 'under.stairs' 없음"],
+		[func(d): d.items.smg_v9.weapon.rpm = "빠름", "items/smg_v9: 'weapon.rpm'은 0보다 큰 수여야 함 (지금 \"빠름\")"],
+		[func(d): d.items.smg_v9.weapon.mag_size = 7.5, "'weapon.mag_size'은 1 이상인 정수"],
+		[func(d): d.enemies.rifleman.hp = -5.0, "'hp'은 0보다 큰 수"],
+		[func(d): d.items.smg_v9.weapon = 3.0, "'weapon'은 {항목: 값} 묶음"],
+		[func(d): d.items.smg_v9.weapon.triger = "semi", "items/smg_v9: 모르는 항목 'weapon.triger'"],
+		[func(d): d.maps.factory.buildings = [9.0, 6.0], "'buildings'은 [최소, 최대]"],
+		[func(d): d.maps.factory.size = [84.0], "'size'은 2개짜리 목록"],
+		[func(d): d.loot_tables.crate_common.entries[0].qty = [0.0, 2.0], "'entries[0].qty'은 0보다 큰 [최소, 최대]"],
+		[func(d): d.difficulty.custom.limits.enemy_hp = [0.0, 2.0], "difficulty/custom: 'limits.enemy_hp'은"],
+		[func(d): d.traders.clear(), "traders: 하나 이상"],
+	]:
+		var bad: Dictionary = db.duplicate(true)
+		case[0].call(bad)
+		check(case[1] in _errs(bad), "형식 검사: %s\n   → %s" % [case[1], _errs(bad).left(200)])
+
+
+## 0.33: 데이터만 더하거나 고쳐서 새 물건·적·지역이 동작한다 (코드는 그대로)
+func _test_new_data_033() -> void:
+	var d: Dictionary = db.duplicate(true)
+	d.items.ammo_new = d.items.ammo_9mm.duplicate(true).merged({"id": "ammo_new", "name": "새 탄", "short": "새탄"}, true)
+	d.items.ammo_new.ammo.caliber = "new"
+	d.items.gun_new = d.items.smg_v9.duplicate(true).merged({"id": "gun_new", "name": "새 총", "short": "새총"}, true)
+	d.items.gun_new.weapon.ammo = "ammo_new"
+	d.enemies.boss = d.enemies.rifleman.duplicate(true).merged({"id": "boss", "name": "새 적", "weapon": "gun_new", "hp": 400.0}, true)
+	d.maps.small = d.maps.factory.duplicate(true).merged({"id": "small", "name": "작은 지역", "size": [60.0, 50.0], "enemies": ["boss"], "conditions": ["fog"],
+		"large": {"count": [0.0, 0.0], "floors": 2.0, "length": [28.0, 28.0]}}, true)
+	d.maps.small.erase("under")
+	d.maps.small.erase("vault")
+	d.maps.small.danger = 5.0
+	d.traders.second = {"id": "second", "name": "둘째 상인", "restock_raids": 1.0, "stock": [{"id": "gun_new", "qty": 1.0}]}
+	d.rules.player.move_speed = 6.0
+	check(_errs(d) == "", "새 데이터가 검사를 통과: %s" % _errs(d))
+	DataRegistry._freeze(d)
+	var p := SaveCodec.new_profile(d)
+	p.equipment.primary = Inventory.new_stack(d.items, "gun_new", 1)
+	p.backpack = [Inventory.new_stack(d.items, "ammo_new", 30)]
+	var sim = RaidSim.new(d, "small", RaidRules.deploy(p, d, "small").loadout, 3, {}, {}, RaidRules.condition(d, "small", 0))
+	check(sim.layout.size == Vector2i(60, 100) and sim.doors.all(func(x): return x.key == "") and sim.under_row == INF, "지하와 잠긴 방이 없는 작은 지역")
+	check(not sim.enemies.is_empty() and sim.enemies.all(func(e): return e.id == "boss" and e.hp == 400.0), "새 적만 나옴")
+	sim.tick(1.0 / 30.0, {"reload": true})
+	_run(sim, float(d.items.gun_new.weapon.reload_sec) + 0.1)
+	check(sim.player.mag.primary == 30 and sim.player.ammo.primary == "ammo_new", "새 총에 새 탄을 장전: %s" % [sim.player.mag])
+	var at: Vector2 = sim.player.pos
+	sim.tick(0.1, {"move": Vector2(0.8, 0) if at.x < 30.0 else Vector2(-0.8, 0)})
+	check(absf(sim.player.pos.distance_to(at) - 0.6) < 0.01, "바꾼 이동 속도가 바로 적용")
+	# 화면에도 나온다: 상인이 둘이면 고르는 버튼, 출격할 지역
+	var g := GameState.new()
+	g.setup(d, SAVE)
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, d, null)
+	h.open_page("trader")
+	_find_button(h, "둘째 상인").pressed.emit()
+	check(h.trader_id == "second", "더한 상인을 고를 수 있음")
+	h.open_page("deploy")
+	check(d.maps.size() == 2 and h.find_children("*", "Button", true, false).any(func(b): return "작은 지역" in b.text and "★★★★★" in b.text), "더한 지역이 출격 화면에 나옴 (위험도 5)")
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
+	# 물건을 지운 뒤에도 예전 세이브를 읽는다
+	var old := SaveCodec.encode(p)
+	var r := SaveCodec.decode(old, db)
+	check(r.ok and r.profile.equipment.primary == null and r.profile.backpack.is_empty() and r.warnings.size() == 2, "없어진 총과 탄은 빼고 불러옴: %s" % [r.warnings])
+
+
 func _test_sprint_hud_032() -> void:
 	var L := _room_layout(90, 90)
 	L.spawn = Vector2i(45, 45)

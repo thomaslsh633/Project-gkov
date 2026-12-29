@@ -5,13 +5,12 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 const Combat = preload("res://core/combat.gd")
 
+## 밸런스 수치(알아채는 거리, 수색·순찰 시간, 다가서는 거리 등)는 rules.json의 enemy_ai에 있다. 여기는 동작 방식에 딸린 값만 둔다
+const BEHAVIORS := ["rush", "ranged", "dummy"]  # 바짝 붙는다 / 거리를 두고 쏜다 / 사격장 표적
 const RADIUS := 0.35
-const SEARCH_WAIT := 3.0
 const REPATH_SEC := 0.5
-const NEAR_SENSE := 2.0  # 이 안은 등 뒤라도 알아챈다
 const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
 const STRIDE := 2.0      # 이만큼(m) 갈 때마다 발소리가 난다
-const DOOR_SEC := 0.4    # 닫힌 문 앞에서 멈춰 문을 여는 시간
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
@@ -21,6 +20,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 		e.state = "patrol"
 		e.facing = (sim.player.pos - e.pos).normalized()
 		return false
+	var ai: Dictionary = sim.rules.enemy_ai
 	var w: Dictionary = sim.db.items[def.weapon].weapon
 	var speed := float(def.move_speed)
 	e.fire_cd -= dt
@@ -35,7 +35,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 
 	var to: Vector2 = sim.player.pos - e.pos
 	var dist := to.length()
-	var seen := sees(sim, e, sim.player.pos, NEAR_SENSE, sim.hide_mult())
+	var seen := sees(sim, e, sim.player.pos, float(ai.near_sense), sim.hide_mult())
 	if seen:
 		if e.state != "attack":
 			_say(sim, e, "spot")
@@ -54,9 +54,9 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 						var goal: Vector2 = e.pos + Vector2(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
 						if sim.floor_of(goal) == sim.floor_of(e.pos) and path_to(sim, e, goal):
 							break
-					e.wait_t = sim.rng.randf_range(1.0, 3.0)
+					e.wait_t = sim.rng.randf_range(float(ai.patrol_wait[0]), float(ai.patrol_wait[1]))
 			else:
-				follow(sim, e, speed * 0.5, dt)
+				follow(sim, e, speed * float(ai.patrol_speed_mult), dt)
 		"search":
 			if e.path.is_empty():
 				e.wait_t -= dt
@@ -70,7 +70,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				_investigate(sim, e, e.last_known)
 				return false
 			e.facing = to / maxf(dist, 0.001)
-			var keep := 1.5 if def.behavior == "rush" else float(w.range) * 0.6
+			var keep := float(ai.rush_keep) if def.behavior == "rush" else float(w.range) * float(ai.ranged_keep_mult)
 			# 낮은 엄폐물 뒤의 나는 보여도 못 맞힌다: 쏘지 않고 맞힐 수 있는 자리로 돌아온다
 			var clear := Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos, Grid.OVER_COVER)
 			if dist > keep or not clear:
@@ -90,7 +90,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 
 
 ## 적이 그 자리를 볼 수 있는지: 시야 거리(× range_mult)·시야각·벽·연막. near 안은 시야각을 따지지 않는다
-static func sees(sim, e: Dictionary, at: Vector2, near := NEAR_SENSE, range_mult := 1.0) -> bool:
+static func sees(sim, e: Dictionary, at: Vector2, near: float, range_mult := 1.0) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
 	var to: Vector2 = at - e.pos
 	var dist := to.length()
@@ -111,7 +111,7 @@ static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
 		_say(sim, e, "hear")
 	e.state = "search"
 	e.last_known = at
-	e.wait_t = SEARCH_WAIT
+	e.wait_t = float(sim.rules.enemy_ai.search_sec)
 	path_to(sim, e, sim.before_lift(at))
 
 
@@ -150,7 +150,7 @@ static func follow(sim, e: Dictionary, speed: float, dt: float) -> void:
 			return
 		e.facing = Vector2(way)
 		e.door_t += dt
-		if e.door_t >= DOOR_SEC:
+		if e.door_t >= float(sim.rules.enemy_ai.door_sec):
 			e.door_t = 0.0
 			sim.set_door(door, true)
 			sim.noise(e, "door")

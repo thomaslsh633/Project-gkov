@@ -1,0 +1,167 @@
+## 데이터의 형식 표: 어느 파일에 어떤 항목이 있어야 하고 어떤 값이 들어가는지. 데이터를 고칠 때 여기를 보면 된다.
+## 빠진 항목, 잘못된 형식, 이름을 잘못 쓴 항목을 시작할 때 모두 알려 준다. 항목끼리의 관계는 data_validator.gd가 본다.
+##   이름 뒤 "?"      = 없어도 된다
+##   {"*": 형식}      = 이름이 자유로운 묶음 (표의 id 등)
+##   [형식]           = 같은 형식의 목록      [형식, n] = 정확히 n개
+##   "range"          = [최소, 최대]          "range>0" = 최소가 0보다 큰 [최소, 최대]
+extends RefCounted
+
+const VALUES := {
+	"text": "글자", "flag": "true 또는 false",
+	"num": "수", "num>=0": "0 이상인 수", "num>0": "0보다 큰 수", "int>=0": "0 이상인 정수", "int>0": "1 이상인 정수",
+	"range": "[최소, 최대]", "range>0": "0보다 큰 [최소, 최대]",
+}
+const STACK := {"id": "text", "qty": "int>0"}
+
+const SHAPE := {
+	"items": {"*": {
+		"id": "text", "name": "text", "short": "text", "desc": "text", "category": "text",
+		"rarity": "int>0", "weight": "num>=0", "price": "int>=0", "max_stack": "int>0",
+		"weapon?": {
+			"class": "text", "damage": "num>0", "penetration": "num>=0", "rpm": "num>0", "range": "num>0",
+			"mag_size?": "int>0", "reload_sec?": "num>0", "spread_deg?": "num>=0", "ammo?": "text", "bullet_speed?": "num>0", "durability?": "num>0", "mod_slots?": ["text"],  # 총
+			"trigger?": "text", "burst_count?": "int>0", "burst_gap?": "num>0", "pellets?": "int>0", "armor_mult?": "num>=0",
+			"arc_deg?": "num>0",  # 근접
+		},
+		"mod?": {
+			"slot": "text", "fits": ["text"],
+			"spread_mult?": "num>=0", "mag_mult?": "num>0", "reload_add?": "num", "speed_mult?": "num>0", "noise?": "num>=0", "laser?": "flag",
+			"focus_mult?": "num>0", "move_spread_mult?": "num>=0", "kick_mult?": "num>=0", "kick_decay_mult?": "num>0",
+			"assist_deg?": "num>=0", "look_ahead?": "num>=0", "light?": "num>=0",
+		},
+		"ammo?": {
+			"caliber": "text", "damage_mult?": "num>=0", "penetration?": "num", "armor_mult?": "num>=0", "speed_mult?": "num>0", "bleed?": "num>=0",
+			"pellets?": "int>0", "damage?": "num>0", "spread_mult?": "num>=0", "range_mult?": "num>0",
+		},
+		"armor?": {"class": "int>0", "durability": "num>0", "speed_mult?": "num>0", "vision_mult?": "num>0"},  # 헬멧과 방어구
+		"bag?": {"slots": "int>0"},
+		"consumable?": {"heal": "num>=0", "use_sec": "num>0", "stop_bleed?": "flag", "numb_sec?": "num>0", "uses?": "int>0"},
+		"tool?": {"repair": "text", "amount": "num>0"},
+		"throw?": {"kind": "text", "fuse_sec": "num>0", "radius": "num>0", "damage?": "num>0", "penetration?": "num>=0", "bleed?": "num>=0", "sec?": "num>0"},
+	}},
+	"traders": {"*": {"id": "text", "name": "text", "restock_raids": "int>0", "stock": [STACK]}},
+	"loot_tables": {"*": {"id": "text", "rolls": "range", "entries": [{"id": "text", "weight": "num>0", "qty": "range>0"}]}},
+	"enemies": {"*": {
+		"id": "text", "name": "text", "hp": "num>0", "xp?": "num>=0", "move_speed": "num>=0", "behavior": "text",
+		"weapon": "text", "armor?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
+		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"]},
+		"skin": "text", "drop_table": "text",
+	}},
+	"maps": {"*": {
+		"id": "text", "name": "text", "danger": "int>0", "time_limit_sec": "num>0", "extract_hold_sec": "num>0",
+		"crate_search_sec": "num>0", "body_search_sec": "num>0", "spawn_safe_radius": "num>0", "enemy_spacing": "num>0",
+		"size": ["int>0", 2], "enemies": ["text"], "enemy_per_1000_cells": "range", "crate_tables": ["text"], "crate_count": "range",
+		"buildings": "range", "two_story": "range", "large": {"count": "range", "floors": "int>0", "length": "range"},
+		"fences": "range", "cover": "range", "grass": "range",
+		"under?": {"stairs": "range", "crates": "range", "enemies": "range", "crate_tables": ["text"]},  # 지하 시설
+		"vault?": {"key": "text", "table": "text"},  # 잠긴 방
+		"conditions": ["text"],
+	}},
+	"conditions": {"*": {"id": "text", "name": "text", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},
+	"difficulty": {"*": {
+		"id": "text", "name": "text",
+		"enemy_count": "num>0", "enemy_hp": "num>0", "enemy_damage": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0",
+		"enemy_reaction": "num>0", "enemy_spread": "num>0", "enemy_bullet_speed": "num>0",
+		"limits?": {  # 직접 설정에서 고를 수 있는 범위
+			"enemy_count?": "range>0", "enemy_hp?": "range>0", "enemy_damage?": "range>0", "enemy_vision?": "range>0", "enemy_hearing?": "range>0",
+			"enemy_reaction?": "range>0", "enemy_spread?": "range>0", "enemy_bullet_speed?": "range>0"},
+	}},
+	"quests": {"*": {
+		"id": "text", "name": "text", "giver": "text", "text": "text", "requires?": "text",
+		"goal": {"type": "text", "id": "text", "qty": "int>0"},
+		"reward": {"credits?": "int>=0", "xp?": "num>=0", "items?": [STACK]},
+	}},
+	"facilities": {"*": {"id": "text", "name": "text", "levels": [{
+		"level?": "int>0", "credits": "int>=0", "items": [STACK], "effect": {"stash_slots?": "int>0", "safe_pouch_slots?": "int>0"}}]}},
+	"recipes": {"*": {"id": "text", "qty": "int>0", "level?": "int>0", "credits?": "int>=0", "items": [STACK]}},
+	"base": {"legend?": "text", "layout": ["text"], "stations": {"*": {"name": "text", "page": "text"}}, "interact_range": "num>0", "move_speed": "num>0"},
+	"range": {
+		"name": "text", "legend?": "text", "layout": ["text"], "target": "text", "exit_progress?": "text", "free_ammo_stacks": "int>=0",
+		"time_limit_sec": "num>0", "extract_hold_sec": "num>0", "crate_search_sec": "num>0", "body_search_sec": "num>0",
+	},
+	"rig": {
+		"texture_size": "int>0", "meters_per_texel": "num>0", "outer_inflate": "num>=0", "facing?": "text",
+		"parts": [{"id": "text", "parent": "text", "size": ["num>0", 3], "uv": ["num>=0", 2], "outer_uv": ["num>=0", 2], "pivot": ["num", 3], "origin": ["num", 3]}],
+		"sockets": [{"id": "text", "part": "text", "offset": ["num", 3]}],
+	},
+	"rules": {
+		"save_version": "int>0",
+		"start_credits": "int>=0", "starter_kit_credit_threshold": "int>=0", "starter_kit": [STACK],
+		"stash_slots": "int>0", "safe_pouch_slots": "int>=0", "quick_slots": "int>0", "base_carry_weight": "num>0", "overweight_speed_mult": "num>0",
+		"equipment_slots": {"primary": "text", "secondary": "text", "melee": "text", "helmet": "text", "armor": "text", "bag": "text"},
+		"mod_slots_by_rarity": ["int>=0", 5],
+		"sell_price_mult": "num>=0", "repair_price_mult": "num>=0",
+		"xp": {"extract": "num>=0", "levels": ["num>=0"]},
+		"player": {
+			"hp": "num>0", "stamina": "num>0", "stamina_regen": "num>=0", "radius": "num>0",
+			"move_speed": "num>0", "walk_mult": "num>0", "heal_move_mult": "num>=0", "step_noise_range": "num>=0",
+			"sprint_mult": "num>0", "sprint_stamina": "num>=0", "sprint_recover": "num>=0", "sprint_noise_range": "num>=0",
+			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "num>0", "throw_speed": "num>0"},
+		"controls": {
+			"move_dead": "num>=0", "walk_zone": "num>0", "sprint_zone": "num>0", "aim_dead": "num>0",
+			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0"},
+		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
+		"interact_range": "num>0", "extract_radius": "num>0",
+		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "armor_block_mult": "num>=0", "armor_wear_per_damage": "num>=0",
+		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0",
+		"enemy_reaction_sec": "num>=0", "enemy_spread_mult": "num>=0",
+		"enemy_ai": {"near_sense": "num>=0", "search_sec": "num>=0", "patrol_speed_mult": "num>=0", "patrol_wait": "range",
+			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0"},
+		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
+		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
+	},
+}
+
+
+static func check(db: Dictionary) -> PackedStringArray:
+	var e := PackedStringArray()
+	for table in SHAPE:
+		var file: String = "character_rig" if table == "rig" else table
+		var rows = db.get(table, {})
+		if SHAPE[table].has("*"):
+			for id in rows:
+				_check(e, "%s/%s" % [file, id], "", rows[id], SHAPE[table]["*"])
+		else:
+			_check(e, file, "", rows, SHAPE[table])
+	return e
+
+
+static func _check(e: PackedStringArray, where: String, path: String, v, spec) -> void:
+	if spec is Dictionary:
+		if not v is Dictionary:
+			e.append("%s: '%s'은 {항목: 값} 묶음이어야 함" % [where, path])
+			return
+		for k in v:
+			if not (spec.has("*") or spec.has(k) or spec.has(k + "?")):
+				e.append("%s: 모르는 항목 '%s'" % [where, _join(path, k)])
+		for k: String in (v if spec.has("*") else spec):
+			var key := k.trim_suffix("?")
+			if v.has(key):
+				_check(e, where, _join(path, key), v[key], spec.get("*", spec.get(k)))
+			elif not k.ends_with("?"):
+				e.append("%s: '%s' 없음" % [where, _join(path, key)])
+	elif spec is Array:
+		if not v is Array or spec.size() == 2 and v.size() != spec[1]:
+			e.append("%s: '%s'은 %s목록이어야 함" % [where, path, "%d개짜리 " % spec[1] if spec.size() == 2 else ""])
+			return
+		for i in v.size():
+			_check(e, where, "%s[%d]" % [path, i], v[i], spec[0])
+	elif not _ok(v, spec):
+		e.append("%s: '%s'은 %s여야 함 (지금 %s)" % [where, path, VALUES[spec], JSON.stringify(v)])
+
+
+static func _join(path: String, key: String) -> String:
+	return key if path == "" else path + "." + key
+
+
+static func _ok(v, spec: String) -> bool:
+	match spec:
+		"text":
+			return v is String
+		"flag":
+			return v is bool
+		"range", "range>0":
+			return v is Array and v.size() == 2 and _ok(v[0], "num>=0" if spec == "range" else "num>0") and _ok(v[1], "num>=0") and v[0] <= v[1]
+	if not (v is float or v is int) or spec.begins_with("int") and v != floorf(v):
+		return false
+	return v > 0 if spec.ends_with(">0") else v >= 0 if spec.ends_with(">=0") else true

@@ -1,17 +1,7 @@
 {
   "save_version": 1,
+
   "start_credits": 1500,
-  "stash_slots": 60,
-  "safe_pouch_slots": 2,
-  "base_carry_weight": 25.0,
-  "overweight_speed_mult": 0.6,
-  "armor_block_mult": 0.4,
-  "armor_wear_per_damage": 0.15,
-  "sell_price_mult": 0.5,
-  "repair_price_mult": 0.4,
-  "weapon_wear_per_shot": 0.25,
-  "worn_spread_max": 1.0,
-  "bleed_dps": 1.5,
   "starter_kit_credit_threshold": 400,
   "starter_kit": [
     { "id": "pistol_p12", "qty": 1 },
@@ -19,30 +9,43 @@
     { "id": "ammo_9mm", "qty": 48 },
     { "id": "bandage", "qty": 2 }
   ],
-  "player": { "hp": 100, "stamina": 100, "move_speed": 4.0, "walk_mult": 0.5, "stamina_regen": 15, "radius": 0.3,
-              "sprint_mult": 1.5, "sprint_stamina": 35, "sprint_recover": 50,
-              "roll_sec": 0.35, "roll_speed": 9.0, "roll_stamina": 30, "step_noise_range": 6.0,
+  "sell_price_mult": 0.5,
+  "repair_price_mult": 0.4,
+  "xp": { "extract": 100, "levels": [0, 150, 400, 750, 1200, 1800, 2600, 3600, 5000, 7000] },
+
+  "stash_slots": 60,
+  "safe_pouch_slots": 2,
+  "quick_slots": 3,
+  "base_carry_weight": 25.0,
+  "overweight_speed_mult": 0.6,
+  "equipment_slots": { "primary": "weapon", "secondary": "weapon", "melee": "weapon", "helmet": "helmet", "armor": "armor", "bag": "bag" },
+  "mod_slots_by_rarity": [3, 4, 5, 6, 6],
+
+  "player": { "hp": 100, "stamina": 100, "stamina_regen": 15, "radius": 0.3,
+              "move_speed": 4.0, "walk_mult": 0.5, "heal_move_mult": 0.5, "step_noise_range": 6.0,
+              "sprint_mult": 1.5, "sprint_stamina": 35, "sprint_recover": 50, "sprint_noise_range": 10.0,
+              "roll_sec": 0.35, "roll_speed": 9.0, "roll_stamina": 30,
               "throw_range": 9.0, "throw_speed": 14.0 },
   "controls": { "move_dead": 0.15, "walk_zone": 0.55, "sprint_zone": 0.95, "aim_dead": 0.2,
                 "focus_sec": 0.6, "move_spread_mult": 2.0, "still_spread_mult": 0.4, "recoil_focus": 0.3,
                 "kick_spread": 1.5, "kick_decay": 8.0 },
-  "noise": { "walk": 8, "step": 14, "talk": 14, "door": 16, "shot": 45 },
-  "lift": { "floor_sec": 1.5, "door_sec": 0.6 },
-  "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5 },
-  "mod_slots_by_rarity": [3, 4, 5, 6, 6],
-  "quick_slots": 3,
-  "xp": { "extract": 100, "levels": [0, 150, 400, 750, 1200, 1800, 2600, 3600, 5000, 7000] },
-  "headshot_chance": 0.2,
+  "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5, "smoke_near": 1.5 },
   "interact_range": 1.3,
   "extract_radius": 1.5,
+
+  "headshot_chance": 0.2,
+  "bleed_dps": 1.5,
+  "armor_block_mult": 0.4,
+  "armor_wear_per_damage": 0.15,
+  "weapon_wear_per_shot": 0.25,
+  "worn_spread_max": 1.0,
+  "blast_edge_mult": 0.3,
+
   "enemy_reaction_sec": 0.5,
   "enemy_spread_mult": 2.0,
-  "equipment_slots": {
-    "primary": "weapon",
-    "secondary": "weapon",
-    "melee": "weapon",
-    "helmet": "helmet",
-    "armor": "armor",
-    "bag": "bag"
-  }
+  "enemy_ai": { "near_sense": 2.0, "search_sec": 3.0, "patrol_speed_mult": 0.5, "patrol_wait": [1.0, 3.0],
+                "rush_keep": 1.5, "ranged_keep_mult": 0.6, "door_sec": 0.4 },
+  "noise": { "walk": 8, "step": 14, "talk": 14, "door": 16, "shot": 45 },
+
+  "lift": { "floor_sec": 1.5, "door_sec": 0.6 }
 }

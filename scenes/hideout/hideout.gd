@@ -284,6 +284,14 @@ func _trader_page(profile: Dictionary) -> void:
 	var only: Array = HideoutLogic.FILTERS[filter_index][1]  # 창고 필터를 상인 물건에도 같이 쓴다
 	var list := _section(right, "%s%s · 재고 갱신 %d회" % [trader.name, "" if only.is_empty() else " · " + HideoutLogic.FILTERS[filter_index][0],
 			Shop.restock_in(profile, db, trader_id)])
+	if db.traders.size() > 1:
+		var chips := HBoxContainer.new()
+		list.add_child(chips)
+		for id in db.traders:
+			var b := _button(db.traders[id].name, func(): trader_id = id; sel = {}; refresh())
+			b.toggle_mode = true
+			b.button_pressed = id == trader_id
+			chips.add_child(b)
 	var grid := _new_grid(_scroll(list), _cols(half))
 	for entry in trader.stock:
 		if not (only.is_empty() or db.items[entry.id].category in only):
@@ -374,7 +382,7 @@ func _deploy_page(profile: Dictionary) -> void:
 		b.button_pressed = id == map_id
 		b.custom_minimum_size = Vector2(0, 96)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.text = "%s\n제한 %d분 · 위험도 %s" % [md.name, int(md.time_limit_sec) / 60, "★".repeat(int(md.danger)) + "☆".repeat(3 - int(md.danger))]
+		b.text = "%s\n제한 %d분 · 위험도 %s" % [md.name, int(md.time_limit_sec) / 60, "★".repeat(int(md.danger)) + "☆".repeat(maxi(0, 3 - int(md.danger)))]
 		b.pressed.connect(func(): map_id = id; refresh())
 		maps.add_child(b)
 	var m: Dictionary = db.maps[map_id]

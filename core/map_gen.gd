@@ -57,7 +57,8 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 	var plans := []
 	for i in rng.randi_range(int(map.large.count[0]), int(map.large.count[1])):
 		plans.append({"kind": "large", "floors": int(map.large.floors)})
-	plans.append({"kind": "vault", "floors": 1})
+	if map.has("vault"):
+		plans.append({"kind": "vault", "floors": 1})
 	var tall := rng.randi_range(int(map.two_story[0]), int(map.two_story[1]))
 	for i in rng.randi_range(int(map.buildings[0]), int(map.buildings[1])):
 		plans.append({"kind": "house", "floors": 2 if i < tall else 1})
@@ -223,7 +224,7 @@ static func _house(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 			var sides := SIDES.duplicate()
 			for i in 2:
 				var dir: Vector2i = sides.pop_at(rng.randi_range(0, sides.size() - 1))
-				var row := _face(r, dir)
+				var row := face(r, dir)
 				var spots := range(1, row.size(), BAY).filter(func(k): return not in_well(b, row[k]))
 				var k: int = spots[rng.randi_range(0, spots.size() - 1)]
 				for c in [row[k], row[k + 1]]:
@@ -234,14 +235,14 @@ static func _house(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 ## 바깥벽의 BAY마다 가운데 두 칸에 창: 어느 건물이든 크기와 간격이 같고 위아래 층이 줄을 맞춘다. 출입구와 계단실은 비운다
 static func _windows(walls: PackedByteArray, size: Vector2i, b: Dictionary, o: Vector2i) -> void:
 	for dir in SIDES:
-		var row := _face(b.rect, dir)
+		var row := face(b.rect, dir)
 		for k in row.size():
 			if k % BAY in [1, 2] and not in_well(b, row[k]) and Grid.side(walls, size, row[k] + o, dir) == Grid.WALL:
 				Grid.put_side(walls, size, row[k] + o, dir, Grid.WINDOW)
 
 
 ## 건물의 dir 쪽 바깥벽에 붙은 칸들
-static func _face(r: Rect2i, dir: Vector2i) -> Array:
+static func face(r: Rect2i, dir: Vector2i) -> Array:
 	var first := Vector2i(r.end.x - 1 if dir.x > 0 else r.position.x, r.end.y - 1 if dir.y > 0 else r.position.y)
 	return range(r.size.x if dir.x == 0 else r.size.y).map(func(k): return first + Vector2i(absi(dir.y), absi(dir.x)) * k)
 
@@ -354,7 +355,7 @@ static func _stock_under(map: Dictionary, walls: PackedByteArray, size: Vector2i
 	var o := Vector2i(0, size.y - int(map.size[1]))
 	for i in rng.randi_range(int(map.under.crates[0]), int(map.under.crates[1])):
 		var r: Rect2i = under.rooms[rng.randi_range(0, under.rooms.size() - 1)]
-		var row := _face(Rect2i(r.position + o, r.size), SIDES[rng.randi_range(0, 3)])
+		var row := face(Rect2i(r.position + o, r.size), SIDES[rng.randi_range(0, 3)])
 		var c: Vector2i = row[rng.randi_range(0, row.size() - 1)]
 		if not doorway.has(c) and not crates.any(func(k): return k.cell == c):
 			crates.append({"cell": c, "table": map.under.crate_tables[rng.randi_range(0, map.under.crate_tables.size() - 1)]})

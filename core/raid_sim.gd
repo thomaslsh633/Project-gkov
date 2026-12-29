@@ -30,7 +30,6 @@ const ENEMY_RADIUS := EnemyAI.RADIUS
 const STEP_SEC := 0.5    # 달리는 발소리 간격
 const WEAPON_SLOTS := ["primary", "secondary", "melee"]  # 교체 순서
 const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알린다. 더 큰 소리는 바로 (연사가 파형으로 뒤덮이지 않게)
-const SMOKE_NEAR := 1.5  # 연막 속에서도 이만큼은 보인다 (m)
 
 var db: Dictionary
 var map_def: Dictionary
@@ -238,14 +237,14 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	if p.moving:
 		var speed := float(pr.move_speed) * (1.0 if p.numb_t > 0.0 else Loadout.speed_mult(loadout, db))  # 진통제: 무게를 잊는다
 		speed *= float(pr.walk_mult) if p.walking else float(pr.sprint_mult) if p.sprinting else 1.0
-		speed *= 0.5 if p.heal_left > 0.0 else 1.0
+		speed *= float(pr.heal_move_mult) if p.heal_left > 0.0 else 1.0
 		_step_player(move.normalized() * speed * dt)
 		p.facing = move.normalized()
 		opened = -1
 		p.step_t -= dt
 		if not p.walking and p.step_t <= 0.0:
 			p.step_t = STEP_SEC
-			EnemyAI.hear(self, p.pos, float(pr.step_noise_range))
+			EnemyAI.hear(self, p.pos, float(pr.sprint_noise_range if p.sprinting else pr.step_noise_range))
 
 	# 조준 스틱은 방향만 돌리고, 쏘는 것은 사격 버튼뿐이다 (방향을 돌리다 잘못 쏘지 않게)
 	var w = _weapon_def(p.slot)
@@ -424,7 +423,7 @@ func hide_mult() -> float:
 
 ## a와 b 사이를 연막이 가리는지
 func smoke_between(a: Vector2, b: Vector2) -> bool:
-	return not smokes.is_empty() and a.distance_to(b) > SMOKE_NEAR \
+	return not smokes.is_empty() and a.distance_to(b) > float(rules.vision.smoke_near) \
 			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
 
 
@@ -466,7 +465,7 @@ func vision_polygon(rays := 360) -> PackedVector2Array:
 		for s in smokes:
 			var t := 0.0 if player.pos.distance_to(s.pos) < s.r else Grid.ray_circle(player.pos, d, s.pos, s.r)
 			if t >= 0.0:
-				reach = minf(reach, maxf(t, SMOKE_NEAR))
+				reach = minf(reach, maxf(t, float(rules.vision.smoke_near)))
 		pts.append(player.pos + d * Grid.ray(layout.walls, layout.size, player.pos, d, reach))
 	return pts
 
