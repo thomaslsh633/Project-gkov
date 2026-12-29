@@ -68,6 +68,7 @@
       { "id": "mod_2x", "weight": 5, "qty": [1, 1] },
       { "id": "mod_silencer", "weight": 5, "qty": [1, 1] },
       { "id": "mod_laser", "weight": 4, "qty": [1, 1] },
+      { "id": "mod_fcs", "weight": 2, "qty": [1, 1] },
       { "id": "mod_angled", "weight": 3, "qty": [1, 1] },
       { "id": "mod_solid", "weight": 3, "qty": [1, 1] },
       { "id": "helmet_heavy", "weight": 3, "qty": [1, 1] },

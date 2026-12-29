@@ -39,7 +39,7 @@ const DETAIL_W := 440.0  # 가운데 판의 가장 넓은 폭
 
 
 ## 사격각: 탄퍼짐만큼 벌어진 반투명 부채꼴 하나. 멈춰 겨눌수록 좁아져 끝내 한 줄의 사격선이 된다.
-## 면은 아주 옅게, 테두리 선은 조금 진하게. 맞는 적이 있으면 진해진다. 조준 중이 아니면 그리지 않는다.
+## 내 총알 위에 겹치므로 총알이 비쳐 보일 만큼만: 면은 거의 투명하게, 테두리 선은 조금 진하게. 맞는 적이 있으면 진해진다. 조준 중이 아니면 그리지 않는다.
 ## 부채꼴 끝의 눈금 4개는 퍼짐만큼 벌어지고, 모일수록 붙는다 (십자선이 아니라 부채꼴의 일부).
 class AimView extends Control:
 	const LINE_PX := 3.0  # 끝 폭이 이보다 좁으면 선으로 그린다
@@ -53,19 +53,19 @@ class AimView extends Control:
 	var laser := false  # 레이저 부착물: 가운데 사격선을 늘 그린다
 
 	func _draw() -> void:
-		var edge := Color(1, 1, 1, 0.6 if on_enemy else 0.42)
+		var edge := Color(1, 1, 1, 0.3 if on_enemy else 0.18)
 		if laser:
-			draw_line(origin, end, Color(1, 1, 1, 0.8), 1.5, true)
-			draw_circle(end, 3.5, Color(1, 1, 1, 0.95))
+			draw_line(origin, end, Color(1, 1, 1, 0.35), 1.5, true)
+			draw_circle(end, 3.5, Color(1, 1, 1, 0.8))
 		if left.distance_to(right) < LINE_PX:
 			draw_line(origin, end, edge, 2.0, true)
 		else:
-			draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.12 if on_enemy else 0.07))
+			draw_colored_polygon(PackedVector2Array([origin, left, right]), Color(1, 1, 1, 0.05 if on_enemy else 0.03))
 			draw_polyline(PackedVector2Array([origin, left, right, origin]), edge, 1.5, true)
 		var far := minf(TICK_PX, origin.distance_to(end))
 		for i in 4:
 			var d := origin.direction_to(left.lerp(right, i / 3.0))
-			draw_line(origin + d * (far - TICK), origin + d * far, Color(1, 1, 1, 0.9), 2.5, true)
+			draw_line(origin + d * (far - TICK), origin + d * far, Color(1, 1, 1, 0.45), 2.5, true)
 
 
 ## 상호작용 표시: 대상 한가운데 작은 흰 원. 수색이 진행되면 차오르고 끝나면 꽉 찬 원
@@ -472,6 +472,8 @@ func read_input() -> Dictionary:
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length(1.0)
 	if Input.is_physical_key_pressed(KEY_CTRL):
 		keys *= 0.4
+	elif not Input.is_physical_key_pressed(KEY_ALT):  # Alt = 스틱을 끝까지 민 것 (전력질주)
+		keys *= 0.9
 	var arrows := Vector2(
 		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
@@ -522,6 +524,10 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max
 	_stamina.value = s.stamina
+	_stamina.modulate.a = 0.4 if s.tired else 1.0  # 지침: 다시 밝아질 때까지 전력질주 못 함
+	if _stick.hot != s.sprinting:
+		_stick.hot = s.sprinting
+		_stick.queue_redraw()
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
 	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")

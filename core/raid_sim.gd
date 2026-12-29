@@ -83,7 +83,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	var pr: Dictionary = rules.player
 	player = {
 		"pos": _center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
-		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "step_t": 0.0,
+		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "sprinting": false, "tired": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0,
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
@@ -165,7 +165,7 @@ func hud() -> Dictionary:
 		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
 		"hp": player.hp, "hp_max": float(rules.player.hp),
-		"stamina": player.stamina, "stamina_max": float(rules.player.stamina),
+		"stamina": player.stamina, "stamina_max": float(rules.player.stamina), "sprinting": player.sprinting, "tired": player.tired,
 		"time_left": time_left,
 		"weapon": ("무기 없음" if not w else db.items[loadout.equipment[player.slot].id].name
 				+ ("" if loaded == "" else " · " + db.items[loaded].short)),
@@ -203,6 +203,8 @@ func _update_player(dt: float, input: Dictionary) -> void:
 	p.numb_t = maxf(0.0, p.numb_t - dt)
 	p.kick = maxf(0.0, p.kick - float(ctl.kick_decay) * _handling("kick_decay_mult", 1.0) * dt)
 	p.stamina = minf(float(pr.stamina), p.stamina + float(pr.stamina_regen) * dt)
+	p.tired = p.tired and p.stamina < float(pr.sprint_recover)
+	p.sprinting = false
 	var move: Vector2 = input.get("move", Vector2.ZERO).limit_length(1.0)
 
 	# 구르기: 재장전·치료·수색을 끊고, 구르는 동안은 다른 행동을 하지 않으며 총알이 스쳐 지나간다
@@ -225,12 +227,17 @@ func _update_player(dt: float, input: Dictionary) -> void:
 		p.focus = 0.0
 		return
 
-	# 이동: 걷기 구간은 느리고 조용하다, 달리면 발소리가 난다
+	# 이동: 걷기 구간은 느리고 조용하다, 달리면 발소리가 난다. 스틱을 끝까지 밀면 스태미나를 쓰며 전력질주하고, 바닥나면 어느 정도 찰 때까지 못 한다
 	p.moving = move.length() > float(ctl.move_dead)
 	p.walking = p.moving and move.length() < float(ctl.walk_zone)
+	var hands_busy: bool = input.get("aim", Vector2.ZERO).length() >= float(ctl.aim_dead) or input.get("fire", false) or p.heal_left > 0.0
+	p.sprinting = move.length() >= float(ctl.sprint_zone) and not p.tired and not hands_busy
+	if p.sprinting:
+		p.stamina = maxf(0.0, p.stamina - float(pr.sprint_stamina) * dt)  # 회복(stamina_regen)은 달리는 동안에도 더해진다
+		p.tired = p.stamina == 0.0
 	if p.moving:
 		var speed := float(pr.move_speed) * (1.0 if p.numb_t > 0.0 else Loadout.speed_mult(loadout, db))  # 진통제: 무게를 잊는다
-		speed *= float(pr.walk_mult) if p.walking else 1.0
+		speed *= float(pr.walk_mult) if p.walking else float(pr.sprint_mult) if p.sprinting else 1.0
 		speed *= 0.5 if p.heal_left > 0.0 else 1.0
 		_step_player(move.normalized() * speed * dt)
 		p.facing = move.normalized()
@@ -464,9 +471,12 @@ func vision_polygon(rays := 360) -> PackedVector2Array:
 	return pts
 
 
-## 조준 보정: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적
+## 자동 사격통제 장치(부착물)를 단 총만: 바라보는 방향 assist_deg 안에서 보이는 가장 가까운 적
 func _auto_target(max_range: float) -> int:
 	var best := -1
+	var half := deg_to_rad(_handling("assist_deg", 0.0))
+	if half <= 0.0:
+		return best
 	var best_d := max_range
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
@@ -474,7 +484,7 @@ func _auto_target(max_range: float) -> int:
 			continue
 		var to: Vector2 = e.pos - player.pos
 		var d := to.length()
-		if d < best_d and absf(player.facing.angle_to(to)) <= deg_to_rad(float(ctl.assist_deg) + _handling("assist_add", 0.0)) \
+		if d < best_d and absf(player.facing.angle_to(to)) <= half \
 				and Grid.line_of_sight(layout.walls, layout.size, player.pos, e.pos, Grid.OVER_COVER) and not smoke_between(player.pos, e.pos):
 			best = i
 			best_d = d

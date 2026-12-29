@@ -126,7 +126,7 @@ class Stick extends Control:
 	var active := false
 	var home := Vector2.ZERO
 	var zone := 0.0     # 안쪽 링 (왼쪽: 걷기 구간, 오른쪽: 사격 시작 경계)
-	var hot := false    # 사격 중이면 바깥 링을 굵게
+	var hot := false    # 바깥 링을 굵게: 전력질주 중 (조작키 편집에서는 고른 스틱)
 
 	func value() -> Vector2:
 		return (knob - origin) / STICK_RADIUS if active else Vector2.ZERO

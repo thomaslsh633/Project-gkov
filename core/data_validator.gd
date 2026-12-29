@@ -25,15 +25,15 @@ const RULE_KEYS := ["save_version", "start_credits", "stash_slots", "safe_pouch_
 	"repair_price_mult", "weapon_wear_per_shot", "worn_spread_max", "bleed_dps",
 	"starter_kit_credit_threshold", "starter_kit", "equipment_slots", "player", "headshot_chance",
 	"interact_range", "extract_radius", "enemy_reaction_sec", "enemy_spread_mult", "controls", "vision", "noise", "lift", "mod_slots_by_rarity", "quick_slots", "xp"]
-const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius",
+const PLAYER_KEYS := ["hp", "stamina", "move_speed", "walk_mult", "stamina_regen", "radius", "sprint_mult", "sprint_stamina", "sprint_recover",
 	"roll_sec", "roll_speed", "roll_stamina", "step_noise_range", "throw_range", "throw_speed"]
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
 const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability", "mod_slots"]
 const MELEE_KEYS := ["arc_deg"]
 const DIFFICULTY_KEYS := ["enemy_count", "enemy_hp", "enemy_damage", "enemy_vision", "enemy_hearing",
 	"enemy_reaction", "enemy_spread", "enemy_bullet_speed"]
-const CONTROL_KEYS := ["move_dead", "walk_zone", "aim_dead",
-	"assist_deg", "focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
+const CONTROL_KEYS := ["move_dead", "walk_zone", "sprint_zone", "aim_dead",
+	"focus_sec", "move_spread_mult", "still_spread_mult", "recoil_focus", "kick_spread", "kick_decay"]
 const VISION_KEYS := ["range", "deg", "near_radius", "grass_mult"]
 const NOISE_KEYS := ["walk", "step", "talk", "door", "shot"]  # 적이 내는 소리 (RaidSim.noise)
 ## 종류마다 더 있어야 하는 필드
@@ -234,8 +234,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for k in CONTROL_KEYS:
 		if not ctl.has(k):
 			e.append("rules: controls.%s 없음" % k)
-	if ctl.has_all(["move_dead", "walk_zone"]) and not (0.0 <= float(ctl.move_dead) and ctl.move_dead < ctl.walk_zone and ctl.walk_zone < 1.0):
-		e.append("rules: controls는 0 <= move_dead < walk_zone < 1")
+	if ctl.has_all(["move_dead", "walk_zone", "sprint_zone"]) and not (0.0 <= float(ctl.move_dead) and ctl.move_dead < ctl.walk_zone and ctl.walk_zone < ctl.sprint_zone and ctl.sprint_zone <= 1.0):
+		e.append("rules: controls는 0 <= move_dead < walk_zone < sprint_zone <= 1")
 	if ctl.has("aim_dead") and not (0.0 <= float(ctl.aim_dead) and ctl.aim_dead < 1.0):
 		e.append("rules: controls는 0 <= aim_dead < 1")
 	var vis: Dictionary = rules.get("vision", {})

@@ -43,7 +43,7 @@ const WARM_FRAMES := 3     # 로딩창이 덮고 있는 동안 한 번씩 그려
 ## 지도 좌표와 바닥에서의 높이 -> 월드 (층과 계단은 화면이 안다)
 var place := func(p: Vector2, y: float) -> Vector3: return Vector3(p.x, y, p.y)
 var story := func(_p: Vector2) -> int: return 0  # 몇 층인지. 바닥 자국은 층마다 다른 렌더 층에 둔다: 카메라가 위층 것을 그리지 않게
-var edge := func(at: Vector3) -> Vector3: return at  # 화면 밖의 자리를 화면 가장자리로 당긴다 (카메라는 화면이 안다)
+var in_view := func(_at: Vector3) -> bool: return true  # 화면에 보이는 자리인지 (카메라는 화면이 안다)
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
@@ -474,14 +474,16 @@ func _pulse(at: Vector2, radius: float) -> void:
 	_next_pulse = (_next_pulse + 1) % _pulses.size()
 
 
-## 보이지 않는 적의 소리: 내가 선 층의 바닥에 파형을 띄운다. 멀수록 흐리고 자리가 더 빗나간다
+## 보이지 않는 적의 소리: 내가 선 층의 바닥에 파형을 띄운다. 멀수록 흐리고 자리가 더 빗나간다. 화면 밖은 방향 호(FxOverlay.sound)만 알린다
 func _noise(e: Dictionary, sim) -> void:
 	var off: Vector2 = sim.flat(e.at) - sim.flat(sim.player.pos)
 	off += Vector2.from_angle(_rng.randf() * TAU) * _rng.randf() * off.length() * WAVE_BLUR
-	var at: Vector3 = place.call(sim.player.pos, 0.05) + Vector3(off.x, 0, off.y).limit_length(30.0)  # 더 먼 소리는 어차피 화면 가장자리에 뜬다
+	var at: Vector3 = place.call(sim.player.pos, 0.05) + Vector3(off.x, 0, off.y)
+	if not in_view.call(at):
+		return
 	if _wave_list.size() == MAX_WAVES:
 		_wave_list.pop_front()
-	_wave_list.append({"at": edge.call(at), "r": WAVE_R[e.kind], "t": 0.0, "up": e.up,
+	_wave_list.append({"at": at, "r": WAVE_R[e.kind], "t": 0.0, "up": e.up,
 		"color": Color(TRACER_ENEMY if e.kind == "shot" else NOISE, lerpf(0.45, 1.0, e.volume))})
 
 

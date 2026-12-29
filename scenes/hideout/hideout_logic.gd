@@ -23,7 +23,7 @@ const RARITY_NAMES := ["", "흔함", "쓸 만함", "드묾", "희귀", "최상�
 ## 부착물 조작감 효과: 키 -> [문구, 곱할 값, 더할 값]
 const MOD_EFFECTS := {"focus_mult": ["조준 모이는 시간 %+.0f%%", 100.0, -100.0], "move_spread_mult": ["이동 중 퍼짐 %+.0f%%", 100.0, -100.0],
 	"kick_mult": ["반동 %+.0f%%", 100.0, -100.0], "kick_decay_mult": ["반동 회복 %+.0f%%", 100.0, -100.0],
-	"assist_add": ["조준 보조 %+.0f°", 1.0, 0.0], "look_ahead": ["시야 앞당김 %+.0fm", 1.0, 0.0]}
+	"assist_deg": ["자동 조준 ±%.0f°", 1.0, 0.0], "look_ahead": ["시야 앞당김 %+.0fm", 1.0, 0.0]}
 const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니", "loot": "전리품"}
 const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로", "loot": "상자로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)

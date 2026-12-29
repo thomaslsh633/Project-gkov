@@ -384,7 +384,8 @@ func _draw_bullets() -> void:
 | muzzle | mod_comp ✓ | 보정기 | `kick_spread` −30% | smg, rifle |
 | grip | mod_grip ✓ | 앞손잡이 | `spread_deg` −20% | smg, rifle, shotgun |
 | stock | mod_stock ✓ | 접이식 개머리판 | `kick_decay` +30% | smg, rifle, shotgun |
-| tactical | mod_laser ✓ | 레이저 | 조준 보조 각 +5°. 대신 적이 레이저를 보고 의심 | 전부 |
+| tactical | mod_laser ✓ | 레이저 | 이동 중 퍼짐 −20%(0.32). 대신 적이 레이저를 보고 의심 | 전부 |
+| tactical | mod_fcs ✓ | 자동 사격통제 장치 | 앞 ±15°의 보이는 적에게 자동 조준(0.32에서 기본 기능을 옮김) | 전부 |
 | tactical | mod_light ✓ | 손전등 | 밤에 시야 거리 85%까지. 대신 적에게 낮처럼 보임 | 전부 |
 | mag | mod_extmag ✓ | 확장 탄창 | `mag_size` +50%, 장전 +0.3초 | pistol, smg, rifle |
 

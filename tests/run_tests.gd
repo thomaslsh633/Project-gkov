@@ -64,6 +64,7 @@ func _initialize() -> void:
 		test_grid()
 		test_map_gen()
 		test_raid_sim()
+		_test_sprint_fcs_032()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -75,6 +76,7 @@ func _initialize() -> void:
 		_test_combat_fx_029()
 		_test_camera_030()
 		_test_sound_dir_031()
+		_test_sprint_hud_032()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -892,7 +894,7 @@ func _test_controls() -> void:
 	for y in range(1, 6):
 		LB.walls[y * 24 + 5] = 1
 	LB.enemies = [{"cell": Vector2i(9, 2), "id": "scrapper"}]
-	var blk = RaidSim.new(db, "factory", _raid_loadout(), 1, LB)
+	var blk = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_fcs"}), 1, LB)
 	blk.player.facing = Vector2.RIGHT
 	var ab: Dictionary = blk.aim()
 	check(ab.enemy == -1 and ab.pos.x <= 5.01, "벽 뒤의 적: 보정 없음, 탄은 벽에서 멈춤")
@@ -1813,7 +1815,7 @@ func _test_raid_017() -> void:
 	check(Throwables.spot(sim, "throw_frag").pos.x < 29.0 and Throwables.spot(sim, "throw_frag").pos.x > 28.0, "벽 너머로는 못 던짐")
 
 	# 연막: 나도 적도 못 본다. 바로 앞은 보인다
-	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_fcs"}), 1, L)
 	sim.player.pos = Vector2(5.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.smokes = [{"pos": Vector2(9.5, 10.5), "r": 2.0, "left": 5.0}]
@@ -2174,10 +2176,10 @@ func _test_noise_022() -> void:
 		sim.noise(_idle_enemy(Vector2(12.5, 9.5 + 24 * f), Vector2.UP), "step")
 		check(sim.events.size() == 1 and sim.events[0].up == f - 1 and sim.events[0].volume > 0.9, "바로 %s층 발소리: 층을 뺀 거리로 크게" % ("위" if f > 1 else "아래"))
 
-	# 화면: 내가 선 층의 바닥에 뜨고, 멀수록 자리가 빗나가며, 화면 밖이면 가장자리로 당기고, 끝나면 사라진다
+	# 화면: 내가 선 층의 바닥에 뜨고, 멀수록 자리가 빗나가며, 화면 밖이면 띄우지 않고, 끝나면 사라진다
 	var fx := RaidFx.new()
 	fx.setup(true)
-	fx.edge = func(at: Vector3) -> Vector3: return Vector3(minf(at.x, 20.0), at.y, at.z)
+	fx.in_view = func(at: Vector3) -> bool: return at.x < 20.0
 	var worst := 0.0
 	for i in 60:
 		fx._wave_list.clear()
@@ -2185,7 +2187,9 @@ func _test_noise_022() -> void:
 		worst = maxf(worst, Vector2(fx._wave_list[0].at.x, fx._wave_list[0].at.z - 24.0).distance_to(Vector2(2.5, 9.5)))
 	check(worst > 0.2 and worst <= Vector2(2.5, 9.5).distance_to(Vector2(12.5, 10.5)) * RaidFx.WAVE_BLUR + 0.001, "파형 자리는 거리의 10%까지만 빗나감")
 	fx.consume([{"type": "noise", "at": Vector2(52.5, 10.5), "kind": "shot", "volume": 0.1, "up": 0}], sim)
-	check(fx._wave_list.size() == 2 and fx._wave_list[1].at.x == 20.0 and fx._wave_list[1].r > fx._wave_list[0].r, "화면 밖 총성은 가장자리에, 더 크게")
+	check(fx._wave_list.size() == 1, "화면 밖 소리는 파형이 없음 (방향 호만)")
+	fx.consume([{"type": "noise", "at": Vector2(14.5, 10.5), "kind": "shot", "volume": 0.9, "up": 0}], sim)
+	check(fx._wave_list.size() == 2 and fx._wave_list[1].r > fx._wave_list[0].r, "총성의 파형이 더 큼")
 	fx._process(0.1)
 	check(fx._waves.multimesh.visible_instance_count == 2, "파형을 그림")
 	for i in 40:
@@ -2635,7 +2639,7 @@ func _test_under_024() -> void:
 		check(sim.floor_of(sim.player.pos) == (0 if up else -1) and is_equal_approx(blocks.height(sim.player.pos), 0.0 if up else -RaidBlocks.STORY), "계단으로 %s" % ("지상에 올라옴" if up else "지하에 내려감"))
 		if not up:
 			check(sim.hud().extract_vec.is_equal_approx(p + Vector2(1, 5) - sim.flat(sim.player.pos)), "지하에서는 가까운 계단을 가리킴")
-	check(jump < 0.2 and drop < 0.25, "오르내리는 동안 위치와 높이가 이어짐")
+	check(jump < 0.21 and drop < 0.38, "오르내리는 동안 위치와 높이가 이어짐")
 
 	# 다른 건물의 계단실 바로 밑에 있는 지하 칸도 바닥은 평평하다
 	var flat_floor := true
@@ -3279,6 +3283,15 @@ func _test_sound_dir_031() -> void:
 		right = right and absf(angle_difference(near.angle, (raid._cam.unproject_position(raid._at(foe.pos)) - raid._cam.unproject_position(raid._player.position)).angle())) < 0.01
 		right = right and absf(angle_difference(near.angle, hear.call(p + dir * 44.0, "shot").angle)) < 0.01
 	check(right, "8방향 모두 화면에서 적이 있는 쪽")
+	# 바닥 파형은 화면에 보이는 자리만: 가장자리에 걸친 반원은 없다
+	var waves: Array = raid._fx._wave_list
+	for k in 8:
+		waves.clear()
+		raid._fx.consume([{"type": "noise", "at": p + Vector2.from_angle(k * TAU / 8.0) * 44.0, "kind": "shot", "volume": 0.1, "up": 0}], sim)
+		waves = raid._fx._wave_list
+		right = right and waves.is_empty()
+	raid._fx.consume([{"type": "noise", "at": p + Vector2(-5.0, 0), "kind": "shot", "volume": 0.9, "up": 0}], sim)
+	check(right and raid._fx._wave_list.size() == 1, "화면 밖 소리는 파형 없이 방향만")
 	# 선명도: 가까울수록, 큰 소리일수록
 	var clear := func(kind: String, d: float) -> float: return hear.call(p + Vector2(-d, 0), kind).clear
 	check(clear.call("step", 3.0) > clear.call("step", 6.0) and clear.call("step", 6.0) > clear.call("step", 12.0) and clear.call("shot", 5.0) > clear.call("shot", 40.0), "가까울수록 선명")
@@ -3309,6 +3322,95 @@ func _test_sound_dir_031() -> void:
 		raid._physics_process(1.0 / 60.0)
 		hurt = hurt or sim.events.any(func(e): return e.type == "player_hit")
 	check(hurt and foe.seen and fx._sounds.is_empty(), "보이는 적에게 맞을 때는 방향 표시 없음")
+	raid.free()
+
+
+## 0.32 전력질주(스틱 끝까지 = 스태미나 소모)와 자동 조준(자동 사격통제 장치를 단 총만)
+func _test_sprint_fcs_032() -> void:
+	var L := _room_layout(90, 24)
+	var pr: Dictionary = db.rules.player
+	var fresh := func(mods := {}) -> Variant:
+		var s = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", mods), 1, L)
+		s.player.pos = Vector2(5.5, 12.5)
+		return s
+	var sim = fresh.call()
+	var went := func(sim, sec: float, input: Dictionary) -> float:  # 1초에 간 거리
+		var x: float = sim.player.pos.x
+		_run(sim, sec - 0.001, input)
+		return absf(sim.player.pos.x - x) / sec
+	var full := {"move": Vector2.RIGHT}
+	var jog := {"move": Vector2.RIGHT * 0.9}
+	check(is_equal_approx(snappedf(went.call(sim, 1.0, jog), 0.1), 4.0) and sim.player.stamina == 100.0, "끝까지 밀지 않으면 달리기 4m/s, 스태미나 그대로")
+	check(is_equal_approx(snappedf(went.call(sim, 1.0, full), 0.1), 6.0) and absf(sim.player.stamina - 80.0) < 1.0, "끝까지 밀면 전력질주 6m/s, 1초에 스태미나 20")
+	for busy in [{"aim": Vector2.RIGHT}, {"fire": true}]:
+		sim = fresh.call()
+		check(is_equal_approx(snappedf(went.call(sim, 0.5, full.merged(busy)), 0.1), 4.0) and sim.player.stamina == 100.0, "겨누거나 쏘는 동안은 전력질주 안 함 %s" % busy)
+	sim = fresh.call()
+	sim.loadout.backpack.append(Inventory.new_stack(db.items, "bandage", 1))
+	sim.player.hp = 50.0
+	sim.tick(1.0 / 30.0, {"heal": true})
+	check(sim.player.heal_left > 0.0 and went.call(sim, 0.5, full) < 2.1 and sim.player.stamina == 100.0, "치료 중에는 전력질주 안 함")
+	# 바닥나면 절반 찰 때까지 달리기로. 스틱을 계속 밀고 있어도 끊겼다 이어졌다 하지 않는다
+	sim = fresh.call()
+	_run(sim, 5.2, full)
+	check(sim.player.tired and sim.hud().tired and not sim.player.sprinting, "스태미나가 바닥나면 지침 (%.1f)" % sim.player.stamina)
+	var limp: bool = is_equal_approx(snappedf(went.call(sim, 1.0, full), 0.1), 4.0)
+	var ticks := 0
+	while sim.player.tired and ticks < 300:
+		sim.tick(1.0 / 30.0, {})
+		ticks += 1
+	check(limp and absf(sim.player.stamina - float(pr.sprint_recover)) < 1.0, "지친 동안은 달리기 속도, 50까지 차면 풀림")
+	sim.tick(1.0 / 30.0, full)
+	check(sim.player.sprinting, "풀리면 다시 전력질주")
+	sim.tick(1.0 / 30.0, {"move": Vector2.RIGHT, "roll": true})
+	check(not sim.player.sprinting and sim.player.roll_left > 0.0, "전력질주하다 구르기")
+
+	# 자동 조준: 기본은 없음. 장치를 단 총만 앞 ±15도의 보이는 적에게 붙는다
+	var foe := Vector2(11.5, 12.5 + 6.0 * tan(deg_to_rad(8.0)))
+	for mods in [{}, {"tactical": "mod_laser"}, {"tactical": "mod_fcs"}]:
+		var fcs: bool = mods.get("tactical", "") == "mod_fcs"
+		for input in [{"aim": Vector2.RIGHT}, {"fire": true}]:
+			sim = fresh.call(mods)
+			sim.player.facing = Vector2.RIGHT
+			sim.enemies = [_idle_enemy(foe, Vector2.RIGHT)]
+			sim.enemies[0].id = "target_dummy"
+			sim.tick(1.0 / 30.0, input)
+			var off: float = absf(sim.player.facing.angle_to(foe - sim.player.pos))
+			check((off < 0.001 and sim.aim().enemy == 0) if fcs else (sim.player.facing == Vector2.RIGHT and sim.aim().enemy == -1), "%s: 8도 옆의 적에게 %s (%s)" % [mods, "붙음" if fcs else "안 붙음", input.keys()])
+	sim.player.facing = Vector2.from_angle(deg_to_rad(-10.0))
+	sim.tick(1.0 / 30.0, {"aim": Vector2.from_angle(deg_to_rad(-10.0))})
+	check(sim.aim().enemy == -1, "18도 옆이면 장치도 안 붙음")
+	sim.player.slot = "melee"
+	check(sim._auto_target(20.0) == -1, "장치를 달지 않은 무기로 바꾸면 없음")
+	check(not db.rules.controls.has("assist_deg") and db.items.values().filter(func(it): return it.get("mod", {}).has("assist_deg")).size() == 1, "자동 조준은 장치 하나뿐")
+	check("자동 조준 ±15°" in HideoutLogic.mod_effects(db.items.mod_fcs.mod) and db.traders.quartermaster.stock.any(func(s): return s.id == "mod_fcs"), "효과 표시, 상인이 팖")
+	check(db.items.keys().filter(func(id): return db.items[id].has("weapon") and "tactical" in db.items[id].weapon.get("mod_slots", [])).all(func(id): return Loadout.mod_fits(db, id, "mod_fcs")), "전술 칸이 있는 총이면 모두 달 수 있음")
+
+
+## 0.32 화면: 스틱을 화면에서 끝까지 끌면 전력질주하고 바깥 링이 굵어진다. 지치면 스태미나 막대가 흐려진다
+func _test_sprint_hud_032() -> void:
+	var L := _room_layout(90, 90)
+	L.spawn = Vector2i(45, 45)
+	L.extracts = [Vector2i(80, 80)]
+	L.map = db.maps.factory
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, L)
+	var hud: RaidHud = raid.hud
+	var sim = raid.sim
+	var home: Vector2 = hud._stick.home
+	hud._stick.press(home)
+	for px in [[TouchControls.STICK_RADIUS * 0.8, false], [TouchControls.STICK_RADIUS, true], [TouchControls.STICK_RADIUS * 2.0, true]]:
+		hud._stick.drag(home + Vector2(px[0], 0))
+		raid._physics_process(1.0 / 60.0)
+		check(sim.player.sprinting == px[1] and hud._stick.hot == px[1], "스틱 %dpx: 전력질주 %s" % px)
+	sim.player.stamina = 0.1
+	raid._physics_process(1.0 / 60.0)
+	raid._physics_process(1.0 / 60.0)
+	check(sim.player.tired and hud._stamina.modulate.a < 0.5 and not hud._stick.hot, "지치면 막대가 흐려지고 링이 돌아옴")
+	sim.player.stamina = 60.0
+	raid._physics_process(1.0 / 60.0)
+	check(hud._stamina.modulate.a == 1.0 and hud._stick.hot, "차면 다시")
 	raid.free()
 
 
@@ -3569,7 +3671,7 @@ func _test_buildings() -> void:
 		check(sim.floor_of(sim.player.pos) == f + (1 if up else -1) and sim.flat(sim.player.pos).y > 9.0, "%d층에서 계단으로 %s" % [f + 1, "올라감" if up else "내려감"])
 		if up:
 			check(sim.hud().extract_vec.is_equal_approx(Vector2(20.5, 20.5) - sim.flat(sim.player.pos)), "위층에서도 탈출 방향은 평면 기준")
-	check(jump < 0.2, "층이 바뀌어도 평면 위치는 그대로 이어짐")
+	check(jump < 0.21, "층이 바뀌어도 평면 위치는 그대로 이어짐")
 	sim.player.pos = Vector2(7.0, 10.5 + 48)
 	_run(sim, 1.5, {"move": Vector2.UP})
 	check(sim.floor_of(sim.player.pos) == 2 and sim.player.pos.y - 48 > 7.0, "맨 위층의 뚫린 층계참 위는 난간이 막음")
@@ -3578,6 +3680,8 @@ func _test_buildings() -> void:
 	sim.player.pos = Vector2(11.5, 9.5)
 	sim.enemies = [_idle_enemy(Vector2(11.5, 10.5 + 24), Vector2.UP)]
 	sim.enemies[0].id = "target_dummy"
+	sim.player.facing = Vector2.DOWN
+	sim.loadout.equipment.primary.mods = {"tactical": "mod_fcs"}
 	check(not sim.can_see(sim.enemies[0].pos) and sim._auto_target(20.0) == -1, "바로 위층의 적은 안 보임")
 	Throwables.explode(sim, sim.player.pos + Vector2(0.5, 0), db.items.throw_frag["throw"])
 	check(sim.enemies[0].hp == 80.0 and sim.player.hp < 100.0, "폭발은 층을 넘지 않음")

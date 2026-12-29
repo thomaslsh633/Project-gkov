@@ -342,16 +342,6 @@ func _on_stage(lead: Vector2) -> Vector2:
 	return lead
 
 
-## 화면 밖의 자리면 그쪽 화면 가장자리의 같은 높이로 당긴다 (소리 파형이 반원으로 걸친다)
-func _edge(at: Vector3) -> Vector3:
-	var view := get_viewport().get_visible_rect()
-	var p := _cam.unproject_position(at)
-	if view.has_point(p):
-		return at
-	p = FxOverlay.edge_point(view, _screen(sim.player.pos), p, 0.0)
-	return Plane(Vector3.UP, at.y).intersects_ray(_cam.project_ray_origin(p), _cam.project_ray_normal(p))
-
-
 ## 창을 새로 연다: 가운데는 물건을 누를 때까지 비워 둔다
 func _open_bag() -> void:
 	hud.sel = {}
@@ -374,7 +364,7 @@ func _after_transfer(r: Dictionary) -> void:
 func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:
 	node.position = _at(actor.pos)
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
-	_phase[node] = _phase.get(node, 0.0) + (dt * 10.0 if actor.moving else 0.0)
+	_phase[node] = _phase.get(node, 0.0) + (dt * (15.0 if actor.get("sprinting", false) else 10.0) if actor.moving else 0.0)
 	node.pose(_phase[node], 0.7 if actor.moving else 0.0, 1.0 if aim else 0.0)
 	node.rotation.x = 0.6 if actor.get("roll_left", 0.0) > 0.0 else 0.0  # 구르기: 앞으로 숙인 자세
 
@@ -446,7 +436,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	add_child(_fx)
 	_fx.place = _at
 	_fx.story = sim.floor_of
-	_fx.edge = _edge
+	_fx.in_view = func(at: Vector3) -> bool: return not _cam.is_position_behind(at) and get_viewport().get_visible_rect().has_point(_cam.unproject_position(at))
 	_fx.turn = CAMERA_YAW
 	_fx.setup(_opts.get("fx_low", false))
 	_fx.setup_weather(sim.cond.get("rain", false))
