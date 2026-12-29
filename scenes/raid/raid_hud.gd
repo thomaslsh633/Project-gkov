@@ -191,6 +191,7 @@ var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는�
 var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
 var settings := {}       # 조작키 설정: left_hand, button_scale, controls (add_child 전에 넣는다)
 var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
+var stage := Rect2()     # 캐릭터의 발이 머물 화면 영역: 조작키와 위쪽 정보에 가리지 않는 안쪽 (raid.gd가 카메라를 밀 때 쓴다)
 var paused := false
 var window_open := false
 var sel := {}            # 창에서 고른 칸 (Loadout.at의 자리). 총이면 가운데에 모딩 판이 뜬다
@@ -330,6 +331,7 @@ func _ready() -> void:
 		p.position = keys[id].at - p.size / 2.0 if keys.has(id) else Vector2(-9999, -9999)  # 지운 키는 화면 밖: 보이지도 눌리지도 않는다
 		_pads[id] = p
 	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 110.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 280.0), keys)
+	stage = Rect2(fx.exit_area.position.x, m.top + 150.0, fx.exit_area.size.x, view.y - m.top - m.bottom - 194.0)  # 맨 아래에 서면 진행 막대보다 아래고, 발밑에 뒤쪽 적 화살표가 들어갈 자리가 남는다
 
 
 ## 탈출 표시가 움직일 영역: 위쪽 정보와 진행 막대 사이(area)에서, 걸리는 조작키마다 가장 적게 잃는 쪽을 잘라 낸다.

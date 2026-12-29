@@ -379,7 +379,7 @@ func _draw_bullets() -> void:
 | slot | id 예 | 이름 | 효과 | 맞는 class |
 |---|---|---|---|---|
 | scope | mod_dot ✓ | 점 조준기 | `focus_sec` −20% | 권총 제외 |
-| scope | mod_2x ✓ | 2배 조준경 | 조준 시 시야 앞당김 +2m, 이동 중 퍼짐 +10% | rifle, dmr |
+| scope | mod_2x ✓ | 2배 조준경 | 조준 시 시야 앞당김 +6m, 이동 중 퍼짐 +10% | rifle, dmr |
 | muzzle | mod_silencer ✓ | 소음기 | 총소리 듣는 거리 → 5m, 탄속 −5% | pistol, smg, rifle |
 | muzzle | mod_comp ✓ | 보정기 | `kick_spread` −30% | smg, rifle |
 | grip | mod_grip ✓ | 앞손잡이 | `spread_deg` −20% | smg, rifle, shotgun |

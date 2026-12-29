@@ -41,7 +41,7 @@
     "mod": { "slot": "scope", "fits": ["pistol_r44", "smg", "rifle", "shotgun", "dmr"], "focus_mult": 0.8 } },
   { "id": "mod_2x", "name": "2배 조준경", "short": "2배율", "category": "mod", "rarity": 3, "weight": 0.4, "price": 1500, "max_stack": 1,
     "desc": "겨누는 쪽을 더 멀리 내다본다. 움직이며 쏘기에는 불편하다.",
-    "mod": { "slot": "scope", "fits": ["rifle", "dmr"], "look_ahead": 2.0, "move_spread_mult": 1.1 } },
+    "mod": { "slot": "scope", "fits": ["rifle", "dmr"], "look_ahead": 6.0, "move_spread_mult": 1.1 } },
   { "id": "mod_silencer", "name": "소음기", "short": "소음기", "category": "mod", "rarity": 3, "weight": 0.3, "price": 1200, "max_stack": 1,
     "desc": "총소리를 아주 가까이에서만 들리게 한다. 탄은 조금 느려진다.",
     "mod": { "slot": "muzzle", "fits": ["pistol_p12", "smg", "rifle"], "noise": 5, "speed_mult": 0.95 } },

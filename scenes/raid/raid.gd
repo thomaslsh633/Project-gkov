@@ -27,7 +27,9 @@ const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
 const HOLE_CRATE := 1.2
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
-const LOOK_AHEAD := 3.0  # 겨누는 동안 카메라가 조준 방향으로 미는 거리(m)
+const LOOK_IDLE := 2.0   # 카메라가 바라보는 쪽으로 늘 앞서 나가는 거리(m)
+const LOOK_AIM := 4.5    # 겨누거나 쏘는 동안. 배율 조준경은 여기에 더한다 (mod.look_ahead)
+const LOOK_RATE := 4.0   # 바라보는 쪽을 바꿀 때 따라 도는 빠르기
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
 const SKY := Color(0.05, 0.05, 0.05)
 const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
@@ -44,6 +46,7 @@ var _enemies: Array = []
 var _crates: Array = []  # sim.crates와 같은 순서. 시체는 null (쓰러진 캐릭터가 대신 보인다)
 var _cam: Camera3D
 var _fallen := {}        # 방금 쓰러진 적의 번호 -> 체력 막대가 남아 있을 시간
+var _lead := Vector2.ZERO  # 카메라가 캐릭터보다 앞서 나간 거리 (지도 방향)
 var _phase := {}         # 캐릭터 노드 -> 걸음 위상
 var _input := {}
 var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 항목)
@@ -189,13 +192,18 @@ func _process(dt: float) -> void:
 	_blocks.update(dt, sim.flat(sim.player.pos), story, show, _ride)
 	_update_fog(dt, story)
 	var aim := sim.aim()
-	var target := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
-	if aim.get("aiming", false):
-		target += Vector3(sim.player.facing.x, 0, sim.player.facing.y) * (LOOK_AHEAD + aim.get("look", 0.0))
+	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
+	_lead = _lead.lerp(_on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
+	var home := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
+	var target := home + Vector3(_lead.x, 0, _lead.y)
 	_cam.position = target if _cam.position == Vector3.ZERO else _cam.position.lerp(target, minf(1.0, dt * 6.0))
+	var off := _on_stage(Vector2(_cam.position.x - home.x, _cam.position.z - home.z))  # 구르며 물러나면 카메라가 뒤처진다: 그래도 화면 안에
+	_cam.position.x = home.x + off.x
+	_cam.position.z = home.z + off.y
 	if _shake_t > 0.0:
 		_shake_t -= dt
 		_cam.position += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * SHAKE_M * _shake_t / SHAKE_SEC
+	hud.fx.set_origin(_screen(sim.player.pos))
 	if aim.is_empty() or not (aim.aiming or sim.player.trigger):
 		hud.show_aim({})
 	else:
@@ -247,7 +255,7 @@ func _process(dt: float) -> void:
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
 	_env.background_color = SKY if outside else VOID
-	_fx.follow_weather(sim.flat(sim.player.pos), not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
+	_fx.follow_weather(sim.flat(sim.player.pos) + _lead, not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
@@ -307,6 +315,20 @@ func _on_view(p: Vector2) -> bool:
 
 func _screen(p: Vector2) -> Vector2:
 	return _cam.unproject_position(_at(p, AIM_HEIGHT))
+
+
+## 카메라를 lead만큼 밀면 캐릭터는 화면에서 반대로 간다: 조작키 없는 안쪽(hud.stage)을 벗어나지 않을 만큼만 민다
+func _on_stage(lead: Vector2) -> Vector2:
+	var now := _cam.position
+	var feet := _player.position
+	_cam.position = feet + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)  # 밀지 않은 자리에서 잰다
+	var p := _cam.unproject_position(feet - Vector3(lead.x, 0, lead.y))
+	if not hud.stage.has_point(p):
+		p = FxOverlay.edge_point(hud.stage, _cam.unproject_position(feet), p, 0.0)
+		var at: Vector3 = Plane(Vector3.UP, feet.y).intersects_ray(_cam.project_ray_origin(p), _cam.project_ray_normal(p))
+		lead = Vector2(feet.x - at.x, feet.z - at.z)
+	_cam.position = now
+	return lead
 
 
 ## 화면 밖의 자리면 그쪽 화면 가장자리의 같은 높이로 당긴다 (소리 파형이 반원으로 걸친다)

@@ -73,6 +73,7 @@ func _initialize() -> void:
 		await _test_mod_screen_027()
 		await _test_raid_window_027()
 		_test_combat_fx_029()
+		_test_camera_030()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -1590,7 +1591,7 @@ func _test_items_016() -> void:
 		s.tick(1.0 / 30.0, {})
 	check(tuned.player.kick < plain.player.kick, "개머리판: 반동이 더 빨리 돌아옴")
 	var scoped = RaidSim.new(db, "factory", _with_gun("dmr_l10", "ammo_762", {"scope": "mod_2x"}), 1, L)
-	check(scoped.aim().look == 2.0 and plain.aim().look == 0.0, "2배 조준경: 시야 앞당김")
+	check(scoped.aim().look == 6.0 and plain.aim().look == 0.0, "2배 조준경: 시야 앞당김")
 	for laser in [true, false]:
 		var lz = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_laser"} if laser else {}), 1, _room_layout(20, 20))
 		lz.enemies = [_idle_enemy(Vector2(16.5, 12.5), Vector2.UP)]  # 오른쪽 벽에 맺힌 점은 보이고, 왼쪽 끝의 나는 시야 밖
@@ -3161,6 +3162,75 @@ func _test_combat_fx_029() -> void:
 	raid._process(0.1)
 	check(not bars.items.any(func(b): return b.id == 0), "막대가 사라짐")
 	raid.free()
+
+
+## 0.30 바라보는 쪽으로 앞서 나가는 카메라: 겨누면 더, 배율을 달면 더 멀리. 캐릭터는 늘 조작키에 가리지 않는 화면 안쪽에 있다
+func _test_camera_030() -> void:
+	var L := _room_layout(90, 90)
+	L.spawn = Vector2i(45, 45)
+	L.extracts = [Vector2i(80, 80)]
+	L.map = db.maps.factory
+	var far := {}  # 배율 -> 방향마다 카메라가 앞서 나간 거리
+	for setup in [["", false, 1.0], ["mod_2x", false, 1.0], ["mod_2x", true, 1.2]]:  # [조준경, 왼손, 버튼 크기]
+		var lo := _raid_loadout()
+		lo.equipment.primary = Inventory.new_stack(db.items, "rifle_m7", 1)
+		lo.equipment.primary.mods = {"scope": setup[0]} if setup[0] != "" else {}
+		var raid := Raid.new()
+		root.add_child(raid)
+		raid.start(db, "factory", lo, null, 1, {"left_hand": setup[1], "button_scale": setup[2]}, L)
+		var sim = raid.sim
+		var hud: RaidHud = raid.hud
+		var settle := func() -> void:  # 하던 구르기를 끝내고 카메라가 멈출 때까지
+			for i in 25:
+				raid._physics_process(1.0 / 60.0)
+			for i in 20:
+				raid._process(0.1)
+		var feet := func() -> Vector2: return raid._cam.unproject_position(raid._player.position)
+		var view: Rect2 = hud._root.get_viewport_rect()
+		check(hud._pads.keys().all(func(id): return id in ["cancel", "reload"] or not hud.stage.intersects(hud._pads[id].get_global_rect())), "캐릭터가 머물 곳에는 버튼이 없음 (왼손 %s, %d%%)" % [setup[1], setup[2] * 100])
+		var idle := true
+		var leads := []
+		var inside := true
+		var shown := true
+		for k in 8:
+			var dir := Vector2.from_angle(k * TAU / 8.0)
+			settle.call()
+			sim.player.facing = dir.rotated(-Raid.CAMERA_YAW)
+			settle.call()
+			idle = idle and raid._lead.distance_to(sim.player.facing * Raid.LOOK_IDLE) < 0.05 and (view.get_center() - feet.call()).normalized().dot(dir) > 0.98
+			hud._aim_stick.press(hud._aim_stick.home)
+			hud._aim_stick.drag(hud._aim_stick.home + dir * TouchControls.STICK_RADIUS)
+			settle.call()
+			leads.append(raid._lead.length())
+			inside = inside and hud.stage.grow(1.0).has_point(feet.call())
+			# 겨눈 채 반대로 구르며 물러나도 온몸이 화면 안에 있다
+			sim.player.stamina = 1000.0
+			hud._stick.press(hud._stick.home)
+			hud._stick.drag(hud._stick.home - dir * TouchControls.STICK_RADIUS)
+			for i in 30:
+				if i % 23 == 0:
+					hud._pads.roll.set_held(true)
+					hud._pads.roll.set_held(false)
+				raid._physics_process(1.0 / 60.0)
+				raid._process(1.0 / 60.0)
+				shown = shown and hud.stage.grow(1.0).has_point(feet.call()) and view.has_point(raid._cam.unproject_position(raid._player.position + Vector3(0, Raid.HEAD_HEIGHT, 0)))
+			hud._stick.release()
+			hud._aim_stick.release()
+		check(idle, "겨누지 않아도 바라보는 쪽으로 2m 앞을 봄")
+		check(inside and shown, "8방향 모두, 구르며 물러나도 캐릭터가 화면 안쪽에 있음 (%s)" % [setup])
+		far[setup[0]] = leads if not setup[1] else far[setup[0]]
+		if setup[0] == "":
+			check(leads.all(func(d): return absf(d - Raid.LOOK_AIM) < 0.05), "겨누면 어느 쪽이든 4.5m: %s" % [leads])
+			# 겨누지 않고 쏘기만 해도 앞을 본다
+			settle.call()
+			hud._pads.fire.set_held(true)
+			settle.call()
+			check(raid._lead.length() > 4.0, "쏘는 동안에도 앞을 봄")
+			hud._pads.fire.set_held(false)
+		# 화면 밖 적 화살표와 피격 호는 캐릭터 자리에서 잰다
+		check(hud.fx.origin.distance_to(raid._screen(sim.player.pos)) < 0.01, "방향 표시의 기준은 캐릭터")
+		raid.free()
+	check(range(8).all(func(i): return far.mod_2x[i] > far[""][i] + 1.5) and is_equal_approx(snappedf(far.mod_2x[0], 0.1), 10.5), "배율을 달면 더 멀리: %s" % [far])
 
 
 ## 거점의 모딩 화면: 장비 탭의 버튼 → 전체 화면 → 칸 고르기 → 달기·떼기 → 뒤로

@@ -9,8 +9,10 @@ const NUM_RISE := 24.0
 const MAX_NUMS := 12
 const DIR_SEC := 0.8
 const DIR_ARC := deg_to_rad(40.0)
+const EXIT_GAP := 80.0     # 탈출 표시가 캐릭터와 떨어지는 거리
 const EDGE := 36.0         # 화면 밖 화살표: 가장자리에서 들어온 거리
 
+var origin := Vector2.ZERO # 캐릭터의 화면 좌표 (매 프레임 갱신). 방향 표시는 모두 여기서 잰다
 var numbers := true        # 데미지 숫자 표시 (설정)
 var attackers := PackedVector2Array()  # 화면 밖 공격자의 화면 좌표 (매 프레임 갱신)
 var exit_area := Rect2()               # 탈출 표시가 움직이는 영역 (버튼 없는 안쪽)
@@ -37,6 +39,12 @@ func hurt(from: Vector2) -> void:
 	if _dirs.size() > 4:
 		_dirs.pop_front()
 	queue_redraw()
+
+
+func set_origin(p: Vector2) -> void:
+	if not p.is_equal_approx(origin):
+		origin = p
+		queue_redraw()
 
 
 func set_attackers(points: PackedVector2Array) -> void:
@@ -78,7 +86,6 @@ func _process(dt: float) -> void:
 
 func _draw() -> void:
 	var view := get_viewport_rect()
-	var center := view.size / 2.0
 	for m in _marks:  # 맞은 자리 둘레의 짧은 사선 4개. 처치는 더 크고 굵게
 		var r: float = 9.0 if m.kill else 6.0
 		var w: float = 3.0 if m.kill else 2.0
@@ -94,11 +101,16 @@ func _draw() -> void:
 		draw_string_outline(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.7 * a))
 		draw_string(font, p - Vector2(w / 2.0, 0), n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1, a))
 	var ring := minf(view.size.x, view.size.y) * 0.42
-	for d in _dirs:  # 화면 가운데(플레이어) 둘레의 호: 맞은 방향
+	for d in _dirs:  # 캐릭터 둘레의 호: 맞은 방향. 화면 밖으로 나가지 않게 당긴다
 		var a: float = d.t / DIR_SEC
-		draw_arc(center, ring, d.angle - DIR_ARC / 2.0, d.angle + DIR_ARC / 2.0, 20, Color(1, 1, 1, 0.75 * a), 6.0, true)
+		var rim := edge_point(view, origin, origin + Vector2.from_angle(d.angle) * view.size.length(), EDGE)
+		draw_arc(origin, minf(ring, origin.distance_to(rim)), d.angle - DIR_ARC / 2.0, d.angle + DIR_ARC / 2.0, 20, Color(1, 1, 1, 0.75 * a), 6.0, true)
 	if exit_dir != Vector2.ZERO:  # 속이 빈 꺾쇠 두 개 + 거리
-		var p := edge_point(exit_area, center, center + exit_dir * view.size.length(), 0.0)
+		var from := origin.clamp(exit_area.position, exit_area.end)
+		var p := edge_point(exit_area, from, from + exit_dir * view.size.length(), 0.0)
+		if p.distance_to(origin) < EXIT_GAP:  # 캐릭터가 그쪽 가장자리에 있다: 겹치지 않게 옆에, 화면 안쪽으로
+			var side := exit_dir.orthogonal()
+			p = origin + side * (EXIT_GAP if side.dot(exit_area.get_center() - origin) >= 0.0 else -EXIT_GAP)
 		for k in 2:
 			var tip := p + exit_dir * (10.0 - k * 9.0)
 			var s := exit_dir.orthogonal() * 9.0
@@ -108,8 +120,8 @@ func _draw() -> void:
 		draw_string_outline(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.6))
 		draw_string(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.9))
 	for t in attackers:  # 가장자리 삼각형이 공격자 쪽을 가리킨다
-		var p := edge_point(view, center, t, EDGE)
-		var f := (t - center).normalized()
+		var p := edge_point(view, origin, t, EDGE)
+		var f := (t - origin).normalized()
 		var s := f.orthogonal()
 		var tri := PackedVector2Array([p + f * 12.0, p - f * 6.0 + s * 9.0, p - f * 6.0 - s * 9.0])
 		draw_colored_polygon(tri, Color(0, 0, 0, 0.5))
