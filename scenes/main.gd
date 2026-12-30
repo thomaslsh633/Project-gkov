@@ -16,6 +16,7 @@ const RaidRules = preload("res://core/raid_rules.gd")
 const RangeLayout = preload("res://core/range_layout.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
+const Skills = preload("res://core/skills.gd")
 const PLAYER_SKIN := "player"
 const OLD_SAVE := "user://save.json"  # 슬롯 이전의 세이브: 1번 슬롯으로 옮긴다
 const LOW_SCALE := 0.75  # 저사양 모드의 3D 해상도 배율
@@ -105,7 +106,7 @@ func _enter_base() -> void:
 	_update_badges()
 
 
-## 거점 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드
+## 거점 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드와 스킬
 func _update_badges(_p = null) -> void:
 	if not is_instance_valid(_base):
 		return
@@ -115,6 +116,8 @@ func _update_badges(_p = null) -> void:
 		var next = Facilities.next_level(Game.profile, _db, id)
 		return next != null and Facilities.lack(Game.profile, _db, next) == "").size()
 	_base.set_badge("facilities", "가능 %d" % can if can > 0 else "")
+	var skills := Skills.all(_db).filter(func(n): return Skills.lack(Game.profile, _db, n) == "").size()
+	_base.set_badge("skills", "가능 %d" % skills if skills > 0 else "")
 
 
 ## 사격장: 지금 장비의 사본으로 표적을 쏴 본다. 공짜 탄, 저장·정산 없음.
@@ -124,7 +127,7 @@ func _start_range() -> void:
 		_video(true)
 		_base.queue_free()
 		add_child(raid)
-		raid.start(_db, "range", RangeLayout.practice_loadout(Game.profile, _db), _skin, randi(), Game.settings, RangeLayout.build(_db.range)))
+		raid.start(Game.db, "range", RangeLayout.practice_loadout(Game.profile, Game.db), _skin, randi(), Game.settings, RangeLayout.build(_db.range)))
 	raid.finished.connect(func(_outcome: String, _loadout: Dictionary):
 		await _loading("거점으로", func():
 			raid.queue_free()
@@ -138,7 +141,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		_hideout.hide()
 		_base.queue_free()
 		add_child(raid)
-		raid.start(_db, map_id, loadout, _skin, randi(), Game.settings, {}, RaidRules.condition(_db, map_id, int(Game.profile.stats.raids))))
+		raid.start(Game.db, map_id, loadout, _skin, randi(), Game.settings, {}, RaidRules.condition(_db, map_id, int(Game.profile.stats.raids))))
 	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
 		var stats := {
 			"map": _db.maps[map_id].name,

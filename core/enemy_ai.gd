@@ -49,6 +49,11 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	return fire
 
 
+## 적의 걸음 빠르기 (난이도까지)
+static func _pace(sim, e: Dictionary) -> float:
+	return float(sim.db.enemies[e.id].move_speed) * float(sim.diff.enemy_speed)
+
+
 static func _act(sim, e: Dictionary, dt: float) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
 	if def.behavior == "dummy":  # 사격장 표적: 움직이지도 쏘지도 않고, 맞아도 경계하지 않으며 쏘는 사람을 바라본다
@@ -57,7 +62,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 		return false
 	var ai: Dictionary = sim.rules.enemy_ai
 	var w: Dictionary = sim.db.items[def.weapon].weapon
-	var speed := float(def.move_speed)
+	var speed := _pace(sim, e)
 	e.fire_cd -= dt
 	e.say_t -= dt
 	e.noise_t -= dt
@@ -235,7 +240,7 @@ static func _flee(sim, e: Dictionary) -> void:
 			e.act = "flee"
 	if e.act == "flee":
 		e.state = "attack"
-		e.act_t = e.path.size() / float(sim.db.enemies[e.id].move_speed) * 2.0
+		e.act_t = e.path.size() / _pace(sim, e) * 2.0
 		e.spot = [e.path[-1], e.path[-1]]
 		_say(sim, e, "flee")
 
@@ -535,7 +540,7 @@ static func tell(sim, e: Dictionary, at: Vector2, heading: Vector2) -> void:
 static func flank(sim, e: Dictionary, known: Vector2, way: Array) -> void:
 	e.state = "attack"
 	e.act = "flank"
-	e.act_t = way.size() / float(sim.db.enemies[e.id].move_speed) * 2.0  # 길이 막히면 그만둔다
+	e.act_t = way.size() / _pace(sim, e) * 2.0  # 길이 막히면 그만둔다
 	e.path = way
 	e.spot = [way[-1], way[-1]]
 	e.last_known = known
@@ -574,7 +579,7 @@ static func route(sim, from: Vector2, to: Vector2) -> Array:
 ## 속도를 want로 accel_sec에 걸쳐 바꾸며 한 걸음 옮기고 옮긴 거리를 돌려준다. 막히면 속도도 그만큼 준다
 static func _walk(sim, e: Dictionary, want: Vector2, dt: float) -> float:
 	var was: Vector2 = sim.flat(e.pos)
-	e.vel = e.vel.move_toward(want, float(sim.db.enemies[e.id].move_speed) / float(sim.rules.enemy_ai.accel_sec) * dt)
+	e.vel = e.vel.move_toward(want, _pace(sim, e) / float(sim.rules.enemy_ai.accel_sec) * dt)
 	sim.step(e, e.vel * dt, RADIUS)
 	e.vel = (sim.flat(e.pos) - was) / dt
 	e.moving = true

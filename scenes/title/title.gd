@@ -6,9 +6,9 @@ signal start_requested(slot: int, fresh: bool)  # fresh = 슬롯을 지우고 �
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const GameState = preload("res://systems/game_state.gd")
-const RaidRules = preload("res://core/raid_rules.gd")
 const Progress = preload("res://core/progress.gd")
 const ControlsEditor = preload("res://scenes/title/controls_editor.gd")
+const DifficultyTuner = preload("res://scenes/title/difficulty_tuner.gd")
 
 const SLOTS := 3
 const BUTTON_W := 420.0
@@ -89,9 +89,6 @@ func _button(text: String, font: int, height: float, on_press: Callable) -> Butt
 
 const OPTIONS := [["vibration", "진동"], ["screen_shake", "화면 흔들림"], ["damage_numbers", "데미지 숫자"],
 	["fps60", "레이드 60프레임"], ["fx_low", "저사양 모드"]]
-const CUSTOM_NAMES := {"enemy_count": "적의 수", "enemy_hp": "적의 체력", "enemy_damage": "적의 피해", "enemy_vision": "적의 시야",
-	"enemy_hearing": "적의 청력", "enemy_reaction": "적 반응 시간", "enemy_spread": "적 탄 퍼짐", "enemy_bullet_speed": "적 총알 속도"}
-const CUSTOM_STEP := 0.1
 
 func _settings() -> void:
 	var box := _modal("설정", _close)
@@ -147,7 +144,8 @@ func _settings_difficulty() -> void:
 	row.add_theme_constant_override("separation", 8)
 	box.add_child(row)
 	var detail := VBoxContainer.new()
-	detail.custom_minimum_size.y = 232  # 난이도를 바꿔도 창 크기가 그대로이게
+	var m := Style.safe_margins(self)
+	detail.custom_minimum_size = Vector2(860, minf(430.0, get_viewport_rect().size.y - m.top - m.bottom - 250.0))  # 난이도를 바꿔도 창 크기가 그대로이게. 250 = 제목, 난이도 줄, 뒤로
 	box.add_child(detail)
 	var group := ButtonGroup.new()
 	for id in db.difficulty:
@@ -184,43 +182,20 @@ func _grid2(parent: Control) -> GridContainer:
 	return grid
 
 
-## 고른 난이도의 배율. 직접 설정(limits가 있는 난이도)이면 배율마다 [−] 값 [+]
+## 고른 난이도의 배율. 직접 설정(range가 있는 난이도)이면 값마다 고르는 판
 func _show_difficulty(box: Control, id: String) -> void:
 	for c in box.get_children():
 		box.remove_child(c)
 		c.queue_free()
-	if not db.difficulty[id].has("limits"):
+	if not db.difficulty[id].has("range"):
 		var desc := Style.label(_difficulty_text(id), 16)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(desc)
 		return
-	var grid := _grid2(box)
-	for key in db.difficulty[id].limits:
-		_stepper(grid, key)
-
-
-func _stepper(parent: Control, key: String) -> void:
-	var row := HBoxContainer.new()
-	row.size_flags_horizontal = SIZE_EXPAND_FILL
-	parent.add_child(row)
-	var caption := Style.label(CUSTOM_NAMES[key], 16)
-	caption.size_flags_horizontal = SIZE_EXPAND_FILL
-	row.add_child(caption)
-	var value := Style.label("", 17)
-	value.custom_minimum_size.x = 54
-	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var refresh := func(): value.text = "%d%%" % roundi(RaidRules.difficulty(db, game.settings)[key] * 100.0)
-	for step in [-CUSTOM_STEP, CUSTOM_STEP]:
-		var b := Button.new()
-		b.text = "−" if step < 0.0 else "+"
-		b.custom_minimum_size = Vector2(52, 50)
-		b.pressed.connect(func():
-			game.set_custom(key, snappedf(RaidRules.difficulty(db, game.settings)[key] + step, CUSTOM_STEP))
-			refresh.call())
-		row.add_child(b)
-		if step < 0.0:
-			row.add_child(value)
-	refresh.call()
+	var tuner := DifficultyTuner.new()
+	tuner.size_flags_vertical = SIZE_EXPAND_FILL
+	box.add_child(tuner)
+	tuner.bind(game, db)
 
 
 func _difficulty_text(id: String) -> String:

@@ -91,6 +91,9 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	diff = p_diff if not p_diff.is_empty() else db.difficulty.normal
 	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 사격장은 배치에 지도 정의가 딸려 온다
 	rules = db.rules
+	map_def = map_def.duplicate()
+	for k in [["crate_search_sec", "search"], ["body_search_sec", "search"], ["extract_hold_sec", "extract"]]:  # 내 능력치
+		map_def[k[0]] = float(map_def[k[0]]) * float(rules.me[k[1]])
 	ctl = rules.controls
 	rng.seed = seed
 	loadout = p_loadout.duplicate(true)
@@ -212,7 +215,7 @@ func hud() -> Dictionary:
 	if player.reload_left > 0.0:
 		progress = {"label": "재장전", "ratio": 1.0 - player.reload_left / float(w.weapon.reload_sec), "cancel": true}
 	elif player.heal_left > 0.0:
-		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / float(db.items[player.heal_item].consumable.use_sec), "cancel": true}
+		progress = {"label": "치료 중", "ratio": 1.0 - player.heal_left / Supplies.heal_sec(self, player.heal_item), "cancel": true}
 	elif ride >= 0:
 		var l: Dictionary = lifts[ride]
 		progress = {"label": "%d층으로 이동 중" % (l.goal + 1), "ratio": (l.y - l.at) / (l.goal - l.at)}

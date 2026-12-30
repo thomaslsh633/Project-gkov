@@ -67,13 +67,21 @@ static func pick_heal(sim) -> String:
 			continue
 		if sim.player.bleeding and not sim.db.items[s.id].consumable.get("stop_bleed", false):
 			continue
-		var h := float(sim.db.items[s.id].consumable.heal)
+		var h := heal_amount(sim, s.id)
 		var covers: bool = h >= need
 		var best_covers: bool = best_heal >= need
 		if best == "" or (covers and (not best_covers or h < best_heal)) or (not covers and not best_covers and h > best_heal):
 			best = s.id
 			best_heal = h
 	return best
+
+
+static func heal_amount(sim, id: String) -> float:
+	return float(sim.db.items[id].consumable.heal) * float(sim.rules.me.heal)
+
+
+static func heal_sec(sim, id: String) -> float:
+	return float(sim.db.items[id].consumable.use_sec) * float(sim.rules.me.heal_time)
 
 
 ## 지금 써서 얻는 것이 있는 약인지

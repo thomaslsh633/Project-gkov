@@ -1,4 +1,4 @@
-## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭과, 탭 없이 화면 전체를 쓰는 총기 모딩(page "mod").
+## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭과, 탭 없이 화면 전체를 쓰는 총기 모딩(page "mod")·스킬(page "skills").
 ## 2단 틀: 왼쪽 = 내 것, 오른쪽 = 상대(장비 탭: 장착·배낭 | 창고, 상인 탭: 창고 | 상인 물건). 아래 = 선택한 물건의 동작 바.
 ## 칸 누르기 = 선택, 두 번 누르기 = 빠른 이동, 길게 누르기 = 상세 창. 실행은 동작 바(또는 상세 창)의 버튼으로만 한다.
 ## game(GameState)과 db는 bind()로 주입받고, 프로필이 바뀌면 화면을 통째로 다시 그린다.
@@ -13,6 +13,7 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const ItemCell = preload("res://scenes/ui/item_cell.gd")
 const ModPanel = preload("res://scenes/ui/mod_panel.gd")
 const CharacterPreview = preload("res://scenes/ui/character_preview.gd")
+const SkillPage = preload("res://scenes/hideout/skill_page.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
@@ -23,6 +24,7 @@ const Facilities = preload("res://core/facilities.gd")
 const Progress = preload("res://core/progress.gd")
 
 const PAGES := [["gear", "장비"], ["trader", "상인"], ["workbench", "작업대"], ["quests", "의뢰"], ["facilities", "시설"], ["deploy", "출격"]]
+const FULL_PAGES := {"mod": "총기 모딩", "skills": "스킬 트리"}  # 탭 대신 제목이 보이는 화면
 const GAP := 6        # 칸 사이
 const SEP := 12       # 열 사이
 const PAD := 16       # 패널 안쪽 여백 (좌우 합)
@@ -51,6 +53,7 @@ var _bar_panel: PanelContainer
 var _bar: HBoxContainer
 var _detail: Control
 var _preview: CharacterPreview
+var _skills: SkillPage
 var _toast: PanelContainer
 var _margins := {}
 var _scrolls: Array[ScrollContainer] = []  # 지금 그린 화면의 스크롤 (만든 순서)
@@ -103,7 +106,7 @@ func _build_frame(skin: Texture2D) -> void:
 			hide()
 			closed.emit())
 	top.add_child(back)
-	_title = Style.label("총기 모딩", 24)
+	_title = Style.label("", 24)
 	top.add_child(_title)
 	var group := ButtonGroup.new()
 	for p in PAGES:
@@ -142,6 +145,8 @@ func _build_frame(skin: Texture2D) -> void:
 	_preview = CharacterPreview.new()
 	_preview.custom_minimum_size = Vector2(230, 280)
 	_preview.setup(db.rig, skin)
+	_skills = SkillPage.new()  # 보던 페이지와 스크롤을 지키게 이것도 한 번만
+	_skills.unlock_pressed.connect(func(id: String): _run({"method": "unlock_skill", "args": [id]}))
 
 	_toast = PanelContainer.new()
 	_toast.add_theme_stylebox_override("panel", Style.box(Color(0, 0, 0, 0.8), Style.ACCENT, 1))
@@ -152,9 +157,11 @@ func _build_frame(skin: Texture2D) -> void:
 
 
 func _notification(what: int) -> void:
-	# 미리보기가 다른 탭에 있어 트리 밖이면 직접 해제한다
-	if what == NOTIFICATION_PREDELETE and is_instance_valid(_preview) and _preview.get_parent() == null:
-		_preview.free()
+	# 다른 탭에 있어 트리 밖이면 직접 해제한다
+	if what == NOTIFICATION_PREDELETE:
+		for kept in [_preview, _skills]:
+			if is_instance_valid(kept) and kept.get_parent() == null:
+				kept.free()
 
 
 ## 거점 시설에서 호출: 해당 탭으로 화면을 연다
@@ -174,20 +181,23 @@ func _open(p: String, p_sel := {}) -> void:
 
 func refresh() -> void:
 	var profile: Dictionary = game.profile
+	db = game.db  # 스킬을 열면 바뀐다
 	_close_detail()
-	_credits.text = "크레딧 %s" % _num(int(profile.credits))
+	_credits.text = "크레딧 %s" % Style.comma(int(profile.credits))
 	var weight := Loadout.carry_weight(profile, db)
 	var limit := float(db.rules.base_carry_weight)
 	_status.text = "레벨 %d   %s무게 %.1f / %.0fkg" % [Progress.level(profile, db), "⚠ 과적 " if weight > limit else "", weight, limit]
 	for p in _tabs:
-		_tabs[p].visible = page != "mod"
+		_tabs[p].visible = not FULL_PAGES.has(page)
 		_tabs[p].set_pressed_no_signal(p == page)
-	_title.visible = page == "mod"
+	_title.visible = FULL_PAGES.has(page)
+	_title.text = FULL_PAGES.get(page, "")
 	var keep := _scrolls.map(func(s): return s.scroll_vertical) if page == _drawn else []
 	_drawn = page
 	_scrolls.clear()
-	if _preview.get_parent():
-		_preview.get_parent().remove_child(_preview)
+	for kept in [_preview, _skills]:
+		if kept.get_parent():
+			kept.get_parent().remove_child(kept)
 	for c in _body.get_children():
 		_body.remove_child(c)
 		c.queue_free()
@@ -198,6 +208,9 @@ func refresh() -> void:
 			_gear_page(profile)
 		"mod":
 			_mod_page(profile)
+		"skills":
+			_body.add_child(_skills)
+			_skills.show_tree(profile, game.base_db)
 		"trader":
 			_trader_page(profile)
 		"workbench":
@@ -303,7 +316,7 @@ func _trader_page(profile: Dictionary) -> void:
 		_cell(box, Inventory.new_stack(db.items, entry.id, 1), {"src": "trader", "id": entry.id})
 		if left_n == 0:
 			box.modulate.a = 0.4
-		var price := Style.label(_num(int(db.items[entry.id].price)), 14, Style.ACCENT)
+		var price := Style.label(Style.comma(int(db.items[entry.id].price)), 14, Style.ACCENT)
 		box.add_child(price)
 		box.add_child(Style.label("품절" if left_n == 0 else "남음 %d" % left_n, 12, Style.DIM))
 
@@ -400,9 +413,9 @@ func _deploy_page(profile: Dictionary) -> void:
 		var s = profile.equipment[slot]
 		check.add_child(Style.label("%s   %s" % [HideoutLogic.SLOT_NAMES.get(slot, slot), "—" if s == null else db.items[s.id].name], 17, Style.TEXT if s else Style.DIM))
 	check.add_child(Style.label("배낭 %d / %d칸 · 무게 %.1fkg" % [profile.backpack.size(), Loadout.capacity(profile, db, "backpack"), Loadout.carry_weight(profile, db)], 17))
-	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧" % _num(HideoutLogic.value_at_risk(profile, db)), 17, Style.ACCENT))
+	check.add_child(Style.label("잃을 수 있는 가치  %s 크레딧" % Style.comma(HideoutLogic.value_at_risk(profile, db)), 17, Style.ACCENT))
 	var next := Progress.to_next(profile, db)
-	check.add_child(Style.label("레벨 %d%s" % [Progress.level(profile, db), " · 다음까지 경험치 %s" % _num(next) if next > 0 else " (최고)"], 17))
+	check.add_child(Style.label("레벨 %d%s" % [Progress.level(profile, db), " · 다음까지 경험치 %s" % Style.comma(next) if next > 0 else " (최고)"], 17))
 	var warnings := HideoutLogic.deploy_warnings(profile, db)
 	for w in warnings:
 		check.add_child(Style.label("⚠ " + w, 17, Style.NEGATIVE))
@@ -687,12 +700,3 @@ func toast(text: String, seconds := 2.5) -> void:
 		if _toast.get_child(0).text == text:  # 그사이 새 알림이 떴으면 그대로 둔다
 			_toast.visible = false
 	)
-
-
-static func _num(n: int) -> String:
-	var s := str(n)
-	var out := ""
-	while s.length() > 3:
-		out = "," + s.right(3) + out
-		s = s.left(s.length() - 3)
-	return s + out

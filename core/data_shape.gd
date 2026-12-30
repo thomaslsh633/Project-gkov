@@ -69,11 +69,12 @@ const SHAPE := {
 	"difficulty": {"*": {
 		"id": "text", "name": "text",
 		"enemy_count": "num>0", "enemy_hp": "num>0", "enemy_damage": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0",
-		"enemy_reaction": "num>0", "enemy_spread": "num>0", "enemy_bullet_speed": "num>0", "enemy_shooters": "int>0",  # 한꺼번에 정확히 쏘는 적의 수
-		"limits?": {  # 직접 설정에서 고를 수 있는 범위
-			"enemy_count?": "range>0", "enemy_hp?": "range>0", "enemy_damage?": "range>0", "enemy_vision?": "range>0", "enemy_hearing?": "range>0",
-			"enemy_reaction?": "range>0", "enemy_spread?": "range>0", "enemy_bullet_speed?": "range>0"},
+		"enemy_reaction": "num>0", "enemy_spread": "num>0", "enemy_bullet_speed": "num>0", "enemy_speed": "num>0", "enemy_shooters": "int>0",  # 걸음 빠르기, 한꺼번에 정확히 쏘는 적의 수
+		"range?": "range>0", "mine?": ["text"],  # 직접 설정: 위의 값과 내 능력치(mine: stats의 id)에 곱할 수 있는 비율
 	}},
+	"stats": {"*": {"id": "text", "name": "text", "unit": "text", "rules": ["text"]}},  # 내 능력치: 이름과 바꾸는 규칙 값. unit "%"면 처음 값의 비율로, 아니면 그대로 더한다
+	"skills": {"*": {"id": "text", "name": "text", "nodes": [{
+		"id": "text", "name": "text", "col": "int>0", "row": "int>0", "after": ["text"], "level": "int>0", "credits": "int>=0", "effect": {"*": "num"}}]}},  # after: 앞 스킬(모두 열어야 함), effect: {능력치: 더하는 값}
 	"quests": {"*": {
 		"id": "text", "name": "text", "giver": "text", "text": "text", "requires?": "text",
 		"goal": {"type": "text", "id": "text", "qty": "int>0"},
@@ -110,6 +111,8 @@ const SHAPE := {
 			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0",
 			"assist_deg": "num>=0", "assist_rate": "num>0"},  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
+		"me": {"gun": "num>0", "head": "num>0", "melee": "num>0", "blast": "num>0", "range": "num>0", "bullet_speed": "num>0", "spread": "num>0", "reload": "num>0",
+			"heal_time": "num>0", "heal": "num>0", "bleed": "num>0", "wear": "num>0", "drone": "num>0", "search": "num>0", "extract": "num>0", "bag_slots": "int>=0"},  # 내 능력치의 처음 값: 배율과 더하는 배낭 칸
 		"interact_range": "num>0", "extract_radius": "num>0",
 		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",
 		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0", "cover_block": "num>=0", "cover_block_above": "num>=0",  # 낮은 엄폐물에 막히는 총알의 비율. 위층에서 내려 쏘면 뒤의 값

@@ -50,6 +50,8 @@ const Senses = preload("res://core/senses.gd")
 const Supplies = preload("res://core/supplies.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
 const Drone = preload("res://core/drone.gd")
+const Skills = preload("res://core/skills.gd")
+const SkillPage = preload("res://scenes/hideout/skill_page.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -110,6 +112,9 @@ func _initialize() -> void:
 		_test_dodge_047()
 		_test_sill_049()
 		_test_heights_051()
+		_test_skills_052()
+		_test_stats_in_raid_052()
+		_test_custom_ends_052()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -121,6 +126,7 @@ func _initialize() -> void:
 		await _test_mod_screen_027()
 		await _test_raid_window_027()
 		_test_heights_screen_051()
+		_test_skill_screen_052()
 		_test_combat_fx_029()
 		_test_camera_030()
 		_test_sound_dir_031()
@@ -2179,11 +2185,12 @@ func _test_crafting_018() -> void:
 	r = Crafting.craft(full, db, "kit_weapon")
 	check(r.reason == "창고 공간 부족" and r.profile == full, "창고가 차면 재료를 쓰지 않음")
 	# 어떤 제작법도 재료값보다 비싸게 팔리지 않는다 (사서 만들어 파는 무한 돈벌이 방지)
+	var rich := Skills.tune(db, Skills.all(db).map(func(n): return n.id))  # 판매가 스킬까지 모두 열었을 때
 	var loops: Array = db.recipes.keys().filter(func(id):
 		var cost := 0
 		for it in db.recipes[id].items:
 			cost += int(db.items[it.id].price) * int(it.qty)
-		return Shop.sell_value(db, Inventory.new_stack(db.items, id, int(db.recipes[id].qty))) >= cost)
+		return Shop.sell_value(rich, Inventory.new_stack(db.items, id, int(db.recipes[id].qty))) >= cost)
 	check(loops.is_empty(), "제작 되팔기 이득 없음: %s" % [loops])
 
 	# 화면: 고르고 만들기, 못 만들면 버튼에 이유
@@ -2211,7 +2218,7 @@ func _test_crafting_018() -> void:
 	bad.recipes.mod_2x.level = 99
 	bad.facilities.storage.levels[1].level = 99
 	bad.rules.xp.levels[3] = 1
-	bad.difficulty.custom.limits.enemy_vision = [0.5, 3.0]
+	bad.difficulty.hard.enemy_vision = 3.0
 	var errs := _errs(bad)
 	for want in ["recipes/kit_weapon: items: 아이템 'nothing'", "recipes/ammo_9mm: 재료는 자기 자신이", "recipes/mod_2x: level은 1~", "facilities/storage 2단계: level은",
 			"xp.levels는 점점 커져야", "시작하자마자 발견됨"]:
@@ -2233,10 +2240,29 @@ func _test_settings_018() -> void:
 	check(_find_button(t, "+") == null, "보통 난이도에서는 배율 조절이 안 보임")
 	_find_button(t, "직접 설정").pressed.emit()
 	_find_button(t, "+").pressed.emit()
-	check(g.settings.difficulty == "custom" and is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, 1.1), "직접 설정: + 한 번에 10%")
-	for i in 30:
-		_find_button(t, "−").pressed.emit()
-	check(is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, float(db.difficulty.custom.limits.enemy_count[0])), "직접 설정: 범위 끝에서 멈춤")
+	check(g.settings.difficulty == "custom" and is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, 1.01), "직접 설정: + 한 번에 1%")
+	var bar: HSlider = t.find_children("*", "HSlider", true, false)[0]
+	_find_button(t, "최대 체력\n").pressed.emit()
+	bar.value = 250.0
+	check(not g.settings.custom.has("hp") and _find_button(t, "최대 체력\n250%") != null, "직접 설정: 막대를 끄는 동안에는 글자만")
+	bar.drag_ended.emit(true)
+	check(is_equal_approx(RaidRules.mine(db, g.settings).hp, 2.5), "직접 설정: 막대를 놓으면 저장")
+	bar.value = 999.0
+	bar.drag_ended.emit(true)
+	_find_button(t, "+").pressed.emit()
+	check(is_equal_approx(g.settings.custom.hp, 3.0), "직접 설정: 300%에서 멈춤")
+	_find_button(t, "−").pressed.emit()
+	check(is_equal_approx(g.settings.custom.hp, 2.99), "직접 설정: − 한 번에 1%")
+	_find_button(t, "모두 100%").pressed.emit()
+	check(g.settings.custom.is_empty() and bar.value == 100.0 and _find_button(t, "최대 체력\n100%") != null and _find_button(t, "수\n100%") != null, "직접 설정: 모두 100%")
+	_find_button(t, "수\n").pressed.emit()
+	bar.value = 0.0
+	bar.drag_ended.emit(true)
+	_find_button(t, "−").pressed.emit()
+	check(is_equal_approx(RaidRules.difficulty(db, g.settings).enemy_count, 0.1), "직접 설정: 10%에서 멈춤")
+	for key in RaidRules.enemy_keys(db.difficulty.custom) + db.difficulty.custom.mine:
+		check(g.set_custom(key, 1.0), "직접 설정: %s" % key)
+	g.set_custom("enemy_count", 0.1)
 	_find_button(t, "‹  뒤로").pressed.emit()
 	_find_button(t, "화면 · 조작").pressed.emit()
 	_find_button(t, "저사양 모드").toggled.emit(true)
@@ -2254,7 +2280,7 @@ func _test_settings_018() -> void:
 	var g3 := GameState.new()
 	g3.load_settings(db, path)
 	var d := RaidRules.difficulty(db, g3.settings)
-	check(d.enemy_hp == 1.0 and d.enemy_damage == 2.0 and g3.settings.button_scale == 1.2 and g3.settings.fps60 == true, "망가진 설정 값 정리")
+	check(d.enemy_hp == 1.0 and d.enemy_damage == 3.0 and g3.settings.button_scale == 1.2 and g3.settings.fps60 == true, "망가진 설정 값 정리")
 	for n in [g, g2, g3]:
 		n.free()
 	GameState.delete_slot(path)
@@ -2924,6 +2950,285 @@ func _test_heights_screen_051() -> void:
 		raid._process(1.0 / 30.0)
 	check(raid._blocks._houses[0].fades[1] == 1.0, "안 보이면 다시 걷어 냄")
 	raid.free()
+
+
+## 0.52: 스킬 트리 – 앞 스킬·레벨·크레딧 조건, 저장, 능력치가 실제 규칙과 레이드에 닿는지
+func _test_skills_052() -> void:
+	var nodes := Skills.all(db)
+	check(db.skills.keys() == ["body", "skill", "survive"] and db.skills.values().all(func(s): return s.nodes.size() == 16), "스킬: 3페이지, 16개씩")
+	var by := {}
+	for n in nodes:
+		by[n.id] = n
+
+	# 조건: 앞 스킬 모두, 레벨, 크레딧
+	var p := SaveCodec.new_profile(db)
+	p.credits = 999999
+	check(p.skills == [] and Skills.lack(p, db, by.body_1) == "" and Skills.lack(p, db, by.body_2) == "앞 스킬 먼저", "처음에는 첫 스킬만")
+	var r := Skills.unlock(p, db, "body_1")
+	check(r.ok and r.profile.skills == ["body_1"] and r.profile.credits == 999999 - int(by.body_1.credits) and p.skills == [], "해금: 크레딧을 쓰고 바로 열림, 원본은 그대로")
+	check(Skills.unlock(r.profile, db, "body_1").reason == "해금함" and not Skills.unlock(p, db, "nothing").ok, "두 번 열거나 없는 스킬은 거부")
+	p.skills = ["body_1", "body_2", "body_4"]
+	p.xp = 9999999
+	check(Skills.lack(p, db, by.body_6) == "앞 스킬 먼저", "갈래가 합쳐지는 곳은 한쪽만으로는 안 됨")
+	p.skills.append_array(["body_3", "body_5"])
+	check(Skills.lack(p, db, by.body_6) == "", "양쪽을 모두 열면 됨")
+	p.xp = 0
+	check(Skills.lack(p, db, by.body_6) == "레벨 %d부터" % int(by.body_6.level), "레벨 조건: %s" % Skills.lack(p, db, by.body_6))
+	p.xp = 9999999
+	p.credits = int(by.body_6.credits) - 1
+	r = Skills.unlock(p, db, "body_6")
+	check(r.reason == "크레딧 부족" and r.profile == p, "크레딧이 모자라면 그대로")
+
+	# 48개를 적힌 순서대로 모두 열 수 있고, 값은 모두 더해진다
+	p = SaveCodec.new_profile(db)
+	p.xp = 9999999
+	p.credits = 9999999
+	for n in nodes:
+		p = Skills.unlock(p, db, n.id).profile
+	check(p.skills.size() == 48, "모두 열 수 있음: %d" % p.skills.size())
+	var all := Skills.tune(db, p.skills)
+	check(is_equal_approx(all.rules.player.hp, 250.0) and is_equal_approx(all.rules.base_carry_weight, 60.0) and all.rules.me.bag_slots == 5 and is_equal_approx(all.rules.vision.deg, 125.0)
+		and is_equal_approx(all.rules.me.gun, 1.12) and is_equal_approx(all.rules.me.heal, 1.3) and is_equal_approx(all.rules.sell_price_mult, float(db.rules.sell_price_mult) * 1.1),
+		"모두 열었을 때: 체력 %s, 중량 %s, 총기 %s" % [all.rules.player.hp, all.rules.base_carry_weight, all.rules.me.gun])
+	check(db.rules.player.hp == 200 and all.items == db.items, "원본 규칙은 그대로, 규칙 말고는 함께 씀")
+	check(_same(Skills.tune(db, []).rules, db.rules), "스킬이 없으면 규칙도 같음")
+	check(is_equal_approx(Skills.tune(db, ["body_1"], {"hp": 3.0}).rules.player.hp, 630.0), "난이도 비율은 스킬까지 더한 값에 곱함")
+
+	# 저장: 왕복, 예전 저장, 없어진 스킬
+	p.skills = ["body_1", "skill_1"]
+	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.skills == ["body_1", "skill_1"], "저장 왕복")
+	for odd in [null, {"a": 1}, ["gone", "body_1", "body_1", 3]]:
+		var data: Dictionary = JSON.parse_string(SaveCodec.encode(p))
+		if odd == null:
+			data.erase("skills")
+		else:
+			data.skills = odd
+		var back: Array = SaveCodec.decode(JSON.stringify(data), db).profile.skills
+		check(back == (["body_1"] if odd is Array else []), "저장에 없거나 이상한 스킬: %s → %s" % [odd, back])
+
+	# 명령: 열면 게임의 규칙이 바로 바뀌고 다시 켜도 남는다
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.credits = 5000
+	check(g.unlock_skill("body_1").ok and is_equal_approx(g.db.rules.player.hp, 210.0) and not g.unlock_skill("body_6").ok, "unlock_skill: 규칙이 바로 바뀜")
+	g.free()
+	g = GameState.new()
+	g.setup(db, SAVE)
+	check(g.profile.skills == ["body_1"] and is_equal_approx(g.db.rules.player.hp, 210.0) and g.base_db.rules.player.hp == 200, "다시 켜도 그대로")
+	g.free()
+	GameState.delete_slot(SAVE)
+
+	# 검증기
+	for case in [
+		[func(d): d.skills.body.nodes[5].after = ["body_9"], "skills/body_6: after는"],
+		[func(d): d.skills.body.nodes[1].after = [], "skills/body_2: after는"],
+		[func(d): d.skills.body.nodes[1].effect = {"luck": 1.0}, "skills/body_2: effect 'luck'"],
+		[func(d): d.skills.body.nodes[1].effect = {}, "skills/body_2: effect 비어"],
+		[func(d): d.skills.body.nodes[1].id = "body_1", "skills/body_1: 겹치는 id"],
+		[func(d): d.skills.body.nodes[2].row = 1.0, "skills/body_3: 자리"],
+		[func(d): d.skills.body.nodes[1].level = 99.0, "skills/body_2: level은"],
+		[func(d): d.stats.hp.rules = ["player.hpp"], "stats/hp: rules의 'player.hpp'"],
+		[func(d): d.stats["throw"].rules = ["player.throw_range.2"], "stats/throw: rules의"],
+		[func(d): d.difficulty.custom.mine.append("luck"), "mine 'luck'"],
+		[func(d): d.difficulty.custom.erase("range"), "range·mine이 있는 'custom'"],
+	]:
+		var bad: Dictionary = db.duplicate(true)
+		case[0].call(bad)
+		check(case[1] in _errs(bad), "검증기: %s\n   → %s" % [case[1], _errs(bad).left(200)])
+
+
+func _same(a, b) -> bool:
+	if a is Dictionary:
+		return a.keys() == b.keys() and a.keys().all(func(k): return _same(a[k], b[k]))
+	if a is Array:
+		return a.size() == b.size() and range(a.size()).all(func(i): return _same(a[i], b[i]))
+	return is_equal_approx(a, b) if a is float or a is int else a == b
+
+
+## 0.52: 능력치마다 레이드에서 실제로 그만큼 달라지는지 (2배로 놓고 잰다). 적의 값은 그대로다
+func _test_stats_in_raid_052() -> void:
+	var L := _room_layout(40, 30)
+	L.enemies = [{"cell": Vector2i(20, 15), "id": "scrapper"}]
+	L.crates = [{"cell": Vector2i(5, 5), "table": "crate_common"}]
+	var raid := func(scale := {}, skills := []):
+		return RaidSim.new(Skills.tune(db, skills, scale), "factory", _raid_loadout(), 1, L)
+	var plain = raid.call()
+	var w: Dictionary = plain.defs.primary.weapon
+	for k in [["gun", "damage"], ["head", "crit_mult"], ["range", "range"], ["bullet_speed", "bullet_speed"], ["spread", "spread_deg"], ["reload", "reload_sec"]]:
+		var mine: Dictionary = raid.call({k[0]: 2.0}).defs.primary.weapon
+		var others: Array = w.keys().filter(func(f): return f != k[1] and mine[f] != w[f])
+		check(is_equal_approx(mine[k[1]], w[k[1]] * 2.0) and others.is_empty(), "내 총 %s 2배: %s → %s %s" % [k[0], w[k[1]], mine[k[1]], others])
+	var armed := _raid_loadout()
+	armed.equipment.melee = Inventory.new_stack(db.items, db.items.keys().filter(func(i): return db.items[i].get("weapon", {}).get("class") == "melee")[0], 1)
+	var fists = RaidSim.new(Skills.tune(db, [], {"gun": 2.0, "melee": 3.0}), "factory", armed, 1, L)
+	var knife: Dictionary = db.items[armed.equipment.melee.id].weapon
+	check(is_equal_approx(fists.defs.melee.weapon.damage, float(knife.damage) * 3.0) and fists.db.items == db.items, "근접 피해 3배, 아이템 자료는 그대로")
+
+	# 치료: 시간 절반, 양 2배 / 출혈 2배
+	var med: Dictionary = db.items.bandage.consumable
+	var sim = raid.call({"heal_time": 0.5, "heal": 2.0})
+	sim.enemies.clear()
+	sim.player.hp = 50.0
+	sim.tick(0.01, {"heal": true})
+	check(absf(sim.player.heal_left - float(med.use_sec) / 2.0) < 0.02 and sim.hud().progress.ratio < 0.05, "치료 시간 절반: %.2f" % sim.player.heal_left)
+	_run(sim, float(med.use_sec) / 2.0 + 0.1)
+	check(is_equal_approx(sim.player.hp, 50.0 + float(med.heal) * 2.0), "치료량 2배: %s" % sim.player.hp)
+	var lost := func(scale: Dictionary) -> float:
+		var s = raid.call(scale)
+		s.enemies.clear()
+		s.player.bleeding = true
+		_run(s, 1.0)
+		return float(s.rules.player.hp) - s.player.hp
+	check(lost.call({}) > 0.5 and is_equal_approx(lost.call({"bleed": 2.0}), lost.call({}) * 2.0), "출혈 피해 2배")
+
+	# 맞을 때 방어구가 닳는 양 / 수색·탈출 시간 / 배낭 칸 / 투척
+	var worn := func(scale: Dictionary) -> float:
+		var d := Skills.tune(db, [], scale)
+		d.rules.headshot_chance = 0.0
+		var lo := _raid_loadout()
+		var id: String = db.items.keys().filter(func(i): return db.items[i].category == "armor")[0]
+		lo.equipment.armor = Inventory.new_stack(db.items, id, 1)
+		var s = RaidSim.new(d, "factory", lo, 1, L)
+		var was: float = lo.equipment.armor.dur
+		Gunplay.hit_player(s, db.items.rifle_r5.weapon, Vector2.RIGHT)
+		return was - s.loadout.equipment.armor.dur
+	check(worn.call({}) > 0.0 and is_equal_approx(worn.call({"wear": 0.5}), worn.call({}) / 2.0), "내 방어구 마모 절반: %s" % worn.call({}))
+	sim = raid.call({"search": 0.5, "extract": 0.25})
+	check(is_equal_approx(sim.crates[0].search_sec, plain.crates[0].search_sec / 2.0) and is_equal_approx(sim.map_def.extract_hold_sec, float(db.maps.factory.extract_hold_sec) / 4.0)
+		and is_equal_approx(sim.map_def.body_search_sec, float(db.maps.factory.body_search_sec) / 2.0), "수색 시간 절반, 탈출 시간 1/4")
+	var bagged := {"equipment": _raid_loadout().equipment, "backpack": [], "pouch": []}
+	var bare := bagged.duplicate(true)
+	bare.equipment.bag = null
+	var roomy := Skills.tune(db, ["skill_5"])
+	check(Loadout.capacity(bagged, roomy, "backpack") == Loadout.capacity(bagged, db, "backpack") + 2 and Loadout.capacity(bare, roomy, "backpack") == 0, "배낭 칸 +2, 배낭이 없으면 0")
+	var boom := func(scale: Dictionary, warned: float) -> float:
+		var s = raid.call(scale)
+		s.player.pos = Vector2(4.5, 4.5)
+		s.enemies = [_idle_enemy(Vector2(20.5, 15.5), Vector2.LEFT)]
+		s.enemies[0].hp = 9999.0
+		Throwables.toss(s, "throw_frag", Vector2(20.0, 15.5), Vector2(20.1, 15.5), warned)
+		s.throws[0].t = 0.01  # 피하기 전에
+		s.tick(1.0 / 30.0, {})
+		return 9999.0 - s.enemies[0].hp
+	check(boom.call({}, -1.0) > 1.0 and is_equal_approx(boom.call({"blast": 2.0}, -1.0), boom.call({}, -1.0) * 2.0), "내 수류탄 피해 2배: %s" % boom.call({}, -1.0))
+	check(boom.call({}, 0.0) > 1.0 and boom.call({"blast": 2.0}, 0.0) == boom.call({}, 0.0), "적의 수류탄은 그대로")
+
+	var far: Dictionary = Skills.tune(db, [], {"throw": 3.0}).rules.player
+	check(db.items.values().all(func(i): return not i.has("throw") or far.throw_range[1] / far.throw_speed <= float(i["throw"].fuse_sec)) and is_equal_approx(Skills.tune(db, ["survive_7"]).rules.player.throw_speed, float(db.rules.player.throw_speed)),
+		"투척 거리 300%%: %.0fm도 떨어진 뒤에 터짐" % far.throw_range[1])
+
+	# 드론 배터리
+	var drain := func(scale: Dictionary) -> float:
+		var s = _drone_raid()
+		var d := Skills.tune(db, [], scale)
+		s.db = d
+		s.rules = d.rules
+		s.tick(0.05, {"drone": true})
+		var was: float = s.drone.stack.charge
+		_run(s, 1.0)
+		return was - s.drone.stack.charge
+	check(drain.call({}) > 0.5 and is_equal_approx(drain.call({"drone": 2.0}), drain.call({}) / 2.0), "드론 배터리 2배: 1초에 %.2f" % drain.call({}))
+
+
+## 0.52: 직접 설정의 양 끝(10%, 300%)에서도 레이드가 멀쩡히 돌아간다
+func _test_custom_ends_052() -> void:
+	var d: Dictionary = db.difficulty.custom
+	var full := func(foes: float, me: float) -> Dictionary:
+		var c := {}
+		for k in RaidRules.enemy_keys(d):
+			c[k] = foes
+		for k in d.mine:
+			c[k] = me
+		return {"difficulty": "custom", "custom": c}
+	check(RaidRules.enemy_keys(d).size() == 10 and d.mine.size() == 29 and RaidRules.mine(db, {"difficulty": "hard", "custom": {"hp": 3.0}}).is_empty(), "직접 설정이 아니면 내 능력치는 그대로")
+	var hard := RaidRules.difficulty(db, full.call(3.0, 1.0))
+	check(is_equal_approx(hard.enemy_hp, 3.0) and is_equal_approx(hard.enemy_shooters, 6.0) and is_equal_approx(hard.enemy_speed, 3.0), "300%%: %s" % hard)
+	for foes in [0.1, 3.0]:
+		for me in [0.1, 3.0]:
+			var set: Dictionary = full.call(foes, me)
+			var sim = RaidSim.new(Skills.tune(db, [], RaidRules.mine(db, set)), "factory", _raid_loadout(), 7, {}, RaidRules.difficulty(db, set))
+			sim.player.hp = 1e9  # 죽어서 일찍 끝나지 않게
+			var odd := []
+			for i in 900:
+				var way := Vector2.from_angle(i / 40.0)
+				sim.tick(1.0 / 30.0, {"move": way * (1.0 if i % 200 < 120 else 0.4), "aim": way.rotated(0.4), "fire": i % 3 == 0, "roll": i % 90 == 0, "reload": i % 170 == 0, "interact": i % 50 == 0, "heal": i % 130 == 0})
+				if not sim.player.pos.is_finite() or Grid.is_wall(sim.layout.walls, sim.layout.size, Vector2i(sim.player.pos.floor())) or not is_finite(sim.player.stamina) or sim.player.stamina < 0.0:
+					odd.append("내 자리 %s" % sim.player.pos)
+				for e in sim.enemies:
+					if not e.pos.is_finite() or not is_finite(e.hp) or Grid.is_wall(sim.layout.walls, sim.layout.size, Vector2i(e.pos.floor())):
+						odd.append("%s %s" % [e.id, e.pos])
+				if not odd.is_empty():
+					break
+			check(odd.is_empty() and sim.enemies.size() > 0, "적 %d%%, 나 %d%%: 30초 동안 이상 없음 %s" % [foes * 100, me * 100, odd.slice(0, 3)])
+	# 적의 이동 속도, 함께 쏘는 수가 1 아래로는 내려가지 않는 것
+	var walked := func(speed: float) -> float:
+		var c := {"difficulty": "custom", "custom": {"enemy_speed": speed}}
+		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(60, 20), RaidRules.difficulty(db, c))
+		s.player.pos = Vector2(40.5, 10.5)
+		s.enemies = [_idle_enemy(Vector2(50.5, 10.5), Vector2.LEFT)]
+		while s.enemies[0].state != "attack" or s.enemies[0].pos.x > 50.0:  # 나를 알아보고 달려들기 시작할 때부터
+			s.tick(1.0 / 30.0, {})
+		var from: float = s.enemies[0].pos.x
+		_run(s, 0.5)
+		return from - s.enemies[0].pos.x
+	check(walked.call(1.0) > 1.0 and absf(walked.call(2.0) / walked.call(1.0) - 2.0) < 0.3, "적 이동 속도 200%%: 0.5초에 %.1fm → %.1fm" % [walked.call(1.0), walked.call(2.0)])
+	var lone = RaidSim.new(db, "factory", _raid_loadout(), 1, _room_layout(20, 20), RaidRules.difficulty(db, {"difficulty": "custom", "custom": {"enemy_shooters": 0.1}}))
+	lone.player.pos = Vector2(4.5, 10.5)
+	lone.enemies = [_idle_enemy(Vector2(12.5, 10.5), Vector2.LEFT)]
+	var aimed := false
+	for i in 90:
+		lone.tick(1.0 / 30.0, {})
+		aimed = aimed or lone.enemies[0].turn
+	check(aimed, "함께 쏘는 수를 10%로 낮춰도 한 명은 제대로 쏜다")
+	# 스태미나가 아주 적어도 구를 수 있다
+	var weak = RaidSim.new(Skills.tune(db, [], {"stamina": 0.1}), "factory", _raid_loadout(), 1, _room_layout(20, 20))
+	weak.tick(1.0 / 30.0, {"move": Vector2.RIGHT, "roll": true})
+	check(weak.player.roll_left > 0.0, "스태미나 10%로도 구름")
+
+
+## 0.52: 스킬 화면과 직접 설정 화면
+func _test_skill_screen_052() -> void:
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.credits = 1000
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	h.open_page("skills")
+	var node := func(id: String) -> Button: return h.find_child(id, true, false)
+	check(_find_button(h, "신체 강화\n0 / 16") != null and _find_button(h, "스킬 강화\n0 / 16") != null and _find_button(h, "생존 스킬\n0 / 16") != null and not _find_button(h, "상인").visible, "스킬 화면: 페이지 버튼 셋, 탭은 숨김")
+	check(db.base.stations.values().any(func(s): return s.page == "skills"), "거점에 스킬 강화대")
+	var go := _find_button(h, "해금")
+	check(go != null and not go.disabled, "첫 스킬이 골라져 있고 열 수 있음")
+	go.pressed.emit()
+	check(g.profile.skills == ["body_1"] and _find_button(h, "신체 강화\n1 / 16") != null and _find_button(h, "해금함").disabled, "해금 버튼")
+	node.call("body_6").pressed.emit()
+	check(_find_button(h, "앞 스킬 먼저").disabled, "잠긴 스킬은 버튼에 이유")
+	node.call("body_2").pressed.emit()
+	_find_button(h, "해금").pressed.emit()
+	check(g.profile.skills == ["body_1", "body_2"] and g.profile.credits == 0, "두 번째 스킬")
+	node.call("body_3").pressed.emit()
+	check(_find_button(h, "크레딧 부족").disabled, "크레딧 부족")
+	g.profile.credits = 700
+	h.refresh()
+	_find_button(h, "해금").pressed.emit()
+	check(h.find_children("*", "Label", true, false).any(func(l): return "/ 43kg" in l.text), "소지 중량을 열면 화면 위 무게 한도도 바뀜")
+	_find_button(h, "생존 스킬").pressed.emit()
+	check(node.call("survive_1") != null, "페이지 바꾸기")
+	h.open_page("gear")
+	h.open_page("skills")
+	check(node.call("survive_1") != null and _find_button(h, "생존 스킬").button_pressed, "다른 화면에 다녀와도 보던 페이지")
+	check(SkillPage.effect_text(["body_1"], db, db.skills.body.nodes[5], "hp") == "최대 체력  210 → 220" and SkillPage.effect_text([], db, db.skills.skill.nodes[1], "recoil") == "반동  0% → -5%"
+		and SkillPage.effect_text(["skill_3"], db, db.skills.skill.nodes[2], "fov") == "시야각  115°", "지금 → 다음 글: %s" % SkillPage.effect_text(["skill_3"], db, db.skills.skill.nodes[2], "fov"))
+	for page in db.skills:
+		for n in db.skills[page].nodes:
+			for k in n.effect:
+				check(("\"%s\"" % k) in FileAccess.get_file_as_string("res://scenes/ui/stat_icon.gd"), "그림 있음: %s" % k)
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
 
 
 ## 0.25 비스듬한 카메라: 스틱을 민 화면 방향으로 걷고 겨눈다. 피격 표시와 탈출 화살표도 화면 방향이다
@@ -3865,7 +4170,7 @@ func _test_data_shape_033() -> void:
 		[func(d): d.maps.factory.buildings = [9.0, 6.0], "'buildings'은 [최소, 최대]"],
 		[func(d): d.maps.factory.size = [84.0], "'size'은 2개짜리 목록"],
 		[func(d): d.loot_tables.crate_common.entries[0].qty = [0.0, 2.0], "'entries[0].qty'은 0보다 큰 [최소, 최대]"],
-		[func(d): d.difficulty.custom.limits.enemy_hp = [0.0, 2.0], "difficulty/custom: 'limits.enemy_hp'은"],
+		[func(d): d.difficulty.custom.range = [0.0, 2.0], "difficulty/custom: 'range'은"],
 		[func(d): d.traders.clear(), "traders: 하나 이상"],
 	]:
 		var bad: Dictionary = db.duplicate(true)

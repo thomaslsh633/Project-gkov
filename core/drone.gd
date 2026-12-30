@@ -100,7 +100,7 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	else:
 		climb = _return(sim, d, dt, def)
 	_climb(sim, d, climb * float(def.climb_speed) * dt, float(def.alt_max), dt)
-	d.stack.charge = maxf(0.0, float(d.stack.charge) - dt * (float(def.climb_drain) if d.alt > was + 0.001 else 1.0))
+	d.stack.charge = maxf(0.0, float(d.stack.charge) - dt / float(sim.rules.me.drone) * (float(def.climb_drain) if d.alt > was + 0.001 else 1.0))
 	d.buzz -= dt
 	if d.buzz <= 0.0:  # 높이 날수록 덜 들린다
 		d.buzz = BUZZ_SEC

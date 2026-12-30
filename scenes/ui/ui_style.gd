@@ -51,6 +51,16 @@ static func label(text: String, size := 18, color := TEXT) -> Label:
 	return l
 
 
+## 세 자리마다 쉼표
+static func comma(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out
+
+
 ## 월드에 떠서 늘 카메라를 보는 이름표 (문, 탈출 지점, 계단)
 static func world_sign(text: String, at: Vector3) -> Label3D:
 	var l := Label3D.new()

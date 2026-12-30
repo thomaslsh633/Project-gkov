@@ -77,9 +77,11 @@ static func update(sim, dt: float) -> void:
 		var d: Dictionary = sim.db.items[g.id]["throw"]
 		match d.kind:
 			"frag":
+				d = d.duplicate()
 				if g.warned >= 0.0:  # 적이 던진 것
-					d = d.duplicate()
 					d.damage *= float(sim.rules.enemy_ai.frag_damage_mult)
+				else:
+					d.damage *= float(sim.rules.me.blast)
 				explode(sim, g.pos, d)
 			"smoke":
 				sim.smokes.append({"pos": g.pos, "r": float(d.radius), "left": float(d.sec)})

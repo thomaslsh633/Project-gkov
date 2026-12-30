@@ -48,7 +48,7 @@ static func abandoned(sim, e: Dictionary) -> bool:
 ## 정확히 쏘는 순번(e.turn)은 난이도의 enemy_shooters명까지. 무리가 달라도 함께 센다. 나머지는 빗나가게 견제만 한다.
 ## turn_sec이 지나면 기다리던 적에게 넘기고, 화면에 보이는 적이 먼저 맡는다
 static func _turns(sim, dt: float) -> void:
-	var room := int(sim.diff.enemy_shooters)
+	var room := maxi(1, roundi(float(sim.diff.enemy_shooters)))
 	var waiting := []
 	var holding := []
 	for e in sim.enemies:

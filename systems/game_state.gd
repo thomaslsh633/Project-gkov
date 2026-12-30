@@ -15,8 +15,10 @@ const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const Crafting = preload("res://core/crafting.gd")
 const Progress = preload("res://core/progress.gd")
+const Skills = preload("res://core/skills.gd")
 
-var db: Dictionary = {}
+var base_db: Dictionary = {}  # 데이터 그대로
+var db: Dictionary = {}       # 연 스킬과 난이도 직접 설정까지 반영한 데이터 (Skills.tune). 거점과 레이드는 이것을 쓴다
 var profile: Dictionary = {}
 var save_path := ""
 ## 세이브 슬롯과 상관없는 전역 설정 (시작 화면의 설정). load_settings()로 읽는다.
@@ -33,6 +35,7 @@ var notices := PackedStringArray()
 
 
 func setup(p_db: Dictionary, p_save_path: String) -> void:
+	base_db = p_db
 	db = p_db
 	save_path = p_save_path
 	notices.clear()
@@ -44,6 +47,7 @@ func setup(p_db: Dictionary, p_save_path: String) -> void:
 	if starter.granted:
 		notices.append("기본 보급품을 창고에 지급했습니다.")
 	profile = starter.profile
+	_retune()
 	if not _commit(profile):
 		notices.append("저장 공간에 쓸 수 없습니다. 진행 상황이 저장되지 않습니다.")
 
@@ -102,6 +106,10 @@ func upgrade_facility(id: String) -> Dictionary:
 	return _apply(Facilities.upgrade(profile, db, id))
 
 
+func unlock_skill(id: String) -> Dictionary:
+	return _apply(Skills.unlock(profile, db, id))
+
+
 func craft(id: String) -> Dictionary:
 	return _apply(Crafting.craft(profile, db, id))
 
@@ -150,7 +158,7 @@ func load_settings(p_db: Dictionary, path: String) -> void:
 			settings[key] = data[key]
 	if not db.difficulty.has(settings.difficulty):
 		settings.difficulty = SETTINGS_DEFAULT.difficulty
-	for k in settings.custom.keys():  # 범위는 RaidRules.difficulty가 맞춘다. 여기서는 숫자가 아닌 값만 거른다
+	for k in settings.custom.keys():  # 범위는 RaidRules.custom이 맞춘다. 여기서는 숫자가 아닌 값만 거른다
 		if typeof(settings.custom[k]) != TYPE_FLOAT:
 			settings.custom.erase(k)
 	for k in settings.controls.keys():  # 화면 안으로 맞추는 일은 layout이 한다. 여기서는 형식이 다른 항목만 거른다
@@ -167,12 +175,19 @@ func set_difficulty(id: String) -> bool:
 	return _save_settings()
 
 
-## 난이도 '직접 설정'의 배율 하나 (범위를 벗어나면 끝 값으로)
+## 난이도 '직접 설정'의 비율 하나 (범위를 벗어나면 끝 값으로)
 func set_custom(key: String, value: float) -> bool:
-	var limits: Dictionary = db.difficulty.custom.limits
-	if not limits.has(key):
+	var d: Dictionary = db.difficulty.custom
+	if not key in RaidRules.enemy_keys(d) + d.mine:
 		return false
-	settings.custom[key] = clampf(value, float(limits[key][0]), float(limits[key][1]))
+	settings.custom[key] = value
+	settings.custom[key] = RaidRules.custom(db, settings, key)
+	return _save_settings()
+
+
+## 직접 설정을 모두 100%로
+func reset_custom() -> bool:
+	settings.custom = {}
 	return _save_settings()
 
 
@@ -222,8 +237,13 @@ func _commit(p: Dictionary) -> bool:
 	if not SaveStore.write_atomic(save_path, SaveCodec.encode(p)):
 		return false  # 저장 못 한 변경은 메모리에도 반영하지 않는다
 	profile = p
+	_retune()
 	profile_changed.emit(profile)
 	return true
+
+
+func _retune() -> void:
+	db = Skills.tune(base_db, profile.skills, RaidRules.mine(base_db, settings))
 
 
 func _load_profile() -> Dictionary:

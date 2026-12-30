@@ -27,7 +27,7 @@ static func capacity(profile: Dictionary, db: Dictionary, container: String) -> 
 			return Facilities.rule(profile, db, "safe_pouch_slots")
 		"backpack":
 			var bag = profile.equipment.get("bag")
-			return 0 if bag == null else int(db.items[bag.id].bag.slots)
+			return 0 if bag == null else int(db.items[bag.id].bag.slots) + int(db.rules.me.bag_slots)
 		"loot":
 			return 1 << 20  # 상자에는 얼마든지 되돌려 놓는다
 	return 0

@@ -126,7 +126,7 @@ static func gear(sim, method: String, args: Array) -> Dictionary:
 	return r
 
 
-## 무기 칸의 수치를 부착물까지 넣어 다시 계산한다. 탄창이 작아졌으면 넘치는 탄을 돌려놓고, 빈 칸이면 지운다
+## 무기 칸의 수치를 부착물과 내 능력치까지 넣어 다시 계산한다. 탄창이 작아졌으면 넘치는 탄을 돌려놓고, 빈 칸이면 지운다
 static func fit_gun(sim, slot: String) -> void:
 	var st = sim.loadout.equipment.get(slot)
 	if st == null:
@@ -137,6 +137,7 @@ static func fit_gun(sim, slot: String) -> void:
 	var d: Dictionary = sim.db.items[st.id].duplicate()
 	if d.weapon.has("mag_size"):
 		d.weapon = Combat.apply_mods(d.weapon, st.get("mods", {}).values().map(func(m): return sim.db.items[m].mod))
+	d.weapon = Combat.in_my_hands(d.weapon, sim.rules.me)
 	sim.defs[slot] = d
 	if not sim.player.mag.has(slot):
 		sim.player.mag[slot] = 0

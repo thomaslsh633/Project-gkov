@@ -4,6 +4,7 @@ extends RefCounted
 
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
+const Skills = preload("res://core/skills.gd")
 
 
 static func new_profile(db: Dictionary) -> Dictionary:
@@ -23,6 +24,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"traders": {},
 		"quests": {},
 		"facilities": {},
+		"skills": [],
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
 	}
 
@@ -84,6 +86,9 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 		for id in facilities:
 			if db.facilities.has(id):
 				p.facilities[id] = clampi(int(facilities[id]), 0, db.facilities[id].levels.size())
+	var skills = data.get("skills", [])
+	if typeof(skills) == TYPE_ARRAY:  # 없어진 스킬은 버린다
+		p.skills = Skills.all(db).map(func(n): return n.id).filter(func(id): return id in skills)
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

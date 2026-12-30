@@ -80,6 +80,17 @@ static func apply_mods(weapon: Dictionary, mods: Array) -> Dictionary:
 	return w
 
 
+## 내 능력치(rules.me)를 반영한 내 무기. 적의 무기에는 쓰지 않는다
+static func in_my_hands(weapon: Dictionary, me: Dictionary) -> Dictionary:
+	var w := weapon.duplicate()
+	if w["class"] == "melee":
+		w.damage = float(w.damage) * float(me.melee)
+		return w
+	for k in [["damage", "gun"], ["crit_mult", "head"], ["range", "range"], ["bullet_speed", "bullet_speed"], ["spread_deg", "spread"], ["reload_sec", "reload"]]:
+		w[k[0]] = float(w[k[0]]) * float(me[k[1]])
+	return w
+
+
 ## 닳은 총의 퍼짐 배율: 새것 1.0 -> 내구도 0이면 1 + worn_spread_max
 static func wear_spread(dur: float, max_dur: float, rules: Dictionary) -> float:
 	if max_dur <= 0.0:

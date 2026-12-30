@@ -321,7 +321,7 @@ static func hit_player(sim, w: Dictionary, dir: Vector2, flown := 0.0) -> void:
 	var armor = sim.db.items[armor_stack.id].armor if armor_stack != null else null
 	var r := Combat.hit(w, armor_stack, armor, sim.rules, flown, head, float(sim.diff.enemy_damage))
 	if armor_stack != null:
-		armor_stack.dur = r.armor_dur
+		armor_stack.dur = maxf(0.0, lerpf(armor_stack.dur, r.armor_dur, sim.rules.me.wear))
 	sim.player.hp -= r.damage
 	sim.player.extract_t = 0.0
 	sim.player.heal_left = 0.0  # 피격되면 치료가 끊긴다

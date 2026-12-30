@@ -30,13 +30,13 @@ static func next_level(profile: Dictionary, db: Dictionary, id: String):
 	return levels[lv] if lv < levels.size() else null
 
 
-## 비용 {level(선택), credits(선택), items}을 치르지 못하는 이유. 치를 수 있으면 "" (시설과 제작이 함께 쓴다)
+## 비용 {level, credits, items: 모두 선택}을 치르지 못하는 이유. 치를 수 있으면 "" (시설, 제작, 스킬이 함께 쓴다)
 static func lack(profile: Dictionary, db: Dictionary, cost: Dictionary) -> String:
 	if Progress.level(profile, db) < int(cost.get("level", 1)):
 		return "레벨 %d부터" % int(cost.level)
 	if int(profile.credits) < int(cost.get("credits", 0)):
 		return "크레딧 부족"
-	if cost.items.any(func(it): return Inventory.count(profile.stash, it.id) < int(it.qty)):
+	if cost.get("items", []).any(func(it): return Inventory.count(profile.stash, it.id) < int(it.qty)):
 		return "재료 부족"
 	return ""
 
@@ -47,7 +47,7 @@ static func pay(profile: Dictionary, db: Dictionary, cost: Dictionary) -> Dictio
 	if why != "":
 		return {"ok": false, "profile": profile, "reason": why}
 	var p := profile.duplicate(true)
-	for it in cost.items:
+	for it in cost.get("items", []):
 		p.stash = Inventory.remove(p.stash, it.id, int(it.qty)).stacks
 	p.credits = int(p.credits) - int(cost.get("credits", 0))
 	return {"ok": true, "profile": p}

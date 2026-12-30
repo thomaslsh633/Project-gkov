@@ -14,15 +14,37 @@ static func condition(db: Dictionary, map_id: String, raids: int) -> Dictionary:
 	return db.conditions[cycle[raids % cycle.size()]]
 
 
-## 전역 설정에서 고른 난이도의 배율. limits가 있는 난이도(직접 설정)는 설정의 custom 값을 그 범위 안에서 쓴다
+## 전역 설정에서 고른 난이도의 값. range가 있는 난이도(직접 설정)는 값마다 설정에서 고른 비율을 곱한다
 static func difficulty(db: Dictionary, settings: Dictionary) -> Dictionary:
-	var d: Dictionary = db.difficulty.get(settings.get("difficulty", ""), db.difficulty.normal)
-	if not d.has("limits"):
+	var d := _chosen(db, settings)
+	if not d.has("range"):
 		return d
 	var out := d.duplicate()
-	for k in d.limits:
-		out[k] = clampf(float(settings.get("custom", {}).get(k, d[k])), float(d.limits[k][0]), float(d.limits[k][1]))
+	for k in enemy_keys(d):
+		out[k] = float(d[k]) * custom(db, settings, k)
 	return out
+
+
+## 난이도 '직접 설정'이 바꾸는 내 능력치의 비율 {능력치 id: 배} (Skills.tune). 다른 난이도면 빈 사전
+static func mine(db: Dictionary, settings: Dictionary) -> Dictionary:
+	var out := {}
+	for k in _chosen(db, settings).get("mine", []):
+		out[k] = custom(db, settings, k)
+	return out
+
+
+## 직접 설정에서 고른 비율 하나 (1 = 100%)
+static func custom(db: Dictionary, settings: Dictionary, key: String) -> float:
+	var limit: Array = db.difficulty.custom.range
+	return clampf(float(settings.get("custom", {}).get(key, 1.0)), float(limit[0]), float(limit[1]))
+
+
+static func enemy_keys(d: Dictionary) -> Array:
+	return d.keys().filter(func(k): return k.begins_with("enemy_"))
+
+
+static func _chosen(db: Dictionary, settings: Dictionary) -> Dictionary:
+	return db.difficulty.get(settings.get("difficulty", ""), db.difficulty.normal)
 
 
 static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dictionary:

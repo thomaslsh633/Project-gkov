@@ -22,9 +22,10 @@ const MELEE_KEYS := ["arc_deg"]
 ## 종류마다 더 있어야 하는 필드
 const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure": ["sec"]}
 const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
+const SKILL_ROWS := 3  # 스킬 화면에 들어가는 줄 수
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
-const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "deploy", "title", "range"]
+const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "deploy", "title", "range"]
 
 
 ## 총의 부착 칸: 레벨이 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
@@ -141,11 +142,13 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 
 	var max_vision := 1.0  # 가장 어려운 난이도의 적 시야 배율로 시작 안전 거리를 검사한다
 	var diffs: Dictionary = db.get("difficulty", {})
-	if not diffs.has("normal"):
-		e.append("difficulty: 'normal' 없음")
+	if not diffs.has("normal") or not diffs.get("custom", {}).has_all(["range", "mine"]):
+		e.append("difficulty: 'normal'과 range·mine이 있는 'custom'이 있어야 함")
+	for k in diffs.get("custom", {}).get("mine", []):
+		if not db.stats.has(k):
+			e.append("difficulty: mine '%s'이 stats에 없음" % k)
 	for id in diffs:
-		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))
-		max_vision = maxf(max_vision, float(diffs[id].get("limits", {}).get("enemy_vision", [0, 0])[1]))  # 직접 설정에서 고를 수 있는 가장 큰 값
+		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))  # 직접 설정의 비율은 넣지 않는다: 아주 높이면 시작하자마자 들키는 것도 고른 사람의 뜻이다
 	var conds: Dictionary = db.get("conditions", {})
 	for id in conds:
 		if float(conds[id].get("enemy_vision", 1)) > 1.0:
@@ -220,6 +223,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	_validate_base(e, db.get("base", {}))
 	_validate_quests(e, db)
 	_validate_facilities(e, db)
+	_validate_skills(e, db)
 	_validate_recipes(e, db)
 	_validate_levels(e, db)
 	_validate_range(e, db)
@@ -279,6 +283,35 @@ static func _validate_facilities(e: PackedStringArray, db: Dictionary) -> void:
 				_ref(e, db.items, "facilities/%s: items" % id, it.id)
 
 
+static func _validate_skills(e: PackedStringArray, db: Dictionary) -> void:
+	for id in db.stats:
+		for path in db.stats[id].rules:
+			var box = db.rules
+			for k in path.split("."):
+				box = box.get(k) if box is Dictionary else box[int(k)] if box is Array and k.is_valid_int() and int(k) < box.size() else null
+			if not (box is float or box is int):
+				e.append("stats/%s: rules의 '%s'은 수가 아니거나 없음" % [id, path])
+	var ids := []
+	for page in db.skills:
+		var cols := {}  # 이 페이지의 스킬 id -> 열
+		var spots := []
+		for n in db.skills[page].nodes:
+			if n.id in ids:
+				e.append("skills/%s: 겹치는 id" % n.id)
+			ids.append(n.id)
+			if [n.col, n.row] in spots or int(n.row) > SKILL_ROWS:
+				e.append("skills/%s: 자리(col, row)가 겹치거나 row가 %d를 넘음" % [n.id, SKILL_ROWS])
+			spots.append([n.col, n.row])
+			if n.after.is_empty() != (int(n.col) == 1) or not n.after.all(func(a): return cols.get(a, INF) < n.col):
+				e.append("skills/%s: after는 첫 열이면 비우고, 아니면 왼쪽 열에 먼저 적은 스킬" % n.id)
+			cols[n.id] = n.col
+			for k in n.effect:
+				if not db.stats.has(k):
+					e.append("skills/%s: effect '%s'이 stats에 없음" % [n.id, k])
+			if n.effect.is_empty():
+				e.append("skills/%s: effect 비어 있음" % n.id)
+
+
 static func _validate_recipes(e: PackedStringArray, db: Dictionary) -> void:
 	for id in db.get("recipes", {}):
 		var r: Dictionary = db.recipes[id]
@@ -305,6 +338,9 @@ static func _validate_levels(e: PackedStringArray, db: Dictionary) -> void:
 	for id in db.facilities:
 		for i in db.facilities[id].levels.size():
 			costs["facilities/%s %d단계" % [id, i + 1]] = db.facilities[id].levels[i]
+	for page in db.skills:
+		for n in db.skills[page].nodes:
+			costs["skills/%s" % n.id] = n
 	for where in costs:
 		if not int(costs[where].get("level", 1)) in range(1, levels.size() + 1):
 			e.append("%s: level은 1~%d" % [where, levels.size()])

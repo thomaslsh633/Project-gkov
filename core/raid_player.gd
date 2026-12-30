@@ -20,7 +20,7 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	var pr: Dictionary = sim.rules.player
 	p.fire_cd = maxf(0.0, p.fire_cd - dt)
 	if p.bleeding:
-		p.hp -= float(sim.rules.bleed_dps) * dt
+		p.hp -= float(sim.rules.bleed_dps) * float(sim.rules.me.bleed) * dt
 	p.numb_t = maxf(0.0, p.numb_t - dt)
 	p.kick = maxf(0.0, p.kick - float(sim.ctl.kick_decay) * Gunplay.handling(sim, "kick_decay_mult", 1.0) * dt)
 	p.stamina = minf(float(pr.stamina), p.stamina + float(pr.stamina_regen) * dt)
@@ -134,7 +134,7 @@ static func _heal(sim, dt: float, input: Dictionary, quick: String) -> void:
 		if p.heal_left <= 0.0:
 			var med: Dictionary = sim.db.items[p.heal_item].consumable
 			Supplies.use_med(sim, p.heal_item)
-			p.hp = minf(float(sim.rules.player.hp), p.hp + float(med.heal))
+			p.hp = minf(float(sim.rules.player.hp), p.hp + Supplies.heal_amount(sim, p.heal_item))
 			if med.get("stop_bleed", false):
 				p.bleeding = false
 			p.numb_t = maxf(p.numb_t, float(med.get("numb_sec", 0.0)))
@@ -145,7 +145,7 @@ static func _heal(sim, dt: float, input: Dictionary, quick: String) -> void:
 
 static func _start_heal(sim, id: String) -> void:
 	sim.player.heal_item = id
-	sim.player.heal_left = float(sim.db.items[id].consumable.use_sec)
+	sim.player.heal_left = Supplies.heal_sec(sim, id)
 	sim.player.burst_left = 0
 
 
