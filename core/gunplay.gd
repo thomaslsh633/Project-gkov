@@ -190,6 +190,8 @@ static func update(sim, dt: float) -> void:
 
 ## 총알이 멈춘 자리. by·speed·flown(날아온 거리)은 화면이 남은 궤적을 마저 그리는 데 쓴다
 static func _impact(sim, b: Dictionary, at: Vector2, surface: String) -> void:
+	if b.by == -1 and surface != "body":  # 소음기를 달아도 곁에 박히면 알아챈다
+		EnemyAI.hear_shot(sim, at, float(sim.rules.enemy_ai.near_miss), at - b.dir * (float(b.w.range) - float(b.left) + b.pos.distance_to(at)))
 	sim.events.append({"type": "impact", "at": at, "dir": b.dir, "surface": surface, "by": b.by, "speed": b.speed,
 		"flown": float(b.w.range) - float(b.left) + b.pos.distance_to(at)})
 

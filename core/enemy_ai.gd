@@ -1,4 +1,4 @@
-## 적 AI: 순찰 -> (소리를 듣거나 맞으면) 수색 -> (알아보면) 공격. 적 한 명의 상태 사전(e)만 바꾸고, 쏠지 여부만 돌려준다.
+## 적 AI: 순찰 -> (소리를 들으면) 수색 -> (알아보면) 공격. 총에 맞거나 총소리를 들으면 바로 공격(alarm). 적 한 명의 상태 사전(e)만 바꾸고, 쏠지 여부만 돌려준다.
 ## 지도·길찾기·난수·플레이어 위치는 RaidSim(sim)에서 읽기만 한다. 총알을 만들고 맞히는 건 gunplay.gd가 한다.
 ## 공정함: 적은 보거나 듣거나 맞거나 동료에게 전해 들은 것만 안다. 보이지 않을 때는 sim.player.pos가 아니라 e.last_known을 쓴다 (docs/ai-plan.md 6장의 규칙)
 extends RefCounted
@@ -10,9 +10,10 @@ const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
 const Cover = preload("res://core/cover.gd")
 const Squad = preload("res://core/squad.gd")
+const Throwables = preload("res://core/throwables.gd")
 
 ## 밸런스 수치(알아채는 거리, 수색·순찰 시간, 다가서는 거리 등)는 rules.json의 enemy_ai에 있다. 여기는 동작 방식에 딸린 값만 둔다
-const BEHAVIORS := ["rush", "ranged", "dummy"]  # 바짝 붙는다 / 거리를 두고 쏜다 / 사격장 표적
+const BEHAVIORS := ["rush", "ranged", "push", "dummy"]  # 바짝 붙는다 / 숨어서 거리를 두고 쏜다 / 천천히 밀고 들어오며 견제한다 / 사격장 표적
 const RADIUS := 0.35
 const REPATH_SEC := 0.5
 const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
@@ -27,6 +28,10 @@ const ARRIVE := 6.0      # 멈추거나 크게 꺾을 자리의 앞에서 느려
 const JAM_SEC := 0.5     # 이만큼 제자리걸음을 하면 길을 다시 찾고, 세 배가 되면 그만둔다
 const POST := 3.0        # 순찰할 자리에서 이 안에 상자나 문, 창이 있으면 그 앞으로 간다
 const GAZE := 0.3        # 두리번거릴 때 몸을 돌리는 빠르기의 배율
+const FLEE_FAR := [8.0, 16.0]  # 달아날 자리까지의 거리(m)
+const FLEE_STEPS := 30
+const PIN_NEAR := 1.5    # 견제 사격은 마지막으로 본 자리의 이만큼(m) 앞까지만 트여 있으면 된다: 내가 숨은 모서리를 때린다
+const CLEAR := 1.5       # 동료가 던진 수류탄의 범위에서 이만큼(m) 밖에 멈춘다
 const AHEAD := 6.0       # 마지막 자리에 없으면 내가 가던 쪽으로 이만큼(m) 더 찾아 본다
 const BESIDE := 3        # 순찰할 때 앞장선 동료에게서 이 칸 안을 따라다닌다
 const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면 이만큼은 트인 곳에서 싸운다
@@ -65,7 +70,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 			e.mag = int(w.mag_size)
 
 	var me := sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim))
-	var aerial := not me and _spots_drone(sim, e)  # 둘 다 보이면 나를 먼저 쏜다
+	var aerial: bool = not me and e.act != "alarm" and _spots_drone(sim, e)  # 둘 다 보이면 나를 먼저 쏜다
 	if e.state != "attack" and _noticing(sim, e, me, dt):
 		return false
 	var seen := me or aerial
@@ -75,6 +80,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 	if e.aerial != aerial:  # 겨눌 것이 바뀌면 다시 겨눈다
 		e.aerial = aerial
 		e.aim_t = 0.0
+	var had: bool = e.aim_t > 0.0  # 바로 앞 tick까지 나를 보고 있었다
 	if seen:
 		if e.state != "attack":
 			_say(sim, e, "spot")
@@ -86,6 +92,9 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 	else:
 		e.aim_t = 0.0
 
+	if def.get("flees", false) and not e.fled and e.state != "patrol" and sim.thinks > 0 and Squad.abandoned(sim, e):
+		sim.thinks -= 1
+		_flee(sim, e)
 	match e.state:
 		"patrol":
 			if e.path.is_empty():
@@ -109,7 +118,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 		"attack":
 			if aerial:
 				e.act = ""
-			elif e.act == "" and me and def.behavior == "ranged" and e.act_t <= 0.0 and sim.thinks > 0:
+			elif e.act == "" and me and e.act_t <= 0.0 and sim.thinks > 0 and (def.behavior == "ranged" or def.behavior == "push" and e.reload_left > 0.0):
 				sim.thinks -= 1
 				e.spot = Cover.find(sim, e, w)
 				if e.spot.is_empty():
@@ -120,18 +129,24 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 					_dash(sim, e)
 			if e.act != "":
 				return _from_cover(sim, e, w, speed, me, dt)
+			if not seen and had and def.behavior == "push" and e.reload_left <= 0.0:  # 숨은 자리에 계속 쏴 고개를 못 들게 한다
+				e.act = "pin"
+				e.act_t = float(ai.pin_sec)
+				e.spot = [e.pos, e.pos]
+				_say(sim, e, "pin")
+				return false
 			if not seen:
 				_say(sim, e, "lost")
 				_investigate(sim, e, e.last_known, e.drift)
 				return false
 			_turn(sim, e, to, dt)
-			var keep := float(ai.rush_keep) if def.behavior == "rush" and not aerial else float(w.range) * float(ai.ranged_keep_mult)
+			var keep := float(w.range) * float(ai.ranged_keep_mult) if aerial or def.behavior == "ranged" else float(ai[def.behavior + "_keep"])
 			# 낮은 엄폐물 뒤의 나는 보여도 못 맞힌다: 쏘지 않고 맞힐 수 있는 자리로 돌아온다
 			var clear := aerial or Cover.duel(sim, e.pos, sim.player.pos)
 			if dist > keep or not clear:
 				if e.repath_t <= 0.0:
 					path_to(sim, e, target)
-				follow(sim, e, speed, dt, false)
+				follow(sim, e, speed * (float(ai.push_mult) if def.behavior == "push" and clear else 1.0), dt, false)
 			elif def.behavior == "ranged" and not aerial and dist < keep * 0.5:  # 숨을 데가 없으면 물러나며 쏜다
 				e.path = []
 				_walk(sim, e, -to.normalized() * speed * 0.5, dt)
@@ -197,12 +212,86 @@ static func _noticing(sim, e: Dictionary, me: bool, dt: float) -> bool:
 	return false
 
 
-## 숨을 자리로 달려가(go) 숨었다가(hide, 재장전은 여기서) 한 걸음 나와 쏘고(peek) 다시 숨는다. 옆으로 돌 때(flank)는 다 가서 peek부터. 쏘아야 하면 true.
+## 동료를 모두 잃고 혼자 남았다: 외치고 내가 못 보는 데로 한 번 달아난다. 내 옆을 지나야만 갈 수 있으면 그대로 싸운다
+static func _flee(sim, e: Dictionary) -> void:
+	e.fled = true
+	var from: Vector2 = e.last_known
+	var best_gap: float = e.pos.distance_to(from) - Cover.TOWARD
+	for k in 8:
+		var goal: Vector2 = sim.center(Grid.cell_of(e.pos + from.direction_to(e.pos).rotated(sim.rng.randf_range(-1.5, 1.5)) * sim.rng.randf_range(FLEE_FAR[0], FLEE_FAR[1])))
+		if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)) or sim.floor_of(goal) != sim.floor_of(e.pos) or Cover.hits(sim, from, goal):
+			continue
+		var way := route(sim, e.pos, goal)
+		if way.is_empty() or way[-1] != goal or way.size() > FLEE_STEPS:
+			continue
+		var gap: float = way.map(func(p): return p.distance_to(from)).min()
+		if gap > best_gap:
+			best_gap = gap
+			e.path = way
+			e.act = "flee"
+	if e.act == "flee":
+		e.state = "attack"
+		e.act_t = e.path.size() / float(sim.db.enemies[e.id].move_speed) * 2.0
+		e.spot = [e.path[-1], e.path[-1]]
+		_say(sim, e, "flee")
+
+
+## 무리에서 뽑혀 at에 수류탄을 던진다. 외치고 frag_warn_sec 동안 떨어질 자리를 보여 준 다음이다 (그 전에 쓰러뜨리면 못 던진다)
+static func lob(sim, e: Dictionary, at: Vector2) -> void:
+	e.state = "attack"
+	e.act = "lob"
+	e.act_t = float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction)
+	e.path = []
+	e.spot = [at, at]
+	e.last_known = at
+	_say(sim, e, "frag")
+
+
+## 숨을 자리로 달려가(go) 숨었다가(hide, 재장전은 여기서) 한 걸음 나와 쏘고(peek) 다시 숨는다. 옆으로 돌 때(flank)는 다 가서 peek부터.
+## 그 밖의 동작: 숨은 자리에 견제 사격(pin), 수류탄(lob), 달아나기(flee), 총소리 난 쪽으로 돌아보기(alarm)와 달려가기(charge). 쏘아야 하면 true.
 ## e.act를 비우면 다음 tick부터 트인 곳에서 싸운다. e.act_t: 그 동작에 남은 시간 (비어 있을 때는 다시 숨을 자리를 찾기까지)
 static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: bool, dt: float) -> bool:
 	var ai: Dictionary = sim.rules.enemy_ai
 	var to: Vector2 = e.last_known - e.pos
+	var push: bool = sim.db.enemies[e.id].behavior == "push"
 	match e.act:
+		"alarm", "charge":
+			if me:
+				e.act = ""
+				_shout(sim, e, "spot")
+			elif e.act == "alarm":  # 돌아봤는데 안 보이면 달려간다
+				_turn(sim, e, to, dt)
+				if to.length() < 0.01 or absf(e.facing.angle_to(to)) < AIMED:
+					e.act = "charge"
+			else:
+				if e.spot[0] != e.last_known and e.repath_t <= 0.0:
+					e.spot = [e.last_known, e.last_known]
+					path_to(sim, e, Interact.before_lift(sim, e.last_known))
+				follow(sim, e, speed, dt)
+				if e.path.is_empty() and e.spot[0] == e.last_known:  # 다 왔는데 없다
+					_say(sim, e, "lost")
+					_investigate(sim, e, e.last_known)
+		"flee":
+			follow(sim, e, speed * DASH, dt)
+			if e.path.is_empty() or e.act_t <= 0.0:  # 한숨 돌리며 둘러보다가 순찰로 돌아간다
+				_investigate(sim, e, e.pos)
+		"lob":
+			_turn(sim, e, to, dt)
+			if e.act_t <= 0.0:
+				e.act = ""
+				e.frags -= 1
+				Throwables.toss(sim, sim.db.enemies[e.id].grenade, e.pos, e.spot[0], float(ai.frag_warn_sec) * float(sim.diff.enemy_reaction))
+		"pin":
+			_turn(sim, e, to, dt)
+			if me or e.act_t <= 0.0 or e.reload_left > 0.0:
+				e.act = ""
+				e.act_t = 0.0
+				return false
+			if to.length() > float(ai.push_keep):
+				if e.repath_t <= 0.0:
+					path_to(sim, e, e.last_known)
+				follow(sim, e, speed * float(ai.push_mult), dt, false)
+			return _fire(sim, e, w, to, true)
 		"flank":
 			follow(sim, e, speed * DASH, dt)
 			if e.path.is_empty() or e.act_t <= 0.0:
@@ -226,6 +315,8 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 			if me and Cover.hits(sim, sim.player.pos, e.pos):  # 옆으로 돌아 들어왔다
 				e.act = ""
 				e.act_t = 0.0 if e.reload_left > 0.0 else FLUSHED_SEC
+			elif e.act_t <= 0.0 and e.reload_left <= 0.0 and push:  # 재장전을 마쳤다: 다시 밀고 나간다
+				e.act = ""
 			elif e.act_t <= 0.0 and e.reload_left <= 0.0:
 				e.act = "peek"
 				e.act_t = float(ai.peek_sec)
@@ -249,17 +340,19 @@ static func _dash(sim, e: Dictionary) -> void:
 
 
 ## 겨누기를 마쳤으면 한 발 (탄창과 쿨다운을 줄이고 true). 나도 맞힐 수 있는 자리에서만 쏘고, 오래 볼수록 정확해진다.
-## 내가 못 본 적의 첫 발과 순번(Squad)이 아닌 적의 견제 사격은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다
-static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2) -> bool:
+## 내가 못 본 적의 첫 발과 순번(Squad)이 아닌 적의 견제 사격은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다.
+## pin: 보이지 않는 나 대신 마지막으로 본 자리에 넓게 쏜다
+static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2, pin := false) -> bool:
 	if e.reload_left > 0.0 or e.fire_cd > 0.0 or to.length() > float(w.range) or absf(e.facing.angle_to(to)) > AIMED \
-			or e.aim_t < float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
-			or not (e.aerial or Cover.duel(sim, e.pos, sim.player.pos)):
+			or (not pin and e.aim_t < float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction)) \
+			or (pin and Grid.ray(sim.layout.walls, sim.layout.size, e.pos, to.normalized(), to.length(), Grid.OVER_COVER) < to.length() - PIN_NEAR) \
+			or not (pin or e.aerial or Cover.duel(sim, e.pos, sim.player.pos)):
 		return false
 	var ai: Dictionary = sim.rules.enemy_ai
-	e.fire_cd = Combat.fire_interval(w)
+	e.fire_cd = maxf(Combat.fire_interval(w), float(ai.pin_gap) if pin else 0.0)
 	if not e.aerial:
 		e.loose = lerpf(float(ai.loose_mult), 1.0, minf(e.aim_t / float(ai.loose_sec), 1.0))
-		if not e.turn or not (e.warned or e.seen):
+		if not (e.turn or pin) or not (e.warned or e.seen):
 			e.loose = 0.0
 			var side: float = e.drift.dot(to.orthogonal())
 			e.off = e.facing.angle_to(to) + atan2(float(sim.rules.player.radius) + float(ai.warn_gap), to.length()) * (signf(side) if absf(side) > 0.001 else [-1.0, 1.0][sim.rng.randi() % 2])
@@ -319,11 +412,31 @@ static func notice(sim, at: Vector2) -> void:
 			_investigate(sim, e, _guess(sim, at, sim.player.pos))
 
 
-## 맞았다. 나를 보고 있지 않았으면 from 쪽에서 왔다는 것만 안다. 숨으러 달리는 중이면 마저 달린다
+## 의심할 것도 없이 바로 교전에 들어간다: 총이 발사된 자리(at)로 돌아보고, 보이면 쏘고 안 보이면 달려간다.
+## 그 자리만 안다: 그 뒤에 내가 옮긴 곳은 다시 보거나 듣기 전에는 모른다
+static func alarm(sim, e: Dictionary, at: Vector2, cry: String) -> void:
+	if sim.db.enemies[e.id].behavior == "dummy":
+		return
+	if not e.act in ["alarm", "charge"]:
+		_say(sim, e, cry)
+		e.act = "alarm"
+		e.spot = [e.pos, e.pos]
+		e.path = []
+		e.warned = false
+	e.state = "attack"
+	e.glimpse = false
+	e.last_known = at
+	e.drift = Vector2.ZERO
+
+
+## 맞았다(e). 나를 보고 있지 않았으면 쏜 자리(from)를 알아챈다. 숨거나 달아나는 중이면 마저 달리고, 던지던 수류탄은 던진다.
+## 맞거나 쓰러지는 것을 본 동료도 함께 알아챈다
 static func hurt(sim, e: Dictionary, from: Vector2) -> void:
-	e.sus = 1.0  # 보이는 순간 바로 알아본다
-	if e.aim_t <= 0.0 and e.act != "go":
-		_investigate(sim, e, _guess(sim, e.pos, from))
+	if e.hp > 0.0 and (e.aim_t <= 0.0 or e.aerial) and not e.act in ["go", "flee", "lob"]:
+		alarm(sim, e, from, "hit")
+	for o in sim.enemies:
+		if o.hp > 0.0 and o.state != "attack" and not is_same(o, e) and sees(sim, o, e.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0))):
+			alarm(sim, o, from, "down")
 
 
 ## at에서 from 쪽으로 짐작한 자리: 방향이 조금 틀리고, 멀어도 guess_range까지만, 벽 앞까지만
@@ -340,6 +453,7 @@ static func _guess(sim, at: Vector2, from: Vector2) -> Vector2:
 static func _investigate(sim, e: Dictionary, at: Vector2, heading := Vector2.ZERO, cry := "hear") -> void:
 	if e.state == "patrol":
 		_say(sim, e, cry)
+		e.warned = false
 	e.state = "search"
 	e.act = ""
 	e.last_known = at
@@ -351,7 +465,9 @@ static func _investigate(sim, e: Dictionary, at: Vector2, heading := Vector2.ZER
 ## 동료가 외쳐 내 자리(at)와 가던 쪽을 알려 줬다. 싸우는 중이면 겨눌 곳만 고치고, 아니면 그리로 간다
 static func tell(sim, e: Dictionary, at: Vector2, heading: Vector2) -> void:
 	var moved: bool = e.last_known.distance_to(at) > Squad.STILL
-	if e.act == "flank":  # 돌아가는 길은 처음 들은 자리에 맞춘 것이다
+	if e.act in ["alarm", "charge"]:
+		alarm(sim, e, at, "told")
+	elif e.act == "flank":  # 돌아가는 길은 처음 들은 자리에 맞춘 것이다
 		if e.last_known.distance_to(at) > Squad.STILL * 2.0:
 			_investigate(sim, e, at, heading)
 	elif e.state == "attack":
@@ -418,7 +534,7 @@ static func _walk(sim, e: Dictionary, want: Vector2, dt: float) -> float:
 ## e.path를 따라 걷는다. 곧게 갈 수 있으면 모서리를 질러가고, 크게 꺾거나 멈출 자리 앞에서 느려진다.
 ## look: 가는 쪽을 볼지 (아니면 보는 방향은 부른 쪽이 정한다)
 static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) -> void:
-	if e.path.is_empty() or e.hold_t > 0.0:  # hold_t: 동료를 먼저 보내는 중 (Squad)
+	if e.path.is_empty() or e.hold_t > 0.0 or _blast_ahead(sim, e):  # hold_t: 동료를 먼저 보내는 중 (Squad)
 		return
 	e.cut_t -= dt
 	if e.cut_t <= 0.0 and e.path.size() > 1:
@@ -463,11 +579,27 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 		e.jam = 0.0
 
 
+## 동료가 던진(던질) 수류탄의 범위로 걸어 들어가려는지
+static func _blast_ahead(sim, e: Dictionary) -> bool:
+	return sim.blasts.any(func(b): return b.foe and e.pos.distance_to(b.pos) < b.radius + CLEAR and (e.path[0] - e.pos).dot(b.pos - e.pos) > 0.0)
+
+
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 땅은 소리를 막는다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and hears(sim, e, at, loud):
-			_investigate(sim, e, at)
+		if e.hp > 0.0 and sim.db.enemies[e.id].behavior != "dummy" and hears(sim, e, at, loud):
+			if e.act in ["alarm", "charge"]:  # 달려가다 다른 소리(유인기 등)를 들으면 그쪽으로 튼다
+				e.last_known = at
+			elif e.state != "attack":
+				_investigate(sim, e, at)
+
+
+## 총소리나 폭발, 곁에 박힌 총알(at): 들은 적은 바로 교전에 들어간다. from: 쏜 자리.
+## 적이 쏜 소리(mine = false)에는 이미 달려가던 적이 방향을 틀지 않는다
+static func hear_shot(sim, at: Vector2, loud: float, from: Vector2, mine := true) -> void:
+	for e in sim.enemies:
+		if e.hp > 0.0 and (e.state != "attack" or mine and e.act in ["alarm", "charge"]) and hears(sim, e, at, loud):
+			alarm(sim, e, from, "shot")
 
 
 static func hears(sim, e: Dictionary, at: Vector2, loud := INF) -> bool:

@@ -291,9 +291,6 @@ func _process(dt: float) -> void:
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
 	var held: String = hud.controls.throwing()
 	var spot := Throwables.spot(sim, held) if held != "" else {}
-	for g in sim.throws:  # 던진 수류탄은 터질 때까지 범위를 보여 준다 (물러설 수 있게)
-		if sim.db.items[g.id]["throw"].kind == "frag":
-			spot = {"pos": g.pos + g.dir * g.left, "radius": float(sim.db.items[g.id]["throw"].radius)}
 	_throw_mark.visible = not spot.is_empty()
 	if not spot.is_empty():
 		_throw_mark.position = _at(spot.pos, 0.04)
@@ -324,7 +321,7 @@ func _process(dt: float) -> void:
 			bars.append({"id": k, "pos": _cam.unproject_position(_at(e.pos, HEAD_HEIGHT)), "ratio": 0.0})
 		if not e.seen:
 			continue
-		var mark: String = "reload" if e.reload_left > 0.0 else "?" if e.glimpse else {"search": "?", "attack": "!"}.get(e.state, "")
+		var mark: String = "" if e.act == "flee" else "reload" if e.reload_left > 0.0 else "?" if e.glimpse else {"search": "?", "attack": "!"}.get(e.state, "")
 		var lines: Array = sim.db.enemies[e.id].get("callouts", {}).get(e.say, []) if e.say_t > 0.0 else []
 		if e.hp < e.hp_max or mark != "" or not lines.is_empty():
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
@@ -333,6 +330,7 @@ func _process(dt: float) -> void:
 	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p),
 			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))))
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
+	_fx.draw_blasts(sim.blasts.filter(func(b): return _on_view(b.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
 	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
 		_cam.set_cull_mask_value(f + 2, story >= f and _ride < 0)
@@ -345,7 +343,7 @@ func _process(dt: float) -> void:
 	var away := PackedVector2Array()
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
-		if e.hp > 0.0 and e.state == "attack" and not e.aerial and not _flying:
+		if e.hp > 0.0 and e.state == "attack" and e.act != "flee" and not e.aerial and not _flying:
 			var p := _screen(e.pos)
 			if not view.has_point(p):
 				away.append(p)

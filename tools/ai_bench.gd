@@ -22,6 +22,7 @@ func _initialize() -> void:
 	var limit := float(OS.get_environment("SEC")) if OS.has_environment("SEC") else 40.0
 	var lived := {}      # 적 종류 -> 나를 본 뒤 버틴 시간들
 	var hurt := []       # 교전마다 받은 피해
+	var crowd := []      # 교전마다 나를 본 적의 수
 	var at_once := {}    # 동시에 나를 보는 적의 수 -> tick 수
 	var first := {"모두": 0, "못 본 적": 0, "못 본 적이 맞힘": 0}
 	var unfair := 0
@@ -30,6 +31,8 @@ func _initialize() -> void:
 	var alert := 0
 	var silent := []     # 둘 이상과 싸우는 동안 내가 자리를 뜨지 않았는데 아무도 쏘지 않은 시간들
 	var round_ := {"시작": 0, "도착": 0}  # 옆으로 돌기
+	var acts := {"견제": 0, "달아남": 0, "수류탄": 0, "동료가 맞음": 0}
+	var blast := 0.0     # 수류탄에 맞은 피해 (봇은 피하지 않으므로 교전당 피해에서 뺀다)
 	var ticks := []
 	var raids := 0
 	var t0 := Time.get_ticks_msec()
@@ -45,6 +48,7 @@ func _initialize() -> void:
 		var react := 0.0
 		var quiet := QUIET
 		var damage := 0.0
+		var foes := {}    # 이번 교전에서 나를 본 적
 		var hush := 0.0
 		var hush_at: Vector2 = sim.player.pos
 		for i in 30 * 150:
@@ -72,8 +76,13 @@ func _initialize() -> void:
 				if e.get("act") != was[k][2]:
 					round_["시작"] += 1 if e.act == "flank" else 0
 					round_["도착"] += 1 if was[k][2] == "flank" and e.act == "peek" else 0
-				if e.state == "attack" and not began.has(k):
+					var what: String = {"pin": "견제", "flee": "달아남", "lob": "수류탄"}.get(e.act, "")
+					if what != "":
+						acts[what] += 1
+				if e.aim_t > 0.0 and not began.has(k):
 					began[k] = i * DT
+				if e.aim_t > 0.0:
+					foes[k] = true
 				elif e.state == "patrol":
 					began.erase(k)
 					fired.erase(k)
@@ -82,9 +91,11 @@ func _initialize() -> void:
 				if e.state != "patrol":
 					alert += 1
 					overlap += sim.enemies.filter(func(o): return not is_same(o, e) and o.hp > 0.0 and o.state != "patrol" and o.pos.distance_to(e.pos) < 0.6).size()
+			var booms: Array = sim.events.filter(func(ev): return ev.type == "explosion")
+			var near := func(at: Vector2) -> bool: return booms.any(func(b): return b.at.distance_to(at) <= b.radius)
 			for ev in sim.events:
 				if ev.type == "shot" and ev.by >= 0:
-					if not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
+					if sim.enemies[ev.by].get("act") != "pin" and not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
 						unfair += 1
 					if not fired.has(ev.by):
 						fired[ev.by] = true
@@ -92,8 +103,12 @@ func _initialize() -> void:
 						if not was[ev.by][1]:
 							first["못 본 적"] += 1
 							blind.append_array(sim.bullets.filter(func(b): return b.by == ev.by and not before.any(func(o): return is_same(o, b))))
+				elif ev.type == "player_hit" and near.call(sim.player.pos):
+					blast += ev.damage
 				elif ev.type == "player_hit":
 					damage += ev.damage
+				elif ev.type == "enemy_hit" and near.call(ev.at):
+					acts["동료가 맞음"] += 1
 			if sim.events.any(func(ev): return ev.type == "player_hit"):  # 맞혀서 사라진 총알 가운데 못 본 적의 첫 발이 있는지
 				first["못 본 적이 맞힘"] += blind.filter(func(b): return not sim.bullets.any(func(o): return is_same(o, b)) \
 						and Geometry2D.get_closest_point_to_segment(sim.player.pos, b.pos, b.pos + b.dir * b.speed * DT).distance_to(sim.player.pos) <= float(db.rules.player.radius)).size()
@@ -109,7 +124,10 @@ func _initialize() -> void:
 			quiet = 0.0 if seeing > 0 else quiet + DT
 			if quiet > QUIET and damage > 0.0:
 				hurt.append(damage)
+				crowd.append(foes.size())
 				damage = 0.0
+			if quiet > QUIET:
+				foes = {}
 			if sim.outcome != "":
 				break
 	var all := []
@@ -122,9 +140,10 @@ func _initialize() -> void:
 		pair += at_once[n] if n > 1 else 0
 	print("%s, 레이드 %d번" % [gun, raids])
 	print("  나를 본 뒤 버틴 시간: 모두 %s초 (%d명) %s | 나를 알아보기 전에 죽음 %d%%" % [_mid(all), all.size(), lived.keys().map(func(id): return "%s %s" % [id, _mid(lived[id])]), 100 * unaware / maxi(1, unaware + all.size())])
-	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), 100 * pair / maxi(1, busy)])
+	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 교전당 적 %s명, 큰 10%%의 경계 %s명 | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), _mid(crowd), _mid(crowd, 0.9), 100 * pair / maxi(1, busy)])
 	print("  적마다 첫 발 %s | 나는 못 맞히는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, unfair, 100.0 * overlap / maxi(1, alert)])
 	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
+	print("  %s, 수류탄 피해 %d" % [acts, blast])
 	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])
 	quit()
 

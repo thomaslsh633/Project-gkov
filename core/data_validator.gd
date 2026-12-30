@@ -115,8 +115,18 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				_ref(e, items, "enemies/%s: %s" % [id, slot], en[slot], slot)
 		if not db.loot_tables.has(en.get("drop_table")):
 			e.append("enemies/%s: drop_table '%s' 없음" % [id, en.get("drop_table")])
-		if en.has("gear_dur") != en.has("spare_ammo"):
-			e.append("enemies/%s: gear_dur와 spare_ammo는 함께 있어야 함" % id)
+		if en.has("grenade"):
+			_ref(e, items, "enemies/%s: grenade" % id, en.grenade, "throw")
+			var frag: Dictionary = items.get(en.grenade, {}).get("throw", {})
+			var reach: Array = db.rules.enemy_ai.frag_range
+			if frag.get("kind") != "frag":
+				e.append("enemies/%s: grenade는 파편 수류탄이어야 함" % id)
+			elif float(reach[0]) <= float(frag.radius) or float(reach[1]) / float(db.rules.player.throw_speed) > float(frag.fuse_sec):
+				e.append("enemies/%s: frag_range는 수류탄의 범위보다 멀고, 터지기 전에 닿는 거리여야 함" % id)
+		if en.has("gear_dur") != en.has("spare_ammo") or en.has("gear_dur") != en.has("drops"):
+			e.append("enemies/%s: gear_dur, spare_ammo, drops는 함께 있어야 함" % id)
+		if en.get("drops", {}).values().any(func(p): return float(p) > 1.0):
+			e.append("enemies/%s: drops는 0~1" % id)
 		if en.has("gear_dur") and float(en.gear_dur[1]) > 1.0:
 			e.append("enemies/%s: gear_dur는 0~1" % id)
 		if not en.behavior in EnemyAI.BEHAVIORS:

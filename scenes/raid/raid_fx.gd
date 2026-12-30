@@ -34,6 +34,7 @@ const SPLAT_Y := 0.015     # 시야 안개 판(0.03) 아래: 시야 밖에서는
 const SWING_SEC := 0.12    # 근접 궤적이 보이는 시간
 const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
 const MAX_THROWS := 8
+const MAX_BLASTS := 6
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
 const WAVE_SEC := 0.9      # 소리 파형이 퍼지는 시간
@@ -71,6 +72,8 @@ var _waves: MultiMeshInstance3D
 var turn := 0.0  # 카메라가 돌아간 각도. 비와 파형의 세모를 화면에 맞춘다
 var _wave_list: Array = []  # {at: Vector3, r, t, color, up}
 var _throws: MultiMeshInstance3D
+var _blasts: MultiMeshInstance3D  # 곧 터질 수류탄마다 테두리, 옅은 바닥, 터질 때까지 차오르는 원
+var _rims: MultiMeshInstance3D
 var _smokes: MultiMeshInstance3D
 var _weather: CPUParticles3D
 var _storm := false
@@ -147,6 +150,21 @@ func setup(p_low: bool) -> void:
 	var solid := StandardMaterial3D.new()
 	solid.albedo_color = Color(0.9, 0.9, 0.9)
 	_throws = _cubes(0.2, MAX_THROWS, solid)
+	var zone := StandardMaterial3D.new()
+	zone.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	zone.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	zone.vertex_color_use_as_albedo = true
+	zone.render_priority = 10  # 안개 판보다 나중에: 시야 밖에 떨어져도 보인다
+	var plate := CylinderMesh.new()
+	plate.top_radius = 1.0
+	plate.bottom_radius = 1.0
+	plate.height = 0.01
+	_blasts = _many(plate, MAX_BLASTS * 2, zone, true)
+	var rim := TorusMesh.new()
+	rim.inner_radius = 0.97
+	rim.outer_radius = 1.0
+	rim.ring_segments = 4
+	_rims = _many(rim, MAX_BLASTS, zone, true)
 	var puff := StandardMaterial3D.new()
 	puff.albedo_color = Color(SMOKE, 0.42)
 	puff.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -314,7 +332,7 @@ func prewarm(at: Vector2) -> void:
 	_pulse(at, 0.1)
 	_pulses[0].position = under
 	_wave_list.append({"at": under, "r": 0.1, "t": 0.0, "color": Color.BLACK, "up": 0})
-	for m in [_throws, _smokes]:
+	for m in [_throws, _smokes, _blasts, _rims]:
 		m.multimesh.set_instance_transform(0, Transform3D(Basis(), under))
 		m.multimesh.visible_instance_count = 1
 
@@ -401,6 +419,25 @@ func draw_throws(throws: Array) -> void:
 		var y := 0.12 + (1.0 - x) * 1.0 + 4.0 * 1.3 * x * (1.0 - x)
 		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), x * 9.0), place.call(g.pos, y)))
 	_throws.multimesh.visible_instance_count = n
+
+
+## 곧 터질 수류탄의 범위(sim.blasts). 안쪽 원이 테두리까지 차오르면 터진다. 적의 것은 적 총알과 같은 주황
+func draw_blasts(blasts: Array) -> void:
+	if _warm > 0:
+		return
+	var n := mini(blasts.size(), MAX_BLASTS)
+	for i in n:
+		var b: Dictionary = blasts[i]
+		var color := TRACER_ENEMY if b.foe else Color.WHITE
+		var r: float = b.radius
+		_rims.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r, 1.0, r)), place.call(b.pos, 0.05)))
+		_rims.multimesh.set_instance_color(i, Color(color, 0.9))
+		for k in 2:
+			var s: float = maxf(0.01, r * (1.0 if k == 0 else b.k))
+			_blasts.multimesh.set_instance_transform(i * 2 + k, Transform3D(Basis().scaled(Vector3(s, 1.0, s)), place.call(b.pos, 0.04 + 0.01 * k)))
+			_blasts.multimesh.set_instance_color(i * 2 + k, Color(color, 0.16 if k == 0 else 0.22))
+	_rims.multimesh.visible_instance_count = n
+	_blasts.multimesh.visible_instance_count = n * 2
 
 
 ## 연막: 천천히 부풀었다 가라앉는 반투명 블록 뭉치. 끝나기 전에 줄어든다

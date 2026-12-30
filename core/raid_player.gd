@@ -218,7 +218,7 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 			Gunplay.shoot(sim, p.pos, p.facing, Gunplay.loaded(sim, p.slot), Gunplay.spread_mult(sim), -1)
 			p.focus = maxf(0.0, p.focus - float(sim.ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
 			p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
-			EnemyAI.hear(sim, p.pos, float(ws.get("noise", INF)))  # 소음기면 들리는 거리가 짧다
+			EnemyAI.hear_shot(sim, p.pos, float(ws.get("noise", INF)), p.pos)  # 소음기면 들리는 거리가 짧다
 	if p.aiming and ws.get("laser", false):  # 레이저가 닿은 자리를 본 적은 의심하고 찾아온다
 		EnemyAI.notice(sim, p.pos + p.facing * Gunplay.trace(sim, p.pos, p.facing, Gunplay.reach(Gunplay.loaded(sim, p.slot)), -1).dist)
 

@@ -66,7 +66,8 @@ var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
 var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격자점 (Senses.corners)
-var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
+var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps, warned(적의 것: 미리 보여 준 시간, 내 것: -1)}
+var blasts: Array = []   # 곧 터질 파편 수류탄 {pos, radius, k(0~1), foe} (Throwables가 tick마다 채운다)
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 칸에 있거나 없다
 var sky: Array = []      # 드론이 날고 보는 지도 (Drone.open_sky)
@@ -122,7 +123,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"aerial": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [],
+			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "frags": int(def.has("grenade")),
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
@@ -164,6 +165,7 @@ func tick(dt: float, input: Dictionary) -> void:
 		if e.hp > 0.0 and e.bleeding:
 			e.hp -= float(rules.bleed_dps) * dt
 			if e.hp <= 0.0:
+				EnemyAI.hurt(self, e, e.pos)  # 본 동료는 쓰러진 자리로 온다
 				Gunplay.kill_enemy(self, i)
 				continue
 		if e.hp > 0.0 and EnemyAI.update(self, e, dt):  # AI는 쏠지만 정하고, 총알은 여기서 만든다
@@ -176,6 +178,7 @@ func tick(dt: float, input: Dictionary) -> void:
 			else:
 				Gunplay.shoot(self, e.pos, e.facing.rotated(e.off), ew, spread * e.loose, i, float(diff.enemy_bullet_speed))
 			Senses.noise(self, e, "shot")
+			EnemyAI.hear_shot(self, e.pos, INF, e.pos, false)  # 다른 적은 쏜 적이 있는 곳으로 온다. 내 자리는 모른다
 	Gunplay.update(self, dt)
 	Throwables.update(self, dt)
 	Gunplay.update_flak(self, dt)

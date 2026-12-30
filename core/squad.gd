@@ -5,6 +5,7 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 const Cover = preload("res://core/cover.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Throwables = preload("res://core/throwables.gd")
 
 const STILL := 4.0     # 아는 자리가 이만큼(m) 안에서만 바뀌면 한곳에 있는 것으로 본다
 const BODY := 0.7      # 적끼리 이보다 가까우면 서로 밀어낸다
@@ -13,6 +14,7 @@ const TAIL := 0.9      # 같은 쪽으로 이보다 바싹 붙어 걸으면 뒤�
 const SPREAD := 1.0    # 밀어내는 빠르기 (m/s). 순찰 걸음보다 느려야 서 있는 동료가 길을 막지 않는다
 const SIDE_DEG := 60.0 # 나를 붙잡아 둔 동료와 이만큼 벌어지면 옆이다
 const WAYS := [70.0, -70.0, 100.0, -100.0, 130.0, -130.0]  # 옆으로 돌아갈 자리 후보: 붙잡아 둔 동료에게서 벌어진 각도
+const REACT := 0.7     # 수류탄 표시를 보고 움직이기까지 넉넉히 잡은 시간(초)
 const EXPOSED := 1.0   # 돌아가는 길에서 내 총알이 닿는 칸은 이만큼 더 먼 것으로 친다
 
 
@@ -23,8 +25,7 @@ static func update(sim, dt: float) -> void:
 		if e.hp > 0.0 and e.squad >= 0:
 			teams.get_or_add(e.squad, []).append(e)
 	for id in teams:
-		if teams[id].size() > 1:
-			_share(sim, id, teams[id], dt)
+		_share(sim, id, teams[id], dt)
 	_spread(sim, dt)
 
 
@@ -34,6 +35,12 @@ static func leader(sim, e: Dictionary) -> Dictionary:
 		if o.hp > 0.0 and o.squad == e.squad and e.squad >= 0:
 			return o
 	return e
+
+
+## 무리의 동료가 모두 쓰러지고 혼자 남았는지 (처음부터 혼자인 적은 아니다)
+static func abandoned(sim, e: Dictionary) -> bool:
+	var mates: Array = sim.enemies.filter(func(o): return o.squad == e.squad and e.squad >= 0 and not is_same(o, e))
+	return not mates.is_empty() and mates.all(func(o): return o.hp <= 0.0)
 
 
 ## 정확히 쏘는 순번(e.turn)은 난이도의 enemy_shooters명까지. 무리가 달라도 함께 센다. 나머지는 빗나가게 견제만 한다.
@@ -75,6 +82,8 @@ static func _share(sim, id: int, team: Array, dt: float) -> void:
 		sim.squads[id].still += dt
 	var at := team.find_custom(func(e): return e.aim_t >= float(sim.rules.enemy_ai.relay_sec) * slow and not e.aerial)
 	if at < 0:
+		if sim.squads.has(id) and sim.squads[id].still >= float(sim.rules.enemy_ai.flank_sec) * slow:
+			_lob(sim, sim.squads[id], team)
 		return
 	var eyes: Dictionary = team[at]
 	var s: Dictionary = sim.squads.get_or_add(id, {"known": eyes.last_known, "base": eyes.last_known, "still": 0.0})
@@ -86,11 +95,33 @@ static func _share(sim, id: int, team: Array, dt: float) -> void:
 		if e.aim_t <= 0.0 and EnemyAI.hears(sim, e, eyes.pos):
 			EnemyAI.tell(sim, e, s.known, eyes.drift)
 	if s.still >= float(sim.rules.enemy_ai.flank_sec) * slow and sim.thinks > 0 and not team.any(func(e): return e.act == "flank"):
-		_flank(sim, s, team)
+		if not _flank(sim, s, team):
+			_lob(sim, s, team)
 
 
-## 내가 한곳에 오래 있으면 한 명이 옆으로 돈다. 다른 동료가 나를 보고 있을 때만
-static func _flank(sim, s: Dictionary, team: Array) -> void:
+## 내가 한곳에 오래 있는데 옆으로 돌 수 없으면 한 명이 수류탄을 던진다. 한 번에 하나만, 범위 안에 적이 없고 내가 걸어서 피할 수 있을 때만
+static func _lob(sim, s: Dictionary, team: Array) -> void:
+	if sim.blasts.any(func(b): return b.foe):
+		return
+	var reach: Array = sim.rules.enemy_ai.frag_range
+	for e in team:
+		var far: float = e.pos.distance_to(s.known)
+		if e.frags <= 0 or e.state == "patrol" or e.aerial or e.reload_left > 0.0 or not e.act in ["", "hide", "peek", "pin"] \
+				or far < float(reach[0]) or far > float(reach[1]) or sim.floor_of(e.pos) != sim.floor_of(s.known) \
+				or Grid.ray(sim.layout.walls, sim.layout.size, e.pos, e.pos.direction_to(s.known), far) < far:
+			continue
+		var frag: Dictionary = sim.db.items[sim.db.enemies[e.id].grenade]["throw"]
+		var steps := int((float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction) + float(frag.fuse_sec) - REACT) * float(sim.rules.player.move_speed))
+		if sim.enemies.any(func(o): return o.hp > 0.0 and o.pos.distance_to(s.known) < float(frag.radius) + EnemyAI.CLEAR) \
+				or not Throwables.escapable(sim, s.known, float(frag.radius), steps):
+			return
+		s.still = 0.0
+		EnemyAI.lob(sim, e, s.known)
+		return
+
+
+## 내가 한곳에 오래 있으면 한 명이 옆으로 돈다. 다른 동료가 나를 보고 있을 때만. 돌기 시작했으면 true
+static func _flank(sim, s: Dictionary, team: Array) -> bool:
 	for e in team:
 		if not sim.db.enemies[e.id].get("flanks", false) or e.state == "patrol" or e.aerial or e.reload_left > 0.0 or sim.floor_of(e.pos) != sim.floor_of(s.known):
 			continue
@@ -98,11 +129,14 @@ static func _flank(sim, s: Dictionary, team: Array) -> void:
 		if pin < 0 or absf((e.pos - s.known).angle_to(team[pin].pos - s.known)) >= deg_to_rad(SIDE_DEG):
 			continue
 		sim.thinks -= 1
-		s.still = 0.0  # 길이 없어도 한동안은 다시 찾지 않는다
 		var way := way_round(sim, e, s.known, team[pin].pos)
-		if not way.is_empty():
+		if way.is_empty():
+			_lob(sim, s, team)
+		else:
 			EnemyAI.flank(sim, e, s.known, way)
-		return
+		s.still = 0.0  # 길이 없어도 한동안은 다시 찾지 않는다
+		return true
+	return false
 
 
 ## e가 known의 옆이나 뒤로 돌아갈 길. 붙잡아 둔 동료(pin)와 나 사이는 가로지르지 않고 flank_near 안으로 들어오지 않는다. 없으면 []
