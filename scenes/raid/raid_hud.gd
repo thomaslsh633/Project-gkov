@@ -14,7 +14,8 @@ const RaidWindow = preload("res://scenes/raid/raid_window.gd")
 const StoryPanel = preload("res://scenes/raid/story_panel.gd")
 const PauseMenu = preload("res://scenes/raid/pause_menu.gd")
 
-const DRONE_NOTES := {"indoors": "실내에서는 드론을 띄울 수 없습니다", "empty": "드론 배터리가 없습니다", "docked": "드론을 회수했습니다", "dead": "드론 배터리가 떨어져 내려앉았습니다"}
+const DRONE_NOTES := {"signal": "여기서는 드론 신호가 닿지 않습니다", "empty": "드론 배터리가 없습니다", "broken": "드론이 고장 났습니다 · 수리 키트 필요", "docked": "드론을 회수했습니다",
+	"dead": "드론 배터리가 떨어져 내려앉았습니다", "crash": "드론이 부서져 떨어졌습니다"}
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
 
 var db: Dictionary       # add_child 전에 넣는다

@@ -5,6 +5,7 @@
   { "id": "ammo_12g", "qty": 30, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "screw_pack", "qty": 1 }] },
   { "id": "ammo_45", "qty": 70, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "copper_wire", "qty": 1 }] },
   { "id": "kit_armor", "qty": 1, "level": 2, "items": [{ "id": "steel_plate", "qty": 1 }, { "id": "duct_tape", "qty": 2 }] },
+  { "id": "kit_drone", "qty": 1, "level": 2, "items": [{ "id": "circuit_board", "qty": 1 }, { "id": "duct_tape", "qty": 1 }] },
   { "id": "throw_smoke", "qty": 2, "level": 2, "items": [{ "id": "powder_can", "qty": 1 }, { "id": "duct_tape", "qty": 2 }] },
   { "id": "mod_light", "qty": 1, "level": 2, "items": [{ "id": "battery_cell", "qty": 1 }, { "id": "glass_lens", "qty": 1 }] },
   { "id": "medkit", "qty": 1, "level": 3, "items": [{ "id": "bandage", "qty": 3 }, { "id": "painkiller", "qty": 1 }] },

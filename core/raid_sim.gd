@@ -14,7 +14,8 @@
 ##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
-##   drone{what: indoors 실내라 못 띄움 | empty 배터리가 없음 | docked 돌아옴 | dead 배터리가 떨어져 내려앉음}
+##   drone{what: signal 지하나 엘리베이터라 못 띄움 | empty 배터리가 없음 | broken 고장 | docked 돌아옴 | dead 배터리가 떨어져 내려앉음 | crash 부서져 떨어짐}
+##   drone_hit{damage, at: Vector3}: 드론이 총에 맞음
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
@@ -63,7 +64,8 @@ var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격�
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 칸에 있거나 없다
-var sky: Array = []      # 드론이 보는 지도 (Drone.open_sky)
+var sky: Array = []      # 드론이 날고 보는 지도 (Drone.open_sky)
+var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가운데 값이 높이), speed, left, w, map} (Gunplay.shoot_drone)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
@@ -114,6 +116,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
+			"aerial": false,
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
@@ -148,11 +151,17 @@ func tick(dt: float, input: Dictionary) -> void:
 				continue
 		if e.hp > 0.0 and EnemyAI.update(self, e, dt):  # AI는 쏠지만 정하고, 총알은 여기서 만든다
 			var ew: Dictionary = db.items[db.enemies[e.id].weapon].weapon
-			Gunplay.shoot(self, e.pos, e.facing, Combat.with_ammo(ew, db.items[ew.ammo].ammo) if ew.has("ammo") else ew,
-					float(rules.enemy_spread_mult) * float(diff.enemy_spread), i, float(diff.enemy_bullet_speed))
+			if ew.has("ammo"):
+				ew = Combat.with_ammo(ew, db.items[ew.ammo].ammo)
+			var spread := float(rules.enemy_spread_mult) * float(diff.enemy_spread)
+			if e.aerial:
+				Gunplay.shoot_drone(self, i, ew, spread * float(db.items[drone.stack.id].drone.spread_mult), float(diff.enemy_bullet_speed))
+			else:
+				Gunplay.shoot(self, e.pos, e.facing, ew, spread, i, float(diff.enemy_bullet_speed))
 			Senses.noise(self, e, "shot")
 	Gunplay.update(self, dt)
 	Throwables.update(self, dt)
+	Gunplay.update_flak(self, dt)
 	Drone.update(self, dt, input)  # 이번 tick에 내가 맞았는지 본 다음
 	for e in enemies:
 		e.seen = e.hp > 0.0 and Senses.can_see(self, e.pos)

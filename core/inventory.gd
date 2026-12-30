@@ -4,7 +4,7 @@
 extends RefCounted
 
 
-## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로, 여러 번 쓰는 약은 최대 횟수로, 드론은 가득 찬 배터리로 시작한다.
+## 정의에 맞는 새 스택. 방어구·총·드론은 최대 내구도로, 여러 번 쓰는 약은 최대 횟수로, 드론은 배터리도 가득 채워 시작한다.
 static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
 	var s := {"id": id, "qty": qty}
 	var max_dur := max_durability(defs[id])
@@ -21,14 +21,20 @@ static func max_durability(def: Dictionary) -> float:
 		return float(def.armor.durability)
 	if def.has("weapon") and def.weapon.has("durability"):
 		return float(def.weapon.durability)
+	if def.has("drone"):
+		return float(def.drone.hp)
 	return float(def.get("consumable", {}).get("uses", 0.0))
 
 
-## 남은 내구도·횟수·배터리의 비율 0~1. 그런 것이 없는 물건이면 -1
+## 남은 내구도·횟수의 비율 0~1. 그런 것이 없는 물건이면 -1. 드론은 체력과 배터리 가운데 적게 남은 쪽
 static func gauge(stack: Dictionary, def: Dictionary) -> float:
-	if stack.has("charge"):
-		return clampf(float(stack.charge) / float(def.drone.battery_sec), 0.0, 1.0)
-	return clampf(float(stack.dur) / max_durability(def), 0.0, 1.0) if stack.has("dur") and max_durability(def) > 0.0 else -1.0
+	var left := clampf(float(stack.dur) / max_durability(def), 0.0, 1.0) if stack.has("dur") and max_durability(def) > 0.0 else -1.0
+	return minf(left, battery(stack, def)) if stack.has("charge") else left
+
+
+## 드론의 남은 배터리 0~1
+static func battery(stack: Dictionary, def: Dictionary) -> float:
+	return clampf(float(stack.charge) / float(def.drone.battery_sec), 0.0, 1.0)
 
 
 static func weight(stacks: Array, defs: Dictionary) -> float:

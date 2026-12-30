@@ -257,5 +257,5 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 static func _step(sim, delta: Vector2) -> void:
 	if sim.step(sim.player, delta, float(sim.rules.player.radius)):
 		for e in sim.enemies:
-			if e.state == "attack":
+			if e.state == "attack" and not e.aerial:
 				e.last_known = sim.player.pos

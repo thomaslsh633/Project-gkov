@@ -37,7 +37,7 @@ const SHAPE := {
 		"bag?": {"slots": "int>0"},
 		"consumable?": {"heal": "num>=0", "use_sec": "num>0", "stop_bleed?": "flag", "numb_sec?": "num>0", "uses?": "int>0"},
 		"tool?": {"repair": "text", "amount": "num>0"},  # 수리 도구, 배터리 (loadout.gd의 use_kit)
-		"drone?": {"speed": "num>0", "climb_speed": "num>0", "climb_drain": "num>0", "alt_max": "num>0", "signal": "num>0", "battery_sec": "num>0", "vision": "num>0"},
+		"drone?": {"speed": "num>0", "climb_speed": "num>0", "climb_drain": "num>0", "alt_max": "num>0", "signal": "num>0", "battery_sec": "num>0", "vision": "num>0", "hp": "num>0", "noise": "num>0", "spot_mult": "num>0", "spread_mult": "num>0"},
 		"throw?": {"kind": "text", "fuse_sec": "num>0", "radius": "num>0", "damage?": "num>0", "penetration?": "num>=0", "bleed?": "num>=0", "sec?": "num>0"},
 	}},
 	"traders": {"*": {"id": "text", "name": "text", "restock_raids": "int>0", "stock": [STACK]}},

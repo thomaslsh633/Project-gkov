@@ -175,6 +175,24 @@ static func in_well(b: Dictionary, c: Vector2i) -> bool:
 	return Rect2i(b.get("lift", Rect2i()).position, Vector2i(BAY, ROOM_DEPTH) if b.has("lift") else Vector2i.ZERO).has_point(c) or b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
 
 
+## 건물의 맨 아래층 (지하 입구는 -1)
+static func lowest(b: Dictionary) -> int:
+	return -1 if b.kind == "hatch" else 0
+
+
+## story층 바닥의 높이 (m). 계단에서는 오르내린 만큼 더한다. at: 층을 뺀 평면 위치
+static func height(layout: Dictionary, story: int, at: Vector2) -> float:
+	for b in layout.get("buildings", []):
+		for p in b.stairs:
+			var well := Rect2(p, WELL)
+			if story >= lowest(b) and story < b.floors and well.has_point(at):
+				var half := Grid.STORY / 2.0 * clampf((well.end.y - at.y) / (WELL.y - LANDING), 0.0, 1.0)
+				if at.x >= well.get_center().x:  # 동쪽 두 칸은 아래층에서 올라온 계단
+					return story * Grid.STORY - (half if story > lowest(b) else 0.0)
+				return story * Grid.STORY + (half if story < b.floors - 1 else 0.0)
+	return story * Grid.STORY
+
+
 ## 대형 건물: 가운데 복도 양쪽으로 BAY 폭의 방이 늘어선다. 방 벽·방문·창·계단실·엘리베이터가 모든 층에서 같은 자리에 쌓인다.
 ## 1층 출입구는 복도 양 끝과 남쪽 로비
 static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary, doors: Array, rng: RandomNumberGenerator) -> void:

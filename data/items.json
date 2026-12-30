@@ -171,7 +171,8 @@
 
   { "id": "drone_scout", "name": "정찰 드론", "short": "드론", "category": "drone", "rarity": 4, "weight": 1.5, "price": 3400, "max_stack": 1,
     "desc": "담 너머를 먼저 살피는 네 날개 드론.",
-    "drone": { "speed": 7.0, "climb_speed": 2.5, "climb_drain": 1.5, "alt_max": 12.0, "signal": 50.0, "battery_sec": 90, "vision": 18.0 } },
+    "drone": { "speed": 7.0, "climb_speed": 2.5, "climb_drain": 1.5, "alt_max": 12.0, "signal": 50.0, "battery_sec": 90, "vision": 18.0,
+      "hp": 100, "noise": 14.0, "spot_mult": 0.6, "spread_mult": 2.5 } },
 
   { "id": "kit_weapon", "name": "총기 수리 키트", "short": "총수리", "category": "tool", "rarity": 2, "weight": 0.8, "price": 320, "max_stack": 2,
     "desc": "장착한 총의 내구도를 되살린다.",
@@ -179,6 +180,9 @@
   { "id": "kit_armor", "name": "방탄판 패치", "short": "방탄패치", "category": "tool", "rarity": 3, "weight": 1.0, "price": 480, "max_stack": 2,
     "desc": "입고 있는 헬멧이나 조끼의 내구도를 되살린다.",
     "tool": { "repair": "armor", "amount": 20 } },
+  { "id": "kit_drone", "name": "드론 수리 키트", "short": "드론수리", "category": "tool", "rarity": 3, "weight": 0.6, "price": 420, "max_stack": 2,
+    "desc": "장착한 드론의 부러진 날개와 프레임을 고친다.",
+    "tool": { "repair": "drone", "amount": 50 } },
 
   { "id": "key_office", "name": "사무실 열쇠", "short": "사무열쇠", "category": "key", "rarity": 4, "weight": 0.05, "price": 1800, "max_stack": 1,
     "desc": "폐공장 지구의 잠긴 방을 연다. 한 번 쓰면 부러진다." },

@@ -340,6 +340,8 @@ func consume(events: Array, sim) -> void:
 				_splat(sim.enemies[e.index].pos, Vector2.ZERO, 0.9)
 			"player_hit":
 				_splat(sim.player.pos, e.dir, 0.4)
+			"drone_hit":
+				_burst(Vector2(e.at.x, e.at.z), Vector2.ZERO, "wall").position = e.at
 			"swing":
 				_show_swing(e.from, e.dir, e.arc, e.reach)
 			"explosion":
@@ -358,12 +360,14 @@ func consume(events: Array, sim) -> void:
 				_noise(e, sim)
 
 
-## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다)
-func draw_bullets(bullets: Array, can_see: Callable) -> void:
+## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다). flak: 적이 드론에게 쏜 총알 (높이가 있다)
+func draw_bullets(bullets: Array, can_see: Callable, flak := []) -> void:
 	if _warm > 0:
 		_warm -= 1
 		return
 	var lines := _trails.duplicate()
+	for b in flak:
+		lines.append({"from": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - b.left, false), "mine": false})
 	for b in bullets:
 		var mine: bool = b.by == -1
 		if mine or can_see.call(b.pos):
@@ -372,13 +376,13 @@ func draw_bullets(bullets: Array, can_see: Callable) -> void:
 	mm.visible_instance_count = mini(lines.size(), MAX_BULLETS)
 	for i in mm.visible_instance_count:
 		var t: Dictionary = lines[i]
-		mm.set_instance_transform(i, _line(place.call(t.at, HEIGHT), t.dir, t.len))
+		mm.set_instance_transform(i, _line(t.from, t.dir, t.len) if t.has("from") else _line(place.call(t.at, HEIGHT), Vector3(t.dir.x, 0, t.dir.y), t.len))
 		mm.set_instance_color(i, TRACER if t.mine else TRACER_ENEMY)
 
 
 ## 머리가 at에 있고 dir의 뒤쪽으로 length만큼 뻗은 줄. 늘린 다음 돌려야 어느 방향이든 곧게 늘어난다
-static func _line(at: Vector3, dir: Vector2, length: float) -> Transform3D:
-	return Transform3D(Basis.looking_at(Vector3(dir.x, 0, dir.y)) * Basis.from_scale(Vector3(1, 1, length)), at)
+static func _line(at: Vector3, dir: Vector3, length: float) -> Transform3D:
+	return Transform3D(Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT) * Basis.from_scale(Vector3(1, 1, length)), at)
 
 
 ## 궤적의 길이. 쏜 자리보다 뒤로는 늘지 않는다
@@ -506,7 +510,7 @@ func _show_swing(from: Vector2, dir: Vector2, arc: float, reach: float) -> void:
 	_swing_t = SWING_SEC
 
 
-func _burst(at: Vector2, dir: Vector2, surface: String) -> void:
+func _burst(at: Vector2, dir: Vector2, surface: String) -> CPUParticles3D:
 	var p := _bursts[_next_burst]
 	_next_burst = (_next_burst + 1) % _bursts.size()
 	match surface:
@@ -527,6 +531,7 @@ func _burst(at: Vector2, dir: Vector2, surface: String) -> void:
 			p.position = place.call(at, 0.1)
 			p.direction = Vector3.UP
 	p.restart()
+	return p
 
 
 func _splat(at: Vector2, dir: Vector2, size: float) -> void:

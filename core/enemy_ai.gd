@@ -6,6 +6,7 @@ const Grid = preload("res://core/grid.gd")
 const Combat = preload("res://core/combat.gd")
 const Interact = preload("res://core/interact.gd")
 const Senses = preload("res://core/senses.gd")
+const Drone = preload("res://core/drone.gd")
 
 ## 밸런스 수치(알아채는 거리, 수색·순찰 시간, 다가서는 거리 등)는 rules.json의 enemy_ai에 있다. 여기는 동작 방식에 딸린 값만 둔다
 const BEHAVIORS := ["rush", "ranged", "dummy"]  # 바짝 붙는다 / 거리를 두고 쏜다 / 사격장 표적
@@ -15,7 +16,7 @@ const SAY_SEC := 1.2     # 외침 말풍선이 떠 있는 시간
 const STRIDE := 2.0      # 이만큼(m) 갈 때마다 발소리가 난다
 
 
-## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다)
+## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다). 겨눈 것이 내가 아니라 드론이면 e.aerial
 static func update(sim, e: Dictionary, dt: float) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
 	if def.behavior == "dummy":  # 사격장 표적: 움직이지도 쏘지도 않고, 맞아도 경계하지 않으며 쏘는 사람을 바라본다
@@ -35,14 +36,20 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 		if e.reload_left <= 0.0:
 			e.mag = int(w.mag_size)
 
-	var to: Vector2 = sim.player.pos - e.pos
+	var me := sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim))
+	var aerial := not me and _spots_drone(sim, e)  # 둘 다 보이면 나를 먼저 쏜다
+	var seen := me or aerial
+	var target: Vector2 = Drone.on_map(sim) if aerial else sim.player.pos
+	var to: Vector2 = sim.flat(target) - sim.flat(e.pos) if aerial else target - e.pos
 	var dist := to.length()
-	var seen := sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim))
+	if e.aerial != aerial:  # 겨눌 것이 바뀌면 다시 겨눈다
+		e.aerial = aerial
+		e.aim_t = 0.0
 	if seen:
 		if e.state != "attack":
 			_say(sim, e, "spot")
 		e.state = "attack"
-		e.last_known = sim.player.pos
+		e.last_known = target
 		e.aim_t += dt
 	else:
 		e.aim_t = 0.0
@@ -71,13 +78,14 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				_say(sim, e, "lost")
 				_investigate(sim, e, e.last_known)
 				return false
-			e.facing = to / maxf(dist, 0.001)
-			var keep := float(ai.rush_keep) if def.behavior == "rush" else float(w.range) * float(ai.ranged_keep_mult)
+			if dist > 0.01:  # 드론이 바로 머리 위면 보던 쪽 그대로
+				e.facing = to / dist
+			var keep := float(ai.rush_keep) if def.behavior == "rush" and not aerial else float(w.range) * float(ai.ranged_keep_mult)
 			# 낮은 엄폐물 뒤의 나는 보여도 못 맞힌다: 쏘지 않고 맞힐 수 있는 자리로 돌아온다
-			var clear := Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos, Grid.OVER_COVER)
+			var clear := aerial or Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, sim.player.pos, Grid.OVER_COVER)
 			if dist > keep or not clear:
 				if e.repath_t <= 0.0:
-					path_to(sim, e, sim.player.pos)
+					path_to(sim, e, target)
 				follow(sim, e, speed, dt)
 				e.facing = to / maxf(dist, 0.001)
 			if clear and dist <= float(w.range) and e.aim_t >= float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
@@ -99,6 +107,18 @@ static func sees(sim, e: Dictionary, at: Vector2, near: float, range_mult := 1.0
 	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) * range_mult \
 			and (dist < near or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
 			and Grid.line_of_sight(sim.layout.walls, sim.layout.size, e.pos, at) and not Senses.smoke_between(sim, e.pos, at)
+
+
+## 적이 떠 있는 드론을 알아보는지. 작아서 사람보다 가까워야 보인다(drone.spot_mult). 거리는 높이까지 잰다. 드론이 그 자리를 볼 수 있으면 그 자리에서도 드론이 보인다
+static func _spots_drone(sim, e: Dictionary) -> bool:
+	if not sim.drone.get("state") in ["fly", "home"]:
+		return false
+	var def: Dictionary = sim.db.enemies[e.id]
+	var to: Vector2 = sim.drone.pos - sim.flat(e.pos)
+	var dist := Vector2(to.length(), sim.drone.alt - sim.floor_of(e.pos) * Grid.STORY).length()
+	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) * float(sim.cond.get("enemy_vision", 1.0)) * float(sim.db.items[sim.drone.stack.id].drone.spot_mult) \
+			and (dist < float(sim.rules.enemy_ai.near_sense) or absf(e.facing.angle_to(to)) <= deg_to_rad(float(def.vision_deg) / 2.0)) \
+			and Drone.uncovered(sim, e.pos) and Senses.clear(sim, Drone.eye(sim), sim.flat(e.pos))
 
 
 ## 레이저가 닿은 자리(at)를 본 순찰 중인 적은 빛이 온 쪽으로 찾으러 온다

@@ -94,6 +94,9 @@ func _initialize() -> void:
 		_test_npc_038()
 		_test_drone_040()
 		_test_drone_items_040()
+		_test_drone_inside_041()
+		_test_drone_enemies_041()
+		_test_drone_repair_041()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -1457,7 +1460,7 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0}
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -3138,7 +3141,7 @@ func _test_combat_fx_029() -> void:
 	var w: Dictionary = db.items.rifle_m7.weapon
 	for deg in [0, 90, 37, 200]:
 		var d := Vector2.from_angle(deg_to_rad(deg))
-		var t := RaidFx._line(Vector3(20, 1, 20), d, fx._trail_len(60.0, 20.0, true))
+		var t := RaidFx._line(Vector3(20, 1, 20), Vector3(d.x, 0, d.y), fx._trail_len(60.0, 20.0, true))
 		var tail: Vector3 = t * Vector3(0, 0, 1) - t.origin
 		check(Vector2(tail.x, tail.z).is_equal_approx(-d * RaidFx.TRACER_MAX) and is_equal_approx(t.basis.x.length(), 1.0), "궤적은 총알 뒤로 7m: %d도 %s" % [deg, tail])
 	var far := [0.0, 0.0]  # 꼬리의 [너비, 밝기]
@@ -3928,7 +3931,7 @@ func _test_drone_040() -> void:
 	var seen := _notes(far, 4.0, {"move": Vector2.RIGHT})
 	check("dead" in seen and far.drone.is_empty() and far.loadout.equipment.drone == null, "배터리가 떨어지면 내려앉음")
 	var pile: Dictionary = far.crates[-1]
-	check(pile.pile and pile.pos.distance_to(Vector2(55, 10.5)) < 3.0 and pile.items == [{"id": "drone_scout", "qty": 1, "charge": 0.0}], "그 자리에 남음: %s" % pile)
+	check(pile.pile and pile.pos.distance_to(Vector2(55, 10.5)) < 3.0 and pile.items == [{"id": "drone_scout", "qty": 1, "dur": 100.0, "charge": 0.0}], "그 자리에 남음: %s" % pile)
 	far.player.pos = pile.pos
 	Interact.open_crate(far, far.crates.size() - 1)
 	check(Bag.gear(far, "equip", ["loot", 0, "drone"]).ok and far.hud().drone.charge == 0.0, "걸어가 주워 다시 장착")
@@ -3974,13 +3977,7 @@ func _test_drone_040() -> void:
 	sim.tick(0.05, {})
 	check(sim.outcome == "extracted" and sim.loadout.equipment.drone != null and sim.drone.is_empty(), "탈출하면 드론도 함께")
 
-	# 건물 안에서는 못 띄우고, 떠 있는 동안 다른 드론을 장착했으면 배낭으로 돌아온다
-	sim = _drone_raid(Vector2(10.5, 10.5))
-	seen = _notes(sim, 0.05, {"drone": true})
-	check(sim.drone.is_empty() and seen == ["indoors"], "실내에서는 못 띄움")
-	sim.player.pos.y += 24.0
-	sim.tick(0.05, {"drone": true})
-	check(sim.drone.is_empty(), "위층에서도")
+	# 떠 있는 동안 다른 드론을 장착했으면 배낭으로 돌아온다
 	sim = _drone_raid()
 	sim.tick(0.05, {"drone": true})
 	sim.loadout.equipment.drone = Inventory.new_stack(db.items, "drone_scout", 1)
@@ -4052,6 +4049,198 @@ func _test_drone_items_040() -> void:
 	check("drone.alt_max" in why and "battery_cell: tool.repair" in why, "지붕을 못 넘는 고도와 잘못된 도구를 알려 줌: %s" % why)
 	g.free()
 	again.free()
+
+
+## 0.41 건물 안 비행: 출입구·문·깨진 창·계단으로 드나들기, 안에서 띄우기, 안팎을 잇는 귀환. 건물은 _tower_layout (3층, 남쪽 출입구, 서북쪽 계단실)
+func _test_drone_inside_041() -> void:
+	var sim = _drone_raid()
+	var fly := func(sec: float, input: Dictionary) -> float:  # 나는 동안 한 틱에 고도가 가장 크게 바뀐 값
+		var jump := 0.0
+		for i in roundi(sec * 30.0):
+			var was: float = sim.drone.alt
+			sim.tick(1.0 / 30.0, input)
+			jump = maxf(jump, absf(sim.drone.alt - was))
+		return jump
+	sim.tick(0.05, {"drone": true})
+	fly.call(1.8, {"move": Vector2.UP, "climb": -1.0})
+	var d: Dictionary = sim.drone
+	check(d.story == 0 and absf(d.pos.y - 5.42) < 0.05 and d.alt == Drone.MIN_ALT, "낮게 날아 출입구로 들어감: %s %.2f" % [d.pos, d.alt])
+	fly.call(1.0, {"climb": 1.0})
+	check(d.alt == Drone.MAX_IN, "안에서는 문 높이까지만")
+	check(Senses.can_see(sim, Vector2(13.5, 12.5)) and not Senses.can_see(sim, Vector2(13.5, 12.5 + 24)), "들어간 층의 안이 보임")
+
+	# 계단: 서쪽으로 올라 층계참에서 동쪽으로 돌면 위층이다. 고도는 끊기지 않는다
+	d.pos = Vector2(7, 11)
+	var jump: float = fly.call(0.9, {"move": Vector2.UP})
+	jump = maxf(jump, fly.call(0.4, {"move": Vector2.RIGHT}))
+	jump = maxf(jump, fly.call(0.9, {"move": Vector2.DOWN}))
+	check(d.story == 1 and d.pos.y > 10.5 and d.alt >= Grid.STORY + Drone.MIN_ALT and d.alt <= Grid.STORY + Drone.MAX_IN and jump < 0.28, "계단으로 2층에: %s층 %.2f, 한 틱에 %.2f" % [d.story, d.alt, jump])
+	check(Senses.can_see(sim, Vector2(13.5, 12.5 + 24)) and not Senses.can_see(sim, Vector2(13.5, 12.5)) and Drone.on_map(sim) == d.pos + Vector2(0, 24), "이제 2층이 보임")
+
+	# 유리창은 막고, 깨지면 지나간다
+	var cell := Vector2i(12, 24 + 13)
+	for m in [[sim.layout.walls, sim.layout.size, cell], [sim.sky[1].walls, Vector2i(24, 24), Vector2i(12, 13)]]:
+		Grid.put_side(m[0], m[1], m[2], Vector2i.DOWN, Grid.WINDOW)
+	d.pos = Vector2(12.5, 11.5)
+	fly.call(0.6, {"move": Vector2.DOWN})
+	check(d.story == 1 and absf(d.pos.y - 13.58) < 0.05, "닫힌 창은 못 지나감: %s" % d.pos)
+	Interact.shatter(sim, cell, Vector2i.DOWN, false)
+	fly.call(0.4, {"move": Vector2.DOWN})
+	check(d.story == -1 and d.pos.y > 14.5 and d.alt > Grid.STORY, "깨진 창으로 나감: %s %.2f" % [d.pos, d.alt])
+	fly.call(0.6, {"move": Vector2.UP})
+	check(d.story == 1 and d.pos.y < 13.0, "깨진 창으로 들어감")
+
+	d.merge({"pos": Vector2(7, 6), "story": 2, "alt": Grid.STORY * 2.0 + Drone.MIN_ALT}, true)
+	fly.call(0.6, {"move": Vector2.RIGHT})
+	check(d.story == 2 and d.pos.x < 8.0, "맨 위층 난간 너머에서는 더 오를 층이 없음: %s층 %s" % [d.story, d.pos])
+	d.merge({"pos": Vector2(12.5, 11.5), "story": 1, "alt": Grid.STORY + Drone.MIN_ALT}, true)
+
+	# 귀환: 건물 안에서 밖의 나에게, 밖에서 3층의 나에게. 문이 닫혀 있으면 기다린다
+	d.stack.charge = 90.0
+	d.pos = Vector2(13.5, 6.5)
+	sim.tick(0.05, {"drone": true})
+	check("docked" in _notes(sim, 8.0) and sim.drone.is_empty(), "2층에서 밖의 나에게 돌아옴")
+	var up = _drone_raid(Vector2(13.5, 6.5 + 48))
+	up.tick(0.05, {"drone": true})
+	check(Drone.piloting(up) and up.drone.story == 2 and up.drone.alt >= Grid.STORY * 2.0 + Drone.MIN_ALT, "건물 안 위층에서 띄움")
+	up.drone.pos = Vector2(20.5, 20.5)
+	up.drone.story = -1
+	up.tick(0.05, {"drone": true})
+	check("docked" in _notes(up, 14.0) and up.loadout.equipment.drone != null, "밖에서 계단으로 3층의 나에게 돌아옴: %s" % up.drone)
+	for x in [10, 11]:
+		Grid.put_side(up.layout.walls, up.layout.size, Vector2i(x, 13), Vector2i.DOWN, Grid.WALL if x == 10 else Grid.DOOR)
+	var door := {"cell": Vector2i(11, 13), "dir": Vector2i.DOWN, "pos": Vector2(11.5, 14), "key": "", "open": false}
+	up.doors.append(door)
+	up.sky.clear()
+	up.player.pos = Vector2(13.5, 8.5)
+	up.tick(0.05, {"drone": true})
+	up.drone.pos = Vector2(20.5, 20.5)
+	up.drone.story = -1
+	up.tick(0.05, {"drone": true})
+	_run(up, 8.0)
+	check(not up.drone.is_empty() and up.drone.state == "home" and up.drone.story == -1 and up.drone.goal.y == 0.0 and up.drone.way.is_empty(), "문이 닫혀 있으면 밖에서 기다림")
+	Interact.set_door(up, door, true)
+	var inside := false
+	for i in 30 * 10:
+		up.tick(1.0 / 30.0, {})
+		if not up.drone.is_empty() and up.drone.pos.distance_to(door.pos) < 0.3:
+			inside = inside or Interact.in_doorway(up, door.pos, door.dir)
+	check(inside and up.drone.is_empty(), "문이 열리면 들어와 돌아옴. 지나는 동안 문간이 막힘")
+
+	# 안에서 배터리가 떨어지면 그 층에 내려앉는다. 지하와 엘리베이터 안에서는 신호가 없다
+	var low = _drone_raid(Vector2(12.5, 11.5 + 24))
+	low.tick(0.05, {"drone": true})
+	low.drone.stack.charge = 0.01
+	_run(low, 1.0)
+	check(low.drone.is_empty() and low.floor_of(low.crates[-1].pos) == 1 and low.crates[-1].pos.distance_to(low.player.pos) < 1.0, "2층에서 떨어지면 2층에: %s" % low.crates[-1].pos)
+	var deep = RaidSim.new(db, "factory", _drone_raid().loadout, 3)
+	deep.enemies.clear()
+	var lift: Dictionary = deep.lifts[0]
+	for at in [Vector2(lift.rect.get_center()), Vector2(deep.layout.under.rooms[0].get_center()) + Vector2(0, deep.under_row)]:
+		deep.player.pos = at
+		check(_notes(deep, 0.05, {"drone": true}) == ["signal"] and deep.drone.is_empty(), "엘리베이터와 지하에서는 신호가 없음")
+	# 지하로 내려가는 계단 앞까지만
+	var hatch: Rect2i = deep.layout.buildings.filter(func(b): return b.kind == "hatch")[0].rect
+	deep.player.pos = Vector2(hatch.position) + Vector2(3, 6.5)
+	deep.tick(0.05, {"drone": true})
+	_run(deep, 0.9, {"move": Vector2.UP})
+	_run(deep, 0.6, {"move": Vector2.LEFT})
+	check(deep.drone.story == 0 and deep.drone.pos.x >= hatch.position.x + 2.0, "지하로는 내려가지 못함: %s" % deep.drone.pos)
+
+
+## 0.41 적의 반응: 드론을 알아보고 쏘고, 소리를 듣고 찾아온다. 내가 어디 있는지는 모른다
+func _test_drone_enemies_041() -> void:
+	var def: Dictionary = db.items.drone_scout.drone
+	var set_up := func(enemy_at: Vector2, facing: Vector2, drone_at: Vector2, alt: float, kind := "scrapper"):
+		var sim = _drone_raid(Vector2(2.5, 2.5))  # 나는 건물 뒤에 있다
+		sim.tick(0.05, {"drone": true})
+		sim.drone.merge({"pos": drone_at, "alt": alt, "rise": false, "buzz": 0.0}, true)
+		sim.enemies = [_idle_enemy(enemy_at, facing)]
+		sim.enemies[0].id = kind
+		return sim
+	var sim = set_up.call(Vector2(15.5, 20.5), Vector2.LEFT, Vector2(9.5, 20.5), 3.0)
+	var e: Dictionary = sim.enemies[0]
+	var seen := _run(sim, 4.0)
+	check(e.state == "attack" and e.aerial and "shot" in seen and "drone_hit" in seen and sim.drone.stack.dur < 100.0, "가까운 드론을 알아보고 쏨: %.0f" % sim.drone.stack.dur)
+	check(e.last_known.distance_to(Vector2(9.5, 20.5)) < 0.1 and sim.player.hp == float(db.rules.player.hp) and sim.bullets.is_empty(), "겨눈 것은 드론이고 나는 모름")
+	var hp: float = sim.drone.stack.dur
+	Grid.put_side(sim.sky[1].walls, Vector2i(24, 24), Vector2i(12, 20), Vector2i.LEFT, Grid.WALL)
+	sim.flak.clear()
+	Gunplay.shoot_drone(sim, 0, db.items[db.enemies.scrapper.weapon].weapon, 0.0, 1.0)
+	_run(sim, 0.3)
+	check(sim.drone.stack.dur == hp and e.state == "search" and e.last_known.distance_to(Vector2(9.5, 20.5)) < 0.1, "가려지면 총알이 벽에 막히고 마지막으로 본 자리를 찾음")
+
+	# 알아보는 거리는 시야의 spot_mult배 (높이까지 잰 거리). 그보다 멀면 소리만 듣고 찾아온다
+	var far := float(db.enemies.scrapper.vision_range) * float(def.spot_mult)
+	sim = set_up.call(Vector2(4.5 + far + 0.5, 20.5), Vector2.LEFT, Vector2(4.5, 20.5), 1.5)
+	sim.tick(0.05, {})
+	check(sim.enemies[0].state == "search" and sim.enemies[0].last_known.distance_to(Vector2(4.5, 20.5)) < 0.1, "멀면 소리 난 곳을 찾아옴")
+	sim = set_up.call(Vector2(9.5, 20.5), Vector2.LEFT, Vector2(4.5, 20.5), 9.0)
+	sim.tick(0.05, {})
+	check(not sim.enemies[0].aerial, "높이 날면 바로 옆이어도 알아보지 못함")
+	sim = set_up.call(Vector2(14.5, 20.5), Vector2.RIGHT, Vector2(4.5, 20.5), 12.0)
+	_run(sim, 1.5)
+	check(sim.enemies[0].state == "patrol", "높이 날면 소리도 덜 들림")
+	sim = set_up.call(Vector2(17.5, 20.5), Vector2.RIGHT, Vector2(4.5, 20.5), 2.0, "rifleman")
+	sim.tick(0.05, {})
+	check(sim.enemies[0].state == "search", "낮으면 13m 밖에서도 들림")
+
+	# 나와 드론이 함께 보이면 나를 먼저. 목표가 바뀌면 다시 겨눈다
+	sim = set_up.call(Vector2(15.5, 20.5), Vector2.LEFT, Vector2(12.5, 20.5), 2.0)
+	e = sim.enemies[0]
+	_run(sim, 0.4)
+	check(e.aerial and e.aim_t > 0.2, "드론을 겨눔")
+	sim.player.pos = Vector2(9.5, 20.5)
+	sim.tick(0.05, {})
+	check(not e.aerial and e.aim_t < 0.1 and e.last_known == sim.player.pos, "내가 보이면 나를 다시 겨눔")
+
+	# 층이 다르면 보이지 않는다. 위층 창 안의 드론은 땅에서도 보이고, 쏘면 유리가 깨진다
+	sim = set_up.call(Vector2(12.5, 11.5), Vector2.LEFT, Vector2(11.5, 11.5), 3.6)
+	sim.drone.story = 1
+	sim.tick(0.05, {})
+	check(not sim.enemies[0].aerial, "바로 위층의 드론은 안 보임")
+	sim = set_up.call(Vector2(12.5, 18.5), Vector2.UP, Vector2(12.5, 12.5), 3.6)
+	for m in [[sim.layout.walls, sim.layout.size, Vector2i(12, 24 + 13)], [sim.sky[1].walls, Vector2i(24, 24), Vector2i(12, 13)]]:
+		Grid.put_side(m[0], m[1], m[2], Vector2i.DOWN, Grid.WINDOW)
+	sim.drone.story = 1
+	seen = _run(sim, 2.0)
+	check("glass" in seen and "drone_hit" in seen and Grid.side(sim.sky[1].walls, Vector2i(24, 24), Vector2i(12, 13), Vector2i.DOWN) == Grid.OPEN, "창 안의 드론을 쏘면 유리가 깨지고 길이 트임")
+
+	# 바로 머리 위의 드론을 쏴도 오류가 없다. 계단으로 달아나도 드론을 겨눈 적은 내 자리를 모른다
+	sim = set_up.call(Vector2(16.5, 18.5), Vector2.LEFT, Vector2(16.5, 18.5), 4.0)
+	seen = _run(sim, 1.5)
+	check("drone_hit" in seen, "바로 위의 드론도 쏨")
+
+
+## 0.41 부서지기와 수리: 떨어진 자리에 남고, 수리 키트로 고쳐야 다시 띄운다
+func _test_drone_repair_041() -> void:
+	var sim = _drone_raid()
+	sim.tick(0.05, {"drone": true})
+	_run(sim, 1.0)
+	Drone.hurt(sim, 60.0)
+	check(is_equal_approx(sim.hud().drone.hp, 0.4) and Drone.piloting(sim), "맞은 만큼 체력이 줄어듦")
+	sim.events.clear()
+	Drone.hurt(sim, 60.0)
+	check(sim.events.any(func(e): return e.get("what") == "crash") and not Drone.piloting(sim), "체력이 다하면 화면이 돌아옴")
+	_run(sim, 2.0)
+	var pile: Dictionary = sim.crates[-1]
+	check(sim.drone.is_empty() and pile.pile and pile.items[0].dur == 0.0 and pile.items[0].charge > 80.0, "부서진 채 바닥에 남음: %s" % [pile.items])
+	sim.player.pos = pile.pos
+	Interact.open_crate(sim, sim.crates.size() - 1)
+	check(Bag.gear(sim, "equip", ["loot", 0, "drone"]).ok and Inventory.gauge(sim.loadout.equipment.drone, db.items.drone_scout) == 0.0, "주워서 장착. 칸의 막대는 비어 보임")
+	check(_notes(sim, 0.05, {"drone": true}) == ["broken"] and sim.drone.is_empty(), "고장 나면 못 띄움")
+	sim.loadout.backpack = [Inventory.new_stack(db.items, "kit_drone", 1)]
+	var sel := {"src": "backpack", "index": 0}
+	check(HideoutLogic.actions(sel, sim.loadout, db, "raid", "").any(func(a): return a.label == "드론 고치기 +50"), "수리 동작")
+	check(Bag.gear(sim, "use_kit", ["backpack", 0, "drone"]).ok and sim.loadout.equipment.drone.dur == 50.0 and sim.loadout.backpack.is_empty(), "수리 키트 하나에 50")
+	sim.tick(0.05, {"drone": true})
+	check(Drone.piloting(sim), "고치면 다시 뜸")
+	check(HideoutLogic.describe(sim.drone.stack, db).has("체력 50 / 100"), "상세에 체력")
+	# 체력이 없던 0.40의 저장은 멀쩡한 드론으로 열린다
+	var old: Dictionary = JSON.parse_string(SaveCodec.encode(SaveCodec.new_profile(db)))
+	old.stash = [{"id": "drone_scout", "qty": 1, "charge": 30}, {"id": "drone_scout", "qty": 1, "charge": 30, "dur": 12}]
+	var p: Dictionary = SaveCodec.decode(JSON.stringify(old), db).profile
+	check(p.stash.map(func(s): return [s.dur, s.charge]) == [[100.0, 30.0], [12.0, 30.0]], "저장된 체력: %s" % [p.stash])
 
 
 ## 0.40 드론 화면: 버튼, 카메라, 스틱, 배터리 막대

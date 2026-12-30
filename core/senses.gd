@@ -31,6 +31,11 @@ static func can_see(sim, pos: Vector2) -> bool:
 	var d: float = to.length()
 	if d > e.far or (d > e.near and absf(e.facing.angle_to(to)) > e.half):
 		return false
+	return clear(sim, e, pos)
+
+
+## 눈 e(eye)와 그 자리 사이에 벽도 연막도 없는지
+static func clear(sim, e: Dictionary, pos: Vector2) -> bool:
 	return Grid.line_of_sight(e.walls, e.size, e.pos, pos) and not _smoky(sim, e.smokes, e.pos, pos)
 
 

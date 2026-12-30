@@ -187,6 +187,10 @@ func _physics_process(dt: float) -> void:
 			"player_hit":
 				_shake()
 				_buzz(40)
+			"drone_hit":
+				_buzz(30)
+				if _flying:
+					_shake()
 			"explosion":
 				if e.at.distance_to(sim.player.pos) < e.radius * 3.0:
 					_shake()
@@ -235,7 +239,8 @@ func _process(dt: float) -> void:
 	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 드론, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
 	var story := _story
 	var show := {"me": _hole(sim.player.pos, HOLE_BODY)}
-	_drone.visible = not sim.drone.is_empty() and story >= 0 and _ride < 0
+	_player.visible = _on_view(sim.player.pos)  # 드론이 나보다 아래층 높이에 있으면 내 층은 걷혀 있다
+	_drone.visible = not sim.drone.is_empty() and sim.drone.story <= story and story >= 0 and _ride < 0
 	if _drone.visible:
 		_drone.follow(sim.drone, Drone.ground(sim), dt)
 		if _flying:
@@ -306,7 +311,11 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_ring(null, -1.0)
 	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
-	var bars := [] if not _fx.in_view.call(_player.position) else [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	var bars := [] if not (_player.visible and _fx.in_view.call(_player.position)) else [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	if _drone.visible:
+		var above := Vector3(sim.drone.pos.x, sim.drone.alt + 0.3, sim.drone.pos.y)
+		if _fx.in_view.call(above):
+			bars.append({"id": -2, "pos": _cam.unproject_position(above), "ratio": _state.get("drone", {}).get("hp", 0.0)})
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
 		if _fallen.get(k, 0.0) > 0.0 and _on_view(e.pos):
@@ -320,7 +329,8 @@ func _process(dt: float) -> void:
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
 				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
-	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p))
+	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p),
+			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))))
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
 	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
@@ -334,7 +344,7 @@ func _process(dt: float) -> void:
 	var away := PackedVector2Array()
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
-		if e.hp > 0.0 and e.state == "attack" and not _flying:
+		if e.hp > 0.0 and e.state == "attack" and not e.aerial and not _flying:
 			var p := _screen(e.pos)
 			if not view.has_point(p):
 				away.append(p)

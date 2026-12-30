@@ -297,10 +297,12 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		med.append("사용 %.1f초" % float(d.consumable.use_sec))
 		lines.append(" · ".join(med))
 	if d.has("tool"):
-		lines.append({"weapon": "장착한 총 내구도 +%d", "armor": "장착한 헬멧·방어구 내구도 +%d", "battery": "장착한 드론 배터리 +%d초"}[d.tool.repair] % int(d.tool.amount))
+		lines.append({"weapon": "장착한 총 내구도 +%d", "armor": "장착한 헬멧·방어구 내구도 +%d", "battery": "장착한 드론 배터리 +%d초", "drone": "장착한 드론 체력 +%d"}[d.tool.repair] % int(d.tool.amount))
 	if d.has("drone"):
+		lines.append("체력 %d / %d" % [ceili(stack.get("dur", d.drone.hp)), int(d.drone.hp)])
 		lines.append("배터리 %d / %d초" % [int(stack.get("charge", d.drone.battery_sec)), int(d.drone.battery_sec)])
 		lines.append("조종 거리 %dm · 고도 %dm · 시야 %dm" % [int(d.drone.signal), int(d.drone.alt_max), int(d.drone.vision)])
+		lines.append("소리 %dm" % int(d.drone.noise))
 	if d.has("throw"):
 		var t: Dictionary = d["throw"]
 		lines.append({"frag": "범위 %.1fm · 피해 최대 %d · %.1f초 뒤 폭발" % [float(t.radius), int(t.get("damage", 0)), float(t.fuse_sec)],

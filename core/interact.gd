@@ -104,15 +104,22 @@ static func use_door(sim, i: int) -> void:
 
 static func set_door(sim, d: Dictionary, open: bool) -> void:
 	d.open = open
-	Grid.put_side(sim.layout.walls, sim.layout.size, d.cell, d.dir, Grid.OPEN if open else Grid.DOOR)
-	var story: int = sim.floor_of(d.cell)
-	if story >= 0 and not sim.sky.is_empty():  # 드론이 보는 지도도 함께 (core/drone.gd)
-		Grid.put_side(sim.sky[story].walls, Vector2i(sim.layout.size.x, sim.rows), d.cell - Vector2i(0, story * sim.rows), d.dir, Grid.OPEN if open else Grid.DOOR)
+	var kind := Grid.OPEN if open else Grid.DOOR
+	Grid.put_side(sim.layout.walls, sim.layout.size, d.cell, d.dir, kind)
+	if not d.has("slide"):  # 드론은 엘리베이터에 들어가지 않는다
+		_put_sky(sim, d.cell, d.dir, kind)
+
+
+## 드론의 지도(core/drone.gd)에서 같은 경계를 바꾼다
+static func _put_sky(sim, cell: Vector2i, dir: Vector2i, kind: int) -> void:
+	var story: int = sim.floor_of(cell)
+	if story >= 0 and not sim.sky.is_empty():
+		Grid.put_side(sim.sky[story].walls, Vector2i(sim.layout.size.x, sim.rows), cell - Vector2i(0, story * sim.rows), dir, kind)
 
 
 ## 문 한가운데 at, 문이 선 쪽 dir
 static func in_doorway(sim, at: Vector2, dir: Vector2i) -> bool:
-	for a in [sim.player] + sim.enemies:
+	for a in [sim.player] + sim.enemies + ([] if sim.drone.is_empty() else [{"pos": Drone.on_map(sim), "hp": 1.0}]):
 		var body: float = float(sim.rules.player.radius) if is_same(a, sim.player) else EnemyAI.RADIUS
 		var off: Vector2 = (a.pos - at).abs()
 		if dir.x == 0:
@@ -155,6 +162,7 @@ static func break_glass(sim, a: Vector2, b: Vector2, mine: bool) -> bool:
 ## 창유리 하나를 깬다. 내가 깬 소리는 총소리만큼 크다 (소음기를 달아도 들킨다)
 static func shatter(sim, cell: Vector2i, dir: Vector2i, mine: bool) -> void:
 	Grid.put_side(sim.layout.walls, sim.layout.size, cell, dir, Grid.SILL)
+	_put_sky(sim, cell, dir, Grid.OPEN)  # 드론은 깨진 창으로 드나든다
 	var at: Vector2 = sim.center(cell) + Vector2(dir) * 0.5
 	sim.events.append({"type": "glass", "cell": cell, "dir": dir, "at": at})
 	if mine:

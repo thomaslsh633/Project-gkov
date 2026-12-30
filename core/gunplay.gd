@@ -8,8 +8,11 @@ const Inventory = preload("res://core/inventory.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Senses = preload("res://core/senses.gd")
 const Interact = preload("res://core/interact.gd")
+const Drone = preload("res://core/drone.gd")
+const MapGen = preload("res://core/map_gen.gd")
 
 const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
+const GUN_HEIGHT := 1.2  # 바닥에서 총구까지 (드론을 쏠 때만 쓴다)
 
 
 ## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
@@ -118,6 +121,44 @@ static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: fl
 		dir = facing.rotated(deg_to_rad(float(w.spread_deg) * spread) * sim.rng.randf_range(-0.5, 0.5))
 		sim.bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter})
 	sim.events.append({"type": "shot", "from": from, "dir": dir if int(w.get("pellets", 1)) == 1 else facing, "by": shooter})
+
+
+## 적이 드론을 쏜다. 높이가 있는 총알(sim.flak)이라 따로 날고 드론만 맞힌다. 벽은 드론이 있는 높이의 지도(map)로 따진다
+static func shoot_drone(sim, shooter: int, w: Dictionary, spread: float, speed_mult: float) -> void:
+	var e: Dictionary = sim.enemies[shooter]
+	var at: Vector2 = sim.flat(e.pos)
+	var from := Vector3(at.x, MapGen.height(sim.layout, sim.floor_of(e.pos), at) + GUN_HEIGHT, at.y)
+	var dir := from.direction_to(Vector3(sim.drone.pos.x, sim.drone.alt, sim.drone.pos.y))
+	var up := Vector3(-e.facing.y, 0, e.facing.x).cross(dir).normalized()  # 탄퍼짐은 겨눈 선의 양옆으로
+	for i in int(w.get("pellets", 1)):
+		var a: float = deg_to_rad(float(w.spread_deg) * spread) * sim.rng.randf_range(-0.5, 0.5)
+		sim.flak.append({"pos": from, "dir": dir.rotated(up, a) if up != Vector3.ZERO else dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "map": Drone.band(sim)})
+	sim.events.append({"type": "shot", "from": e.pos, "dir": e.facing, "by": shooter})
+
+
+## 드론을 향한 총알을 이번 tick만큼 움직인다. 지나간 창의 유리는 깨진다
+static func update_flak(sim, dt: float) -> void:
+	var flying := []
+	for b in sim.flak:
+		var go: Vector3 = b.dir * minf(b.speed * dt, b.left)
+		var at := Vector2(b.pos.x, b.pos.z)
+		var flat := Vector2(go.x, go.z)
+		var free := 1.0
+		if flat.length() > 0.001:
+			free = Grid.ray(sim.sky[b.map].walls, Vector2i(sim.layout.size.x, sim.rows), at, flat.normalized(), flat.length()) / flat.length()
+		var row := Vector2(0, b.map * sim.rows)
+		if b.map < sim.sky.size() - 1:  # 맨 위 지도는 트인 하늘이라 창이 없다
+			Interact.break_glass(sim, at + row, at + row + flat * free, false)
+		if sim.drone.get("state") in ["fly", "home"]:
+			var d := Vector3(sim.drone.pos.x, sim.drone.alt, sim.drone.pos.y)
+			if Geometry3D.get_closest_point_to_segment(d, b.pos, b.pos + go * free).distance_to(d) <= Drone.HIT_R:
+				Drone.hurt(sim, Combat.hit(b.w, null, null, sim.rules, float(b.w.range) - b.left, false, float(sim.diff.enemy_damage)).damage)
+				continue
+		b.pos += go
+		b.left -= go.length()
+		if free >= 1.0 and b.left > 0.01:
+			flying.append(b)
+	sim.flak = flying
 
 
 ## 총알을 이번 tick만큼 움직인다. 지나는 구간에서 처음 닿는 대상(또는 벽)에 맞고 사라진다.
