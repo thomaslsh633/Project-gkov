@@ -20,16 +20,16 @@ static func next(sim) -> String:
 	return ""
 
 
-## 투척물 id가 떨어질 자리: 바라보는 쪽으로 정해진 거리, 벽 앞에서 멈춘다. {pos, dist, radius}
-static func spot(sim, id: String) -> Dictionary:
-	var far := float(sim.rules.player.throw_range)
+## 투척물 id가 떨어질 자리: 바라보는 쪽으로 throw_range 안의 거리(reach 0 가까이 ~ 1 멀리), 벽 앞에서 멈춘다. {pos, dist, radius}
+static func spot(sim, id: String, reach := 1.0) -> Dictionary:
+	var far := lerpf(sim.rules.player.throw_range[0], sim.rules.player.throw_range[1], reach)
 	var d := Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, sim.player.facing, far)
 	d = far if d >= far else maxf(0.0, d - 0.3)
 	return {"pos": sim.player.pos + sim.player.facing * d, "dist": d, "radius": float(sim.db.items[id]["throw"].radius)}
 
 
-static func launch(sim, id: String) -> void:
-	var s := spot(sim, id)
+static func launch(sim, id: String, reach := 1.0) -> void:
+	var s := spot(sim, id, reach)
 	Supplies.remove_carried(sim, id, 1)
 	sim.player.search = -1
 	toss(sim, id, sim.player.pos, s.pos)
@@ -44,19 +44,19 @@ static func toss(sim, id: String, from: Vector2, at: Vector2, warned := -1.0) ->
 	sim.events.append({"type": "throw"})
 
 
-## 곧 터질 파편 수류탄들 {pos: 떨어질 자리, radius, k: 0 방금 ~ 1 터짐, foe: 적의 것}. 적이 던지려고 겨눈 자리도 든다
+## 곧 터질 파편 수류탄들 {pos: 떨어질 자리, at: 지금 있는 자리, radius, k: 0 방금 ~ 1 터짐, foe: 적의 것}. 적이 던지려고 겨눈 자리도 든다
 static func _blasts(sim) -> Array:
 	var out := []
 	for g in sim.throws:
 		var d: Dictionary = sim.db.items[g.id]["throw"]
 		if d.kind == "frag":
 			var lead := maxf(0.0, g.warned)
-			out.append({"pos": g.pos + g.dir * g.left, "radius": float(d.radius), "k": (lead + float(d.fuse_sec) - g.t) / (lead + float(d.fuse_sec)), "foe": g.warned >= 0.0})
+			out.append({"pos": g.pos + g.dir * g.left, "radius": float(d.radius), "k": (lead + float(d.fuse_sec) - g.t) / (lead + float(d.fuse_sec)), "foe": g.warned >= 0.0, "at": g.pos})
 	for e in sim.enemies:
 		if e.act == "lob" and e.hp > 0.0:
 			var d: Dictionary = sim.db.items[sim.db.enemies[e.id].grenade]["throw"]
 			var lead := float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction)
-			out.append({"pos": e.spot[0], "radius": float(d.radius), "k": (lead - e.act_t) / (lead + float(d.fuse_sec)), "foe": true})
+			out.append({"pos": e.spot[0], "radius": float(d.radius), "k": (lead - e.act_t) / (lead + float(d.fuse_sec)), "foe": true, "at": e.pos})
 	return out
 
 
@@ -77,6 +77,9 @@ static func update(sim, dt: float) -> void:
 		var d: Dictionary = sim.db.items[g.id]["throw"]
 		match d.kind:
 			"frag":
+				if g.warned >= 0.0:  # 적이 던진 것
+					d = d.duplicate()
+					d.damage *= float(sim.rules.enemy_ai.frag_damage_mult)
 				explode(sim, g.pos, d)
 			"smoke":
 				sim.smokes.append({"pos": g.pos, "r": float(d.radius), "left": float(d.sec)})
@@ -91,23 +94,30 @@ static func update(sim, dt: float) -> void:
 	sim.blasts = _blasts(sim)
 
 
-## at에서 steps걸음 안에 폭발을 피할 수 있는지: 범위 밖이나 벽 뒤로 걸어 나갈 칸이 있다 (닫힌 문은 지나지 않는다)
-static func escapable(sim, at: Vector2, radius: float, steps: int) -> bool:
-	var seen: Array[Vector2i] = [Grid.cell_of(at)]
-	var from := 0
+## from에서 at의 폭발을 피해 steps걸음 안에 갈 수 있는 가장 가까운 칸(범위 밖이나 벽 뒤)까지의 길. 없으면 [] (닫힌 문은 지나지 않는다)
+static func way_out(sim, from: Vector2, at: Vector2, radius: float, steps: int) -> Array:
+	var seen: Array[Vector2i] = [Grid.cell_of(from)]
+	var back := [-1]  # seen[i]에 오기 전의 칸
+	var first := 0
 	for s in steps:
 		var till := seen.size()
-		for i in range(from, till):
+		for i in range(first, till):
 			for dir in Cover.SIDES:
 				var c := Grid.walk(sim.layout.walls, sim.layout.size, sim.rows, seen[i], dir)
 				if c in seen:
 					continue
-				var p: Vector2 = sim.center(c)
-				if p.distance_to(at) > radius + 0.5 or EDGES.all(func(o): return not Grid.line_of_sight(sim.layout.walls, sim.layout.size, at, p + o, 0.0)):
-					return true
 				seen.append(c)
-		from = till
-	return false
+				back.append(i)
+				var p: Vector2 = sim.center(c)
+				if p.distance_to(at) > radius + 0.5 or EDGES.all(func(o): return not Cover.open(sim, at, p + o)):
+					var way := []
+					var k := seen.size() - 1
+					while k > 0:
+						way.push_front(sim.center(seen[k]))
+						k = back[k]
+					return way
+		first = till
+	return []
 
 
 ## 폭발: 가까울수록 아프고 벽과 엄폐물 뒤는 안전하다. 던진 나도 다친다. 살아남은 적은 폭발한 자리로 달려온다

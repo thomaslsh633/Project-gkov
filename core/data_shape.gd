@@ -45,7 +45,7 @@ const SHAPE := {
 	"enemies": {"*": {
 		"id": "text", "name": "text", "hp": "num>0", "xp?": "num>=0", "move_speed": "num>=0", "behavior": "text",
 		"weapon": "text", "armor?": "text", "helmet?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
-		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"], "hit?": ["text"], "shot?": ["text"], "down?": ["text"], "cover?": ["text"], "nowhere?": ["text"], "told?": ["text"], "flank?": ["text"], "flee?": ["text"], "pin?": ["text"], "frag?": ["text"]},
+		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"], "hit?": ["text"], "shot?": ["text"], "down?": ["text"], "cover?": ["text"], "nowhere?": ["text"], "told?": ["text"], "flank?": ["text"], "flee?": ["text"], "pin?": ["text"], "frag?": ["text"], "dodge?": ["text"]},
 		"turn_deg?": "num>0",  # 몸을 돌리는 빠르기(초당 도). 없으면 rules.enemy_ai의 값
 		"flanks?": "flag",  # 무리에서 옆으로 도는 역할을 맡는지
 		"flees?": "flag",  # 무리가 모두 쓰러지고 혼자 남으면 달아나는지
@@ -104,7 +104,7 @@ const SHAPE := {
 			"hp": "num>0", "stamina": "num>0", "stamina_regen": "num>=0", "radius": "num>0",
 			"move_speed": "num>0", "walk_mult": "num>0", "heal_move_mult": "num>=0", "step_noise_range": "num>=0",
 			"sprint_mult": "num>0", "sprint_stamina": "num>=0", "sprint_recover": "num>=0", "sprint_noise_range": "num>=0",
-			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "num>0", "throw_speed": "num>0"},
+			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "range>0", "throw_speed": "num>0"},
 		"controls": {
 			"move_dead": "num>=0", "walk_zone": "num>0", "sprint_zone": "num>0", "aim_dead": "num>0",
 			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0",
@@ -122,7 +122,8 @@ const SHAPE := {
 			"turn_sec": "num>0", "relay_sec": "num>=0", "flank_sec": "num>0", "flank_near": "num>=0", "flank_steps": "int>0",  # 쏘는 순번, 동료에게 전해지기까지, 옆으로 돌기까지
 			"accel_sec": "num>0", "gaze_sec": "range",
 			"push_keep": "num>0", "push_mult": "num>0", "pin_sec": "num>=0", "pin_gap": "num>=0", "frag_range": "range>0", "frag_warn_sec": "num>=0",
-			"near_miss": "num>=0"},  # 내 총알이 이 안에 박히면 바로 알아챈다
+			"near_miss": "num>=0",  # 내 총알이 이 안에 박히면 바로 알아챈다
+			"alert_sight": "num>0", "frag_react_sec": "num>=0", "frag_damage_mult": "num>0"},  # 교전 중 시야 거리의 배율, 내 수류탄을 보고 뛰기까지, 적이 던진 수류탄의 피해 배율
 		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
 		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
 	},

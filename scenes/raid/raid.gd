@@ -290,7 +290,7 @@ func _process(dt: float) -> void:
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
 	var held: String = hud.controls.throwing()
-	var spot := Throwables.spot(sim, held) if held != "" else {}
+	var spot := Throwables.spot(sim, held, hud.controls.reach()) if held != "" else {}
 	_throw_mark.visible = not spot.is_empty()
 	if not spot.is_empty():
 		_throw_mark.position = _at(spot.pos, 0.04)
@@ -343,6 +343,7 @@ func _process(dt: float) -> void:
 	var away := PackedVector2Array()
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
+		e.shown = _fx.in_view.call(_at(e.pos, AIM_HEIGHT))  # 화면 밖의 적은 멀리서 쏘지 못한다
 		if e.hp > 0.0 and e.state == "attack" and e.act != "flee" and not e.aerial and not _flying:
 			var p := _screen(e.pos)
 			if not view.has_point(p):

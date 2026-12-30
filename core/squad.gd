@@ -113,7 +113,7 @@ static func _lob(sim, s: Dictionary, team: Array) -> void:
 		var frag: Dictionary = sim.db.items[sim.db.enemies[e.id].grenade]["throw"]
 		var steps := int((float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction) + float(frag.fuse_sec) - REACT) * float(sim.rules.player.move_speed))
 		if sim.enemies.any(func(o): return o.hp > 0.0 and o.pos.distance_to(s.known) < float(frag.radius) + EnemyAI.CLEAR) \
-				or not Throwables.escapable(sim, s.known, float(frag.radius), steps):
+				or Throwables.way_out(sim, s.known, s.known, float(frag.radius), steps).is_empty():
 			return
 		s.still = 0.0
 		EnemyAI.lob(sim, e, s.known)

@@ -100,6 +100,11 @@ func throwing() -> String:
 	return ""
 
 
+## 투척물이 날아갈 거리 (0 가까이 ~ 1 멀리): 버튼에서 멀리 끌수록 멀다. 끌지 않으면 가장 멀리
+func reach() -> float:
+	return clampf(inverse_lerp(THROW_AIM, 1.0, _throw_aim.length()), 0.0, 1.0) if _throw_aim.length() > THROW_AIM else 1.0
+
+
 ## 화면의 p를 누르면 쓰는 것: 패드 이름 | "gear" | "stick" | "aim" | ""
 func target_at(p: Vector2) -> String:
 	for name in pads:
@@ -160,6 +165,7 @@ func read() -> Dictionary:
 		"reload": pads.reload.take_edge() or _key_edge(KEY_R),
 		"heal": pads.heal.take_edge() or _key_edge(KEY_H),
 		"throw": lob or _key_edge(KEY_G),
+		"reach": reach() if aiming_throw else 1.0,
 		"roll": pads.roll.take_edge() or _key_edge(KEY_SHIFT),
 		"cancel": pads.cancel.take_edge() or _key_edge(KEY_X),
 		"quick": quick,

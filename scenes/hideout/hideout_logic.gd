@@ -324,7 +324,7 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		lines.append({"frag": "범위 %.1fm · 피해 최대 %d · %.1f초 뒤 폭발" % [float(t.radius), int(t.get("damage", 0)), float(t.fuse_sec)],
 			"smoke": "범위 %.1fm · %d초 동안 시야를 가림" % [float(t.radius), int(t.get("sec", 0))],
 			"lure": "%d초 동안 소리로 적을 끌어들임" % int(t.get("sec", 0))}[t.kind])
-		lines.append("거리 %dm" % int(db.rules.player.throw_range))
+		lines.append("거리 %d~%dm" % db.rules.player.throw_range)
 	if d.category == "key":
 		for id in db.maps:
 			if db.maps[id].get("vault", {}).get("key") == stack.id:

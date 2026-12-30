@@ -66,7 +66,7 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 		_use_weapon(sim, dt, input, w.weapon, firing, semi)
 	var lob: String = quick if quick != "" and sim.db.items[quick].has("throw") else Throwables.next(sim) if input.get("throw", false) else ""
 	if lob != "" and p.heal_left <= 0.0:
-		Throwables.launch(sim, lob)
+		Throwables.launch(sim, lob, input.get("reach", 1.0))
 	_interact(sim, dt, input, firing)
 
 

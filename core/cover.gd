@@ -14,6 +14,11 @@ static func hits(sim, a: Vector2, b: Vector2) -> bool:
 	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
 
 
+## a에서 난 폭발이 b에 닿는지 (낮은 엄폐물도 막는다)
+static func open(sim, a: Vector2, b: Vector2) -> bool:
+	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, 0.0)
+
+
 ## 서로 맞힐 수 있는지. 적은 이런 자리에서만 쏜다: 나만 못 맞히는 자리에서 쏘면 불공평하다
 static func duel(sim, a: Vector2, b: Vector2) -> bool:
 	return hits(sim, a, b) and hits(sim, b, a)

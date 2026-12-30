@@ -1,7 +1,7 @@
 extends SceneTree
 ## 적 AI 측정: 봇이 폐공장을 돌아다니며 싸운다. 적의 수치나 AI를 바꾼 뒤 전과 후를 비교할 때 쓴다 (docs/ai-plan.md 7장의 표).
 ## 봇은 죽지도 물러서지도 않으므로 절대값이 아니라 차이로 본다.
-##   GUN=rifle_r5 SEC=40 godot --headless --path . --script res://tools/ai_bench.gd     (SEC: 걸리는 시간)
+##   GUN=rifle_r5 SEC=40 REACH=28 godot --headless --path . --script res://tools/ai_bench.gd     (SEC: 걸리는 시간)
 
 const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
@@ -11,9 +11,11 @@ const Grid = preload("res://core/grid.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 
 const DT := 1.0 / 30.0
+const SCREEN := [20, 15, 13, 14, 20, 20, 26, 19, 16, 18, 26, 21]  # 지도의 0°, 30°, …에서 조준할 때 화면에 보이는 거리(m). shortcut: 16:9 화면에서 잰 값, 카메라를 바꾸면 다시 잰다
 const QUIET := 6.0  # 이만큼(초) 아무도 나를 못 보면 교전이 끝난 것으로 센다
 
 var db: Dictionary
+var reach := float(OS.get_environment("REACH")) if OS.has_environment("REACH") else 18.0  # 봇이 쏘기 시작하는 거리. 28이면 내 시야 끝
 
 
 func _initialize() -> void:
@@ -23,6 +25,8 @@ func _initialize() -> void:
 	var lived := {}      # 적 종류 -> 나를 본 뒤 버틴 시간들
 	var hurt := []       # 교전마다 받은 피해
 	var crowd := []      # 교전마다 나를 본 적의 수
+	var died := {}       # 쓰러진 거리 [가까움, 중간, 멂] -> [모두, 나를 한 번도 못 쏘고 쓰러짐]
+	var fired_at := []   # 나를 쏜 거리
 	var at_once := {}    # 동시에 나를 보는 적의 수 -> tick 수
 	var first := {"모두": 0, "못 본 적": 0, "못 본 적이 맞힘": 0}
 	var unfair := 0
@@ -58,6 +62,8 @@ func _initialize() -> void:
 			sim.time_left = 500.0
 			var foe = _target(sim)
 			react = react + DT if foe != null else 0.0
+			for e in sim.enemies:
+				e.shown = _shown(sim, e)
 			var was: Array = sim.enemies.map(func(e): return [e.hp, e.seen, e.get("act", "")])
 			var before: Array = sim.bullets.duplicate()
 			var t := Time.get_ticks_usec()
@@ -66,6 +72,10 @@ func _initialize() -> void:
 			var seeing := 0
 			for k in sim.enemies.size():
 				var e: Dictionary = sim.enemies[k]
+				if e.hp <= 0.0 and was[k][0] > 0.0:
+					var band: String = ["10m 안", "10~18m", "18m 밖"][int(e.pos.distance_to(sim.player.pos) > 10.0) + int(e.pos.distance_to(sim.player.pos) > 18.0)]
+					died.get_or_add(band, [0, 0])[0] += 1
+					died[band][1] += int(not fired.has(k))
 				if e.hp <= 0.0:
 					if was[k][0] > 0.0 and not began.has(k):
 						unaware += 1
@@ -95,6 +105,8 @@ func _initialize() -> void:
 			var near := func(at: Vector2) -> bool: return booms.any(func(b): return b.at.distance_to(at) <= b.radius)
 			for ev in sim.events:
 				if ev.type == "shot" and ev.by >= 0:
+					if sim.enemies[ev.by].get("act") != "pin":
+						fired_at.append(sim.enemies[ev.by].pos.distance_to(sim.player.pos))
 					if sim.enemies[ev.by].get("act") != "pin" and not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
 						unfair += 1
 					if not fired.has(ev.by):
@@ -141,6 +153,7 @@ func _initialize() -> void:
 	print("%s, 레이드 %d번" % [gun, raids])
 	print("  나를 본 뒤 버틴 시간: 모두 %s초 (%d명) %s | 나를 알아보기 전에 죽음 %d%%" % [_mid(all), all.size(), lived.keys().map(func(id): return "%s %s" % [id, _mid(lived[id])]), 100 * unaware / maxi(1, unaware + all.size())])
 	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 교전당 적 %s명, 큰 10%%의 경계 %s명 | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), _mid(crowd), _mid(crowd, 0.9), 100 * pair / maxi(1, busy)])
+	print("  반격도 못 하고 쓰러짐: %s | 나를 쏜 거리 중앙 %sm, 먼 10%%의 경계 %sm" % [", ".join(["10m 안", "10~18m", "18m 밖"].filter(func(b): return died.has(b)).map(func(b): return "%s %d%% (%d명)" % [b, 100 * died[b][1] / died[b][0], died[b][0]])), _mid(fired_at), _mid(fired_at, 0.9)])
 	print("  적마다 첫 발 %s | 나는 못 맞히는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, unfair, 100.0 * overlap / maxi(1, alert)])
 	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
 	print("  %s, 수류탄 피해 %d" % [acts, blast])
@@ -162,11 +175,16 @@ func _hits(sim, a: Vector2, b: Vector2) -> bool:
 	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
 
 
+func _shown(sim, e: Dictionary) -> bool:
+	var to: Vector2 = e.pos - sim.player.pos
+	return to.length() < SCREEN[posmod(roundi(rad_to_deg(to.angle()) / 30.0), 12)]
+
+
 func _target(sim):
 	var best = null
 	for e in sim.enemies:
 		var d: float = e.pos.distance_to(sim.player.pos)
-		if e.hp > 0.0 and e.seen and d < 18.0 and _hits(sim, sim.player.pos, e.pos) and (best == null or d < best.pos.distance_to(sim.player.pos)):
+		if e.hp > 0.0 and e.seen and d < reach and _shown(sim, e) and _hits(sim, sim.player.pos, e.pos) and (best == null or d < best.pos.distance_to(sim.player.pos)):
 			best = e
 	return best
 

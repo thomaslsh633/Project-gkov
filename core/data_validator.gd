@@ -74,6 +74,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			for k in THROW_KINDS.get(it["throw"].get("kind"), ["kind(%s 중 하나)" % [THROW_KINDS.keys()]]):
 				if not it["throw"].has(k):
 					e.append("items/%s: throw.%s 없음" % [id, k])
+			if float(db.rules.player.throw_range[1]) / float(db.rules.player.throw_speed) > float(it["throw"].fuse_sec):
+				e.append("items/%s: 가장 멀리(throw_range) 던져도 떨어진 뒤에 터져야 함" % id)
 		if it.category == "mod":
 			if not it.mod.get("slot") in MOD_SLOTS:
 				e.append("items/%s: mod.slot은 %s 중 하나" % [id, MOD_SLOTS])
