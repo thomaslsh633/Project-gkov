@@ -8,7 +8,7 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 
 const WALL_HEIGHT := 2.0     # 야외의 담
 const COVER_HEIGHT := 1.0    # 낮은 엄폐물·난간: 총구 높이보다 낮게
-const STORY := 2.4           # 건물 한 층의 높이
+const STORY := Grid.STORY
 const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
 const FADE_SEC := 0.25
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
@@ -114,8 +114,9 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 ## at: 플레이어의 평면 위치, story: 플레이어의 층 (-1 = 지하: 땅 위의 것은 모두 걷힌다)
 ## sight: 시야 거리(m). 이 안의 건물은 보이든 안 보이든 천장이 걷혀 구조가 드러난다. 안 보이는 곳은 시야 그림자가 덮는다
 ## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
+## aloft: 드론의 눈인지. 위층 높이에서도 바깥이 보이므로, 시야 거리 안에서 드론보다 높은 건물은 드론의 층까지 걷힌다 (낮은 건물은 지붕이 보인다)
 ## show: 벽에 가려지면 안 되는 것들. 이름 -> 발밑에서 1m 위의 위치와 구멍 반지름(w). shortcut: 앞에서부터 16개까지만, 한 화면에 더 많아지면 셰이더 배열을 늘린다
-func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1) -> void:
+func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1, aloft := false) -> void:
 	for i in _cars.size():
 		var l: Dictionary = _cars[i][0]
 		_cars[i][1].position.y = l.y * STORY
@@ -125,7 +126,7 @@ func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, 
 	_outdoor.visible = _ground_fade < 1.0
 	_outdoor.set_instance_shader_parameter("fade", _ground_fade)
 	for h in _houses:
-		h.open = story < 0 or h.rect.has_point(at) or (story == 0 and h.rect.grow(sight).has_point(at))  # 위층에서는 바깥이 보이지 않으니 옆 건물은 덮인 그대로
+		h.open = story < 0 or h.rect.has_point(at) or ((story == 0 or aloft) and h.rect.grow(sight).has_point(at))  # 위층에서는 바깥이 보이지 않으니 옆 건물은 덮인 그대로
 		for f in h.layers.size():
 			h.fades[f] = move_toward(h.fades[f], 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
 			h.layers[f].visible = h.fades[f] < 1.0

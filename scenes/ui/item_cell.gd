@@ -94,8 +94,8 @@ func setup(stack, db: Dictionary, selected: bool, hint := "", quick := []) -> vo
 		_corner("+%d" % stack.mods.size(), 12, Style.DIM, PRESET_BOTTOM_LEFT)  # 부착물 수
 	if stack.id in quick:
 		_corner("퀵%d" % (quick.find(stack.id) + 1), 12, Style.DIM, PRESET_BOTTOM_LEFT)
-	if stack.has("dur") and Inventory.max_durability(def) > 0.0:
-		var ratio := clampf(float(stack.dur) / Inventory.max_durability(def), 0.0, 1.0)
+	var ratio := Inventory.gauge(stack, def)
+	if ratio >= 0.0:
 		var bar := ColorRect.new()
 		bar.color = Style.POSITIVE if ratio > 0.3 else Style.NEGATIVE
 		bar.mouse_filter = MOUSE_FILTER_IGNORE

@@ -36,7 +36,8 @@ const SHAPE := {
 		"armor?": {"class": "int>0", "durability": "num>0", "speed_mult?": "num>0", "vision_mult?": "num>0"},  # 헬멧과 방어구
 		"bag?": {"slots": "int>0"},
 		"consumable?": {"heal": "num>=0", "use_sec": "num>0", "stop_bleed?": "flag", "numb_sec?": "num>0", "uses?": "int>0"},
-		"tool?": {"repair": "text", "amount": "num>0"},
+		"tool?": {"repair": "text", "amount": "num>0"},  # 수리 도구, 배터리 (loadout.gd의 use_kit)
+		"drone?": {"speed": "num>0", "climb_speed": "num>0", "climb_drain": "num>0", "alt_max": "num>0", "signal": "num>0", "battery_sec": "num>0", "vision": "num>0"},
 		"throw?": {"kind": "text", "fuse_sec": "num>0", "radius": "num>0", "damage?": "num>0", "penetration?": "num>=0", "bleed?": "num>=0", "sec?": "num>0"},
 	}},
 	"traders": {"*": {"id": "text", "name": "text", "restock_raids": "int>0", "stock": [STACK]}},
@@ -90,7 +91,7 @@ const SHAPE := {
 		"save_version": "int>0",
 		"start_credits": "int>=0", "starter_kit_credit_threshold": "int>=0", "starter_kit": [STACK],
 		"stash_slots": "int>0", "safe_pouch_slots": "int>=0", "quick_slots": "int>0", "base_carry_weight": "num>0", "overweight_speed_mult": "num>0",
-		"equipment_slots": {"primary": "text", "secondary": "text", "melee": "text", "helmet": "text", "armor": "text", "bag": "text"},
+		"equipment_slots": {"primary": "text", "secondary": "text", "melee": "text", "helmet": "text", "armor": "text", "bag": "text", "drone": "text"},
 		"mod_slots_by_rarity": ["int>=0", 6],
 		"sell_price_mult": "num>=0", "repair_price_mult": "num>=0",
 		"xp": {"extract": "num>=0", "levels": ["num>=0"]},

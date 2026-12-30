@@ -5,20 +5,33 @@ extends RefCounted
 const Grid = preload("res://core/grid.gd")
 const Lift = preload("res://core/lift.gd")
 const Gunplay = preload("res://core/gunplay.gd")
+const Drone = preload("res://core/drone.gd")
 
 const BESIDE := 0.0005   # 벽 끝의 양옆으로 쏘는 광선이 벌어지는 각도(라디안)
 const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알린다. 더 큰 소리는 바로 (연사가 파형으로 뒤덮이지 않게)
 
 
-## 가까운 원(near_radius) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
+## 지금 화면이 보는 눈: 드론을 조종하는 동안은 드론, 아니면 나. walls·size: 광선을 쏠 지도, half: 시야각의 절반(라디안),
+## near: 방향과 상관없이 보이는 거리, far: 시야 거리, corners: 그림자가 시작될 수 있는 점들, smokes: 시야를 가리는 연막
+static func eye(sim) -> Dictionary:
+	if Drone.piloting(sim):
+		return Drone.eye(sim)
+	return {"walls": sim.layout.walls, "size": sim.layout.size, "pos": sim.player.pos, "facing": sim.player.facing, "half": _vision_half(sim),
+		"near": float(sim.rules.vision.near_radius), "far": vision_range(sim), "corners": sim.corners[floori(sim.player.pos.y / sim.rows)], "smokes": sim.smokes}
+
+
+## 가까운 원(near) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
 static func can_see(sim, pos: Vector2) -> bool:
-	var to: Vector2 = pos - sim.player.pos
+	if Drone.piloting(sim):
+		if not Drone.uncovered(sim, pos):
+			return false
+		pos = sim.flat(pos)
+	var e := eye(sim)
+	var to: Vector2 = pos - e.pos
 	var d: float = to.length()
-	if d > vision_range(sim):
+	if d > e.far or (d > e.near and absf(e.facing.angle_to(to)) > e.half):
 		return false
-	if d > float(sim.rules.vision.near_radius) and absf(sim.player.facing.angle_to(to)) > _vision_half(sim):
-		return false
-	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, pos) and not smoke_between(sim, sim.player.pos, pos)
+	return Grid.line_of_sight(e.walls, e.size, e.pos, pos) and not _smoky(sim, e.smokes, e.pos, pos)
 
 
 ## 시야 거리. 밤·안개에는 짧고, 어두울 때 손전등이 달린 총을 들면 다시 길어진다
@@ -43,8 +56,12 @@ static func hide_mult(sim) -> float:
 
 ## a와 b 사이를 연막이 가리는지
 static func smoke_between(sim, a: Vector2, b: Vector2) -> bool:
-	return not sim.smokes.is_empty() and a.distance_to(b) > float(sim.rules.vision.smoke_near) \
-			and sim.smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
+	return _smoky(sim, sim.smokes, a, b)
+
+
+static func _smoky(sim, smokes: Array, a: Vector2, b: Vector2) -> bool:
+	return not smokes.is_empty() and a.distance_to(b) > float(sim.rules.vision.smoke_near) \
+			and smokes.any(func(s): return Geometry2D.get_closest_point_to_segment(s.pos, a, b).distance_to(s.pos) < s.r)
 
 
 ## 적이 낸 소리가 나에게 들렸으면 사건으로 알린다. 보이는 적은 뺀다. 벽과 층은 소리를 막지 않고(땅은 막는다), 비가 오면 서로 덜 들린다. 움직이는 엘리베이터 안에서는 밖의 소리가 안 들린다
@@ -64,27 +81,28 @@ static func _vision_half(sim) -> float:
 	return deg_to_rad(float(sim.rules.vision.deg) * mult) / 2.0
 
 
-## 보이는 영역의 경계: 플레이어에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
+## 보이는 영역의 경계: 눈(eye)에서 한 바퀴 광선을 쏴 벽이나 시야 끝에 닿는 점들(각도 순).
 ## 그림자의 끝이 되는 방향(벽 끝, 연막 가장자리, 시야각 경계)은 양옆으로 하나씩 정확히 쏜다: 고른 간격으로만 쏘면 움직일 때 그림자 끝이 한 칸씩 튄다.
 ## 나머지는 둥근 시야 끝을 그리는 것이라 월드 기준 고정 각도로 성기게 쏜다.
 static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
-	var walls: PackedByteArray = sim.layout.walls  # 매 프레임 수백 번 쓰니 한 번만 꺼낸다
-	var size: Vector2i = sim.layout.size
-	var at: Vector2 = sim.player.pos
-	var near := float(sim.rules.vision.near_radius)
-	var far := vision_range(sim)
-	var half := _vision_half(sim)
-	var base: float = sim.player.facing.angle()
+	var e := eye(sim)
+	var walls: PackedByteArray = e.walls  # 매 프레임 수백 번 쓰니 한 번만 꺼낸다
+	var size: Vector2i = e.size
+	var at: Vector2 = e.pos
+	var near: float = e.near
+	var far: float = e.far
+	var half: float = e.half
+	var base: float = e.facing.angle()
 	var angles := []
 	for i in rays:
 		angles.append(-PI + TAU * i / rays)
 	var ends := [base - half, base + half]
-	for p in sim.corners[floori(at.y / sim.rows)]:
+	for p in e.corners:
 		var to: Vector2 = p - at
 		var d := to.length_squared()
 		if d < far * far and (d < near * near or absf(angle_difference(base, to.angle())) <= half):
 			ends.append(to.angle())
-	for s in sim.smokes:
+	for s in e.smokes:
 		var to: Vector2 = s.pos - at
 		if to.length() > s.r:
 			ends.append_array([to.angle() - asin(s.r / to.length()), to.angle() + asin(s.r / to.length())])
@@ -95,7 +113,7 @@ static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 	for a in angles:
 		var d := Vector2.from_angle(a)
 		var reach := far if absf(angle_difference(base, a)) <= half else near
-		for s in sim.smokes:
+		for s in e.smokes:
 			var t := 0.0 if at.distance_to(s.pos) < s.r else Grid.ray_circle(at, d, s.pos, s.r)
 			if t >= 0.0:
 				reach = minf(reach, maxf(t, float(sim.rules.vision.smoke_near)))

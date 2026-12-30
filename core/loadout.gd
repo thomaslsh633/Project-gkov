@@ -212,14 +212,24 @@ static func speed_mult(profile: Dictionary, db: Dictionary) -> float:
 	return mult
 
 
-## 수리 키트가 이 장비에 쓸모 있는지: 종류(weapon·armor 블록)가 맞고 닳아 있어야 한다
-static func kit_fits(db: Dictionary, gear, kit_id: String) -> bool:
+## 수리 키트나 배터리(kit_id)가 이 장비의 무엇을 어디까지 채우는지: [스택의 항목, 최댓값]. 종류가 다르면 []
+static func _refill(db: Dictionary, gear, kit_id: String) -> Array:
 	var tool = db.items[kit_id].get("tool")
-	return tool != null and gear != null and gear.has("dur") and db.items[gear.id].has(tool.repair) \
-			and float(gear.dur) < Inventory.max_durability(db.items[gear.id])
+	if tool == null or gear == null:
+		return []
+	var def: Dictionary = db.items[gear.id]
+	if tool.repair == "battery":
+		return ["charge", float(def.drone.battery_sec)] if def.has("drone") else []
+	return ["dur", Inventory.max_durability(def)] if def.has(tool.repair) and gear.has("dur") else []
 
 
-## 컨테이너의 수리 키트 하나로 장착한 장비(slot)를 고친다
+## 수리 키트나 배터리가 이 장비에 쓸모 있는지: 종류가 맞고 닳아 있어야 한다
+static func kit_fits(db: Dictionary, gear, kit_id: String) -> bool:
+	var fill := _refill(db, gear, kit_id)
+	return not fill.is_empty() and float(gear[fill[0]]) < fill[1]
+
+
+## 컨테이너의 수리 키트나 배터리 하나를 장착한 장비(slot)에 쓴다
 static func use_kit(profile: Dictionary, db: Dictionary, from: String, index: int, slot: String) -> Dictionary:
 	if not _has(profile, from) or index < 0 or index >= profile[from].size():
 		return _fail(profile, "잘못된 칸")
@@ -227,7 +237,8 @@ static func use_kit(profile: Dictionary, db: Dictionary, from: String, index: in
 		return _fail(profile, "고칠 곳이 없는 장비")
 	var p := profile.duplicate(true)
 	var gear: Dictionary = p.equipment[slot]
-	gear.dur = minf(Inventory.max_durability(db.items[gear.id]), float(gear.dur) + float(db.items[p[from][index].id].tool.amount))
+	var fill := _refill(db, gear, p[from][index].id)
+	gear[fill[0]] = minf(fill[1], float(gear[fill[0]]) + float(db.items[p[from][index].id].tool.amount))
 	p[from][index].qty = int(p[from][index].qty) - 1
 	if p[from][index].qty == 0:
 		p[from].remove_at(index)

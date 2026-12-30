@@ -71,17 +71,18 @@ static func drop(sim, from: String, index: int) -> Dictionary:
 		return {"ok": false, "reason": "버릴 수 없음"}
 	var stack: Dictionary = sim.loadout[from][index]
 	sim.loadout[from].remove_at(index)
-	_put_down(sim, stack)
+	put_down(sim, stack, sim.player.pos)
 	return {"ok": true}
 
 
-static func _put_down(sim, stack: Dictionary) -> void:
+## 그 자리의 더미에 내려놓는다. 없으면 새로 만든다
+static func put_down(sim, stack: Dictionary, at: Vector2) -> void:
 	var pile := -1
 	for i in sim.crates.size():
-		if sim.crates[i].get("pile", false) and sim.crates[i].pos.distance_to(sim.player.pos) < 0.6:
+		if sim.crates[i].get("pile", false) and sim.crates[i].pos.distance_to(at) < 0.6:
 			pile = i
 	if pile < 0:
-		sim.crates.append({"pos": sim.player.pos, "table": "", "items": [], "search_sec": 0.0, "body": false, "pile": true})
+		sim.crates.append({"pos": at, "table": "", "items": [], "search_sec": 0.0, "body": false, "pile": true})
 		pile = sim.crates.size() - 1
 	sim.crates[pile].items.append(stack)
 	sim.events.append({"type": "dropped", "index": pile})
@@ -108,7 +109,7 @@ static func gear(sim, method: String, args: Array) -> Dictionary:
 		sim.crates[sim.opened].items = sim.loadout.loot
 	else:
 		for stack in sim.loadout.loot:
-			_put_down(sim, stack)
+			put_down(sim, stack, sim.player.pos)
 	sim.loadout.erase("loot")
 	if not method in ["equip", "unequip", "attach", "detach"]:
 		return r
@@ -148,13 +149,16 @@ static func fit_gun(sim, slot: String) -> void:
 
 ## 탄창의 탄을 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 발밑에 내려놓는다 (레이드가 끝났으면 버려진다)
 static func return_rounds(sim, id: String, n: int) -> void:
-	if n <= 0 or id == "":
-		return
-	var stack := Inventory.new_stack(sim.db.items, id, n)
+	if n > 0 and id != "":
+		stow(sim, Inventory.new_stack(sim.db.items, id, n))
+
+
+## 배낭(없으면 주머니)에 넣는다. 자리가 없으면 발밑에 내려놓는다
+static func stow(sim, stack: Dictionary) -> void:
 	for c in ["backpack", "pouch"]:
 		var added := Inventory.add(sim.loadout[c], Loadout.capacity(sim.loadout, sim.db, c), sim.db.items, stack)
 		if added.ok:
 			sim.loadout[c] = added.stacks
 			return
 	if sim.outcome == "":
-		_put_down(sim, stack)
+		put_down(sim, stack, sim.player.pos)

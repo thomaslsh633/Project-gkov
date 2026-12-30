@@ -103,23 +103,25 @@ func show_bag(loadout: Dictionary, loot, note := "") -> void:
 	head.add_child(shut)
 	var eq := _cell_grid(bag, COLS)
 	for slot in HideoutLogic.SLOT_NAMES:
-		if slot != "bag":
+		if not slot in ["bag", "drone"]:
 			_cell(eq, {"src": "slot", "slot": slot}, HideoutLogic.SLOT_NAMES[slot])
-	# 배낭 칸 옆에 안전 주머니: 줄을 따로 두면 화면 높이를 넘는다
+	# 배낭·드론 칸 옆에 안전 주머니: 줄을 따로 두면 화면 높이를 넘는다
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	bag.add_child(row)
-	var bag_cell := _cell(row, {"src": "slot", "slot": "bag"}, HideoutLogic.SLOT_NAMES.bag)
-	bag_cell.size_flags_vertical = Control.SIZE_SHRINK_END
+	for slot in ["bag", "drone"]:
+		_cell(row, {"src": "slot", "slot": slot}, HideoutLogic.SLOT_NAMES[slot]).size_flags_vertical = Control.SIZE_SHRINK_END
 	var pouch := VBoxContainer.new()
 	pouch.add_theme_constant_override("separation", 0)
 	row.add_child(pouch)
 	var pouch_cap := Loadout.capacity(loadout, db, "pouch")
 	pouch.add_child(Style.label("안전 주머니  %d/%d" % [loadout.pouch.size(), pouch_cap], 14, Style.DIM))
-	_grid(pouch, loadout.pouch.size(), pouch_cap, "pouch", COLS - 1)
+	_grid(pouch, loadout.pouch.size(), pouch_cap, "pouch", COLS - 2)
 	var cap := Loadout.capacity(loadout, db, "backpack")
 	bag.add_child(Style.label("배낭  %d/%d" % [loadout.backpack.size(), cap], 14, Style.DIM))
 	_grid(bag, loadout.backpack.size(), cap, "backpack", COLS)
+	var whole: PanelContainer = bag.get_parent()  # 배낭과 주머니를 끝까지 늘려 화면보다 길어지면 그만큼만 줄인다
+	whole.scale = Vector2.ONE * minf(1.0, (view.y - m.top - m.bottom) / whole.get_combined_minimum_size().y)
 
 	var free_end: float = view.x - m.right
 	if loot != null:

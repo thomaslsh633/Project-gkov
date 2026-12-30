@@ -118,8 +118,9 @@ static func _clean_stacks(raw, db: Dictionary, warnings: PackedStringArray, loos
 			warnings.append("알 수 없는 아이템 제거: %s" % str(s))
 			continue
 		var stack := Inventory.new_stack(db.items, str(s.id), clampi(int(s.get("qty", 1)), 1, int(db.items[s.id].max_stack)))
-		if stack.has("dur"):
-			stack.dur = clampf(float(s.get("dur", stack.dur)), 0.0, stack.dur)
+		for left in ["dur", "charge"]:
+			if stack.has(left):
+				stack[left] = clampf(float(s.get(left, stack[left])), 0.0, stack[left])
 		var mods = s.get("mods")
 		if typeof(mods) == TYPE_DICTIONARY:
 			var kept := {}

@@ -7,13 +7,15 @@ const BaseLayout = preload("res://core/base_layout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Quests = preload("res://core/quests.gd")
-const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot"]
+const Drone = preload("res://core/drone.gd")
+const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot", "drone"]
+const TOOL_USES := ["weapon", "armor", "battery"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
 const MAX_LEVEL := 6  # 아이템 레벨(rarity)과 방어 등급(armor.class)의 최고
 const QUICK_SLOTS := 3  # 화면의 조작키 수와 같아야 한다 (touch_controls.gd의 quick1~3)
 const MOD_SLOTS := ["scope", "muzzle", "grip", "stock", "tactical", "mag"]
 ## 카테고리마다 반드시 있어야 하는 묶음 (상속 대신 조합)
-const BLOCKS := {"weapon": "weapon", "helmet": "armor", "armor": "armor", "bag": "bag", "consumable": "consumable", "ammo": "ammo", "mod": "mod", "tool": "tool", "throw": "throw"}
+const BLOCKS := {"weapon": "weapon", "helmet": "armor", "armor": "armor", "bag": "bag", "consumable": "consumable", "ammo": "ammo", "mod": "mod", "tool": "tool", "throw": "throw", "drone": "drone"}
 ## 총기만 / 근접 무기만 있어야 하는 weapon 필드
 const GUN_KEYS := ["mag_size", "reload_sec", "spread_deg", "ammo", "bullet_speed", "durability", "mod_slots", "crit_mult"]
 const MELEE_KEYS := ["arc_deg"]
@@ -62,8 +64,12 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				continue
 			if (not it.category in ["consumable", "ammo", "tool", "throw"] or it[block].has("uses")) and int(it.max_stack) != 1:
 				e.append("items/%s: 장착 아이템과 여러 번 쓰는 약은 max_stack 1" % id)
-		if it.category == "tool" and not it.tool.get("repair") in ["weapon", "armor"]:
-			e.append("items/%s: tool.repair는 weapon 또는 armor" % id)
+		if it.has("tool") and not it.tool.get("repair") in TOOL_USES:
+			e.append("items/%s: tool.repair는 %s 중 하나" % [id, TOOL_USES])
+		if it.has("drone"):
+			for m in db.maps.values():
+				if it.drone.alt_max < Drone.over_roof(int(m.large.floors)):
+					e.append("items/%s: drone.alt_max는 %s의 가장 높은 지붕을 넘어야 함 (%.2f 이상)" % [id, m.id, Drone.over_roof(int(m.large.floors))])
 		if it.category == "throw":
 			for k in THROW_KINDS.get(it["throw"].get("kind"), ["kind(%s 중 하나)" % [THROW_KINDS.keys()]]):
 				if not it["throw"].has(k):

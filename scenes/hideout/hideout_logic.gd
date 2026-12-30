@@ -13,9 +13,9 @@ const Progress = preload("res://core/progress.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
-	"bag": "배낭", "consumable": "의약품", "tool": "수리 도구", "throw": "투척물", "key": "열쇠", "loot": "전리품",
+	"bag": "배낭", "consumable": "의약품", "tool": "수리 도구", "throw": "투척물", "key": "열쇠", "loot": "전리품", "drone": "드론",
 }
-const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭"}
+const SLOT_NAMES := {"primary": "주무기", "secondary": "보조무기", "melee": "근접", "helmet": "헬멧", "armor": "방어구", "bag": "배낭", "drone": "드론"}
 const MOD_SLOT_NAMES := {"scope": "조준경", "muzzle": "총구", "grip": "손잡이", "stock": "개머리판", "tactical": "전술", "mag": "탄창"}
 const CLASS_NAMES := {"pistol": "권총", "smg": "기관단총", "rifle": "소총", "dmr": "지정사수 소총", "shotgun": "산탄총", "melee": "근접"}
 const TRIGGER_NAMES := {"auto": "연사", "semi": "단발", "burst": "점사"}
@@ -27,7 +27,7 @@ const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안
 const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로", "loot": "상자로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
-	["전체", []], ["무기", ["weapon", "mod"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag"]],
+	["전체", []], ["무기", ["weapon", "mod"]], ["탄약", ["ammo"]], ["장비", ["helmet", "armor", "bag", "drone"]],
 	["소모품", ["consumable", "tool", "throw"]], ["전리품", ["loot", "key"]],
 ]
 
@@ -102,7 +102,8 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 		if Loadout.fits(db, slot, stack.id):
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [sel.src, sel.index, slot]))
 		if Loadout.kit_fits(db, profile.equipment.get(slot), stack.id):
-			out.append(_act("%s 고치기 +%d" % [SLOT_NAMES.get(slot, slot), int(db.items[stack.id].tool.amount)], "use_kit", [sel.src, sel.index, slot]))
+			var tool: Dictionary = db.items[stack.id].tool
+			out.append(_act(("%s 충전 +%d초" if tool.repair == "battery" else "%s 고치기 +%d") % [SLOT_NAMES.get(slot, slot), int(tool.amount)], "use_kit", [sel.src, sel.index, slot]))
 	if db.items[stack.id].category in Loadout.QUICK_CATEGORIES:
 		var list := Loadout.quick(profile, db)
 		for i in list.size():
@@ -296,7 +297,10 @@ static func describe(stack: Dictionary, db: Dictionary) -> PackedStringArray:
 		med.append("사용 %.1f초" % float(d.consumable.use_sec))
 		lines.append(" · ".join(med))
 	if d.has("tool"):
-		lines.append("장착한 %s 내구도 +%d" % ["총" if d.tool.repair == "weapon" else "헬멧·방어구", int(d.tool.amount)])
+		lines.append({"weapon": "장착한 총 내구도 +%d", "armor": "장착한 헬멧·방어구 내구도 +%d", "battery": "장착한 드론 배터리 +%d초"}[d.tool.repair] % int(d.tool.amount))
+	if d.has("drone"):
+		lines.append("배터리 %d / %d초" % [int(stack.get("charge", d.drone.battery_sec)), int(d.drone.battery_sec)])
+		lines.append("조종 거리 %dm · 고도 %dm · 시야 %dm" % [int(d.drone.signal), int(d.drone.alt_max), int(d.drone.vision)])
 	if d.has("throw"):
 		var t: Dictionary = d["throw"]
 		lines.append({"frag": "범위 %.1fm · 피해 최대 %d · %.1f초 뒤 폭발" % [float(t.radius), int(t.get("damage", 0)), float(t.fuse_sec)],

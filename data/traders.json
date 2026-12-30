@@ -15,6 +15,6 @@
       { "id": "bag_small", "qty": 2 }, { "id": "bag_tactical", "qty": 1 }, { "id": "bag_large", "qty": 1 },
       { "id": "bandage", "qty": 10 }, { "id": "tourniquet", "qty": 6 }, { "id": "painkiller", "qty": 4 }, { "id": "medkit", "qty": 3 }, { "id": "medkit_large", "qty": 1 },
       { "id": "throw_frag", "qty": 3 }, { "id": "throw_smoke", "qty": 3 }, { "id": "throw_lure", "qty": 3 },
-      { "id": "kit_weapon", "qty": 3 }, { "id": "kit_armor", "qty": 2 }, { "id": "key_office", "qty": 1 }
+      { "id": "kit_weapon", "qty": 3 }, { "id": "kit_armor", "qty": 2 }, { "id": "drone_scout", "qty": 1 }, { "id": "battery_cell", "qty": 4 }, { "id": "key_office", "qty": 1 }
     ] }
 ]

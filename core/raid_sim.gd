@@ -2,7 +2,8 @@
 ## 좌표: 지도 칸 단위 Vector2 (1칸 = 1m). 화면은 공개 상태를 읽어 그리고 events로 연출한다.
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
-##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림) }
+##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림),
+##          drone: bool(드론 버튼), climb: -1 하강 ~ 1 상승 (드론을 조종하는 동안 move와 climb은 드론의 것) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
@@ -13,10 +14,11 @@
 ##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
+##   drone{what: indoors 실내라 못 띄움 | empty 배터리가 없음 | docked 돌아옴 | dead 배터리가 떨어져 내려앉음}
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척)
+##   raid_player(내 행동) enemy_ai(적) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
@@ -33,6 +35,7 @@ const Interact = preload("res://core/interact.gd")
 const Bag = preload("res://core/bag.gd")
 const Supplies = preload("res://core/supplies.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
+const Drone = preload("res://core/drone.gd")
 
 var db: Dictionary
 var map_def: Dictionary
@@ -59,6 +62,8 @@ var lifts: Array = []    # 엘리베이터 (Lift.make)
 var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격자점 (Senses.corners)
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps}
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
+var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 칸에 있거나 없다
+var sky: Array = []      # 드론이 보는 지도 (Drone.open_sky)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
@@ -120,6 +125,8 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		doors.append({"cell": d.cell, "dir": d.dir, "pos": Interact.door_pos(self, d), "key": d.key, "open": d.get("open", false)})
 		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
 			astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
+	if loadout.equipment.get(Drone.SLOT) != null:
+		Drone.open_sky(self)  # 띄우는 순간 끊기지 않게 로딩 중에
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -131,7 +138,7 @@ func tick(dt: float, input: Dictionary) -> void:
 		_end("died")
 		return
 	Lift.update(self, dt)
-	RaidPlayer.update(self, dt, input)
+	RaidPlayer.update(self, dt, {} if Drone.piloting(self) else input)  # 드론을 조종하는 동안 몸은 그 자리에 서 있다
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
 		if e.hp > 0.0 and e.bleeding:
@@ -146,6 +153,7 @@ func tick(dt: float, input: Dictionary) -> void:
 			Senses.noise(self, e, "shot")
 	Gunplay.update(self, dt)
 	Throwables.update(self, dt)
+	Drone.update(self, dt, input)  # 이번 tick에 내가 맞았는지 본 다음
 	for e in enemies:
 		e.seen = e.hp > 0.0 and Senses.can_see(self, e.pos)
 	_update_extract(dt)
@@ -198,6 +206,7 @@ func hud() -> Dictionary:
 		"extract_vec": (center(near_extract) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
+		"drone": Drone.hud(self),
 	}
 
 
@@ -224,6 +233,8 @@ func _update_extract(dt: float) -> void:
 
 func _end(result: String) -> void:
 	outcome = result
+	if result == "extracted":
+		Drone.stow(self)  # 돌아오던 드론도 함께
 	# 탄창에 남은 탄은 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
 	for slot in player.mag:
 		Bag.return_rounds(self, player.ammo[slot], player.mag[slot])

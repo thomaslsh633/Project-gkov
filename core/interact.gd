@@ -8,10 +8,13 @@ const Loot = preload("res://core/loot.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Lift = preload("res://core/lift.gd")
 const Supplies = preload("res://core/supplies.gd")
+const Drone = preload("res://core/drone.gd")
 
 
 ## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc} (번호, -1 없음): 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 static func target(sim) -> Dictionary:
+	if Drone.piloting(sim):
+		return {"crate": -1, "door": -1, "lift": -1, "npc": -1}
 	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim)}
 	var best := ""
 	var best_d := INF
@@ -102,6 +105,9 @@ static func use_door(sim, i: int) -> void:
 static func set_door(sim, d: Dictionary, open: bool) -> void:
 	d.open = open
 	Grid.put_side(sim.layout.walls, sim.layout.size, d.cell, d.dir, Grid.OPEN if open else Grid.DOOR)
+	var story: int = sim.floor_of(d.cell)
+	if story >= 0 and not sim.sky.is_empty():  # 드론이 보는 지도도 함께 (core/drone.gd)
+		Grid.put_side(sim.sky[story].walls, Vector2i(sim.layout.size.x, sim.rows), d.cell - Vector2i(0, story * sim.rows), d.dir, Grid.OPEN if open else Grid.DOOR)
 
 
 ## 문 한가운데 at, 문이 선 쪽 dir

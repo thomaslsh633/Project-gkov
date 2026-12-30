@@ -58,12 +58,11 @@ class Ring extends Control:
 
 
 ## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{id: 누구인지, pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
-## text: 막대 안에 적을 수치 (있으면 막대가 두꺼워진다), mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 ## 줄어든 체력은 옅은 잔상으로 잠깐 남는다.
 class HealthBars extends Control:
 	const W := 48.0
 	const H := 6.0
-	const TEXT_H := 15.0
 	const GAP := 14.0
 	const HOLD := 0.12        # 맞은 만큼을 밝고 굵게 보여 주며 멈춰 있는 시간
 	const DRAIN := 1.2        # 그 뒤 깎여 나가는 빠르기 (초당 비율)
@@ -84,22 +83,15 @@ class HealthBars extends Control:
 		for it in items:
 			var top: Vector2 = it.pos - Vector2(0, GAP)
 			if it.get("ratio", -1.0) >= 0.0:
-				var text: String = it.get("text", "")
-				var h := H if text == "" else TEXT_H
-				var r := Rect2(top - Vector2(W / 2.0, h), Vector2(W, h))
+				var r := Rect2(top - Vector2(W / 2.0, H), Vector2(W, H))
 				draw_rect(r, Color(0, 0, 0, 0.55))
 				var left := W * clampf(it.ratio, 0.0, 1.0)
-				draw_rect(Rect2(r.position, Vector2(left, h)), Color(1, 1, 1, 0.8))
+				draw_rect(Rect2(r.position, Vector2(left, H)), Color(1, 1, 1, 0.8))
 				var c: Dictionary = _cuts.get(it.id, {"ghost": 0.0, "t": HOLD})
 				var pop := maxf(0.0, 1.0 - c.t / HOLD)  # 맞은 순간 굵게 튀어나왔다가 가라앉는다
 				if W * c.ghost > left:
-					draw_rect(Rect2(r.position + Vector2(left, 0), Vector2(W * c.ghost - left, h)).grow_individual(0, 3.0 * pop, 0, 3.0 * pop), Color(1, 1, 1, lerpf(0.45, 1.0, pop)))
-				if text != "":
-					var font := get_theme_default_font()
-					var at := Vector2(r.position.x, r.end.y - 3.0)
-					draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, W, 13, 7, Color(0, 0, 0, 0.95))
-					draw_string(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, W, 13, Color.WHITE)
-				top.y -= h + 4.0
+					draw_rect(Rect2(r.position + Vector2(left, 0), Vector2(W * c.ghost - left, H)).grow_individual(0, 3.0 * pop, 0, 3.0 * pop), Color(1, 1, 1, lerpf(0.45, 1.0, pop)))
+				top.y -= H + 4.0
 			var mark: String = it.get("mark", "")
 			if it.get("say", "") != "":
 				_bubble(top - Vector2(0, 28.0 if mark != "" else 0.0), it.say)

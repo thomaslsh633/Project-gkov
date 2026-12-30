@@ -20,6 +20,8 @@ const Bag = preload("res://core/bag.gd")
 const Gunplay = preload("res://core/gunplay.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
 const Senses = preload("res://core/senses.gd")
+const Drone = preload("res://core/drone.gd")
+const DroneView = preload("res://scenes/raid/drone_view.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
@@ -35,6 +37,7 @@ const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_IDLE := 2.0   # 카메라가 바라보는 쪽으로 늘 앞서 나가는 거리(m)
 const LOOK_AIM := 4.5    # 겨누거나 쏘는 동안. 배율 조준경은 여기에 더한다 (mod.look_ahead)
 const LOOK_RATE := 4.0   # 바라보는 쪽을 바꿀 때 따라 도는 빠르기
+const GLIDE_SEC := 0.5    # 드론을 띄우거나 회수할 때 카메라가 드론과 나 사이를 옮겨 가는 시간
 const STORY_SEC := 0.7    # 스토리 연출: 카메라가 얼굴 앞까지 다가가고 돌아오는 시간
 const STORY_FOV := 34.0
 const STORY_AT := Vector3(0, 1.5, 2.1)  # 말하는 사람의 앞(+Z)에서 본 카메라 자리
@@ -70,6 +73,12 @@ var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
 var _opts := {}                  # 전역 설정 (start 참고)
 var _throw_mark: MeshInstance3D  # 던질 자리와 범위
 var _lamp: SpotLight3D           # 손전등
+var _drone := DroneView.new()
+var _flying := false             # 화면이 드론을 따라가는지 (Drone.piloting)
+var _glide := 0.0                # 옮겨 가는 카메라: 1 막 떠남 ~ 0 도착
+var _glide_from := Vector3.ZERO
+var _focus := Vector3.ZERO       # 카메라가 따라가는 것의 자리: 내 발 또는 드론
+var _story := 0                  # 화면이 보는 층. 드론이면 그 고도의 층
 var _shake_t := 0.0
 var _buzz_t := 0.0
 var _state := {}         # 마지막 sim.hud()
@@ -212,9 +221,25 @@ func _process(dt: float) -> void:
 	while _crates.size() < sim.crates.size():  # 새로 생긴 시체(쓰러진 캐릭터가 대신 보임)나 버린 물건 더미
 		var c: Dictionary = sim.crates[_crates.size()]
 		_crates.append(null if c.body else _add_mesh(_pile_mesh, _mat(Color(0.7, 0.7, 0.7)), _at(c.pos, 0.1)))
-	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
-	var story := sim.floor_of(sim.player.pos)
+		if not c.body and c.items.any(func(s): return sim.db.items[s.id].has("drone")):
+			_crates[-1].add_child(Style.world_sign("드론", Vector3(0, 0.8, 0)))  # 멀리 내려앉은 것을 찾을 수 있게
+	if _flying != Drone.piloting(sim):
+		_flying = not _flying
+		_glide = 1.0
+		_glide_from = _cam.position
+		hud.controls.release_all()  # 드론을 몰던 스틱이 그대로 내 걸음이 되지 않게
+	var eye := Senses.eye(sim)
+	var here: Vector2 = sim.flat(eye.pos)
+	_story = Drone.band(sim) if _flying else sim.floor_of(sim.player.pos)
+	_focus = Vector3(here.x, sim.drone.alt, here.y) if _flying else _player.position
+	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 드론, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
+	var story := _story
 	var show := {"me": _hole(sim.player.pos, HOLE_BODY)}
+	_drone.visible = not sim.drone.is_empty() and story >= 0 and _ride < 0
+	if _drone.visible:
+		_drone.follow(sim.drone, Drone.ground(sim), dt)
+		if _flying:
+			show.drone = Vector4(_focus.x, _focus.y, _focus.z, HOLE_BODY)
 	for i in _enemies.size():
 		_enemies[i].visible = sim.enemies[i].seen or (sim.enemies[i].hp <= 0.0 and _on_view(sim.enemies[i].pos))  # 시야 밖의 적은 그리지 않는다 (시체는 남김)
 		if sim.enemies[i].seen:
@@ -233,17 +258,20 @@ func _process(dt: float) -> void:
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
-	_blocks.update(dt, sim.flat(sim.player.pos), story, Senses.vision_range(sim), show, _ride)
-	_update_fog(dt, story)
+	_blocks.update(dt, here, story, eye.far, show, _ride, _flying)
+	_update_fog(dt, 0 if _flying else story, eye.pos)  # 드론은 어느 고도에서든 바깥을 본다
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
-	_lead = _lead.lerp(_on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
-	var home := _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
+	_lead = _lead.lerp(Vector2.ZERO if _flying else _on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
+	var home := _focus + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
 	var target := home + Vector3(_lead.x, 0, _lead.y)
-	_cam.position = _cam.position.lerp(target, minf(1.0, dt * 6.0))
+	_cam.position = target if _glide > 0.0 else _cam.position.lerp(target, minf(1.0, dt * 6.0))
 	var off := _on_stage(Vector2(_cam.position.x - home.x, _cam.position.z - home.z))  # 구르며 물러나면 카메라가 뒤처진다: 그래도 화면 안에
 	_cam.position.x = home.x + off.x
 	_cam.position.z = home.z + off.y
+	if _glide > 0.0:
+		_glide = move_toward(_glide, 0.0, dt / GLIDE_SEC)
+		_cam.position = _cam.position.lerp(_glide_from, smoothstep(0.0, 1.0, _glide))
 	if _shake_t > 0.0:
 		_shake_t -= dt
 		_cam.position += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * SHAKE_M * _shake_t / SHAKE_SEC
@@ -278,7 +306,7 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_ring(null, -1.0)
 	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
-	var bars := [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp), "text": str(maxi(0, ceili(sim.player.hp)))}]
+	var bars := [] if not _fx.in_view.call(_player.position) else [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
 		if _fallen.get(k, 0.0) > 0.0 and _on_view(e.pos):
@@ -300,27 +328,31 @@ func _process(dt: float) -> void:
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
 	_env.background_color = SKY if outside else VOID
-	_fx.follow_weather(sim.flat(sim.player.pos) + _lead, not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
+	_fx.follow_weather(here + _lead, not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
-		if e.hp > 0.0 and e.state == "attack":
+		if e.hp > 0.0 and e.state == "attack" and not _flying:
 			var p := _screen(e.pos)
 			if not view.has_point(p):
 				away.append(p)
 	hud.fx.set_attackers(away)
+	if _flying:  # 탈출 지점 대신 내 몸이 있는 쪽
+		var back: Vector2 = _state.drone.body
+		hud.fx.set_exit(Vector2.ZERO if _fx.in_view.call(_player.position) else back.normalized().rotated(CAMERA_YAW), "나 %dm" % int(back.length()))
+		return
 	var exit: Vector2 = _state.get("extract_vec", Vector2.ZERO)
 	var exit_seen := exit.length() < 30.0 and view.has_point(_screen((sim.flat(sim.player.pos) if story >= 0 else sim.player.pos) + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
 	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized().rotated(CAMERA_YAW), ("출구 %dm" if hud.practice else ("탈출 %dm" if story >= 0 else "계단 %dm")) % int(exit.length()))
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
-func _update_fog(dt: float, story: int) -> void:
-	_fog_fan.position = (sim.flat(sim.player.pos) - sim.player.pos) * MASK_PX
+func _update_fog(dt: float, story: int, at: Vector2) -> void:
+	_fog_fan.position = (sim.flat(at) - at) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
-	_fog_fan.push(dt, sim.player.pos, Senses.vision_polygon(sim))
+	_fog_fan.push(dt, at, Senses.vision_polygon(sim))
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에 깐다
 	_ground_fog.material_override.set_shader_parameter("blind", story > 0)  # 위층에 있으면 땅은 모두 시야 밖
@@ -346,11 +378,11 @@ func _hole(p: Vector2, radius: float) -> Vector4:
 	return Vector4(at.x, at.y, at.z, radius)
 
 
-## 내가 있는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도). 엘리베이터로 움직이는 동안에는 그 안만
+## 화면이 보는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도). 엘리베이터로 움직이는 동안에는 그 안만
 func _on_view(p: Vector2) -> bool:
 	if _ride >= 0:
 		return Lift.inside(sim, sim.lifts[_ride], p)
-	return sim.floor_of(p) <= sim.floor_of(sim.player.pos) and not sim.apart(p, sim.player.pos)
+	return sim.floor_of(p) <= _story and not sim.apart(p, sim.player.pos)
 
 
 func _screen(p: Vector2) -> Vector2:
@@ -366,17 +398,17 @@ func _gun_level(p: Vector2) -> Vector2:
 ## 보이지 않는 적의 소리: 캐릭터 둘레에 그 방향을 띄운다. 가까울수록, 큰 소리일수록 선명하다
 func _hear(e: Dictionary) -> void:
 	var off := sim.flat(e.at) - sim.flat(sim.player.pos)
-	if off.length() < 1.0:  # 바로 위아래층: 방향이 없다 (바닥 파형의 ▲▼가 알려 준다)
+	if off.length() < 1.0 or not _fx.in_view.call(_player.position):  # 바로 위아래층: 방향이 없다 (바닥 파형의 ▲▼가 알려 준다). 드론을 보느라 내가 화면 밖일 때도
 		return
 	off = off.normalized()  # 바닥의 한 직선은 화면에서도 한 직선이라, 가까운 점으로 재도 방향이 같다. 먼 점은 카메라 뒤로 넘어간다
 	var to := _cam.unproject_position(_player.position + Vector3(off.x, 0, off.y)) - _cam.unproject_position(_player.position)
 	hud.fx.sound(to.angle(), e.volume * sqrt(sim.rules.noise[e.kind] / float(sim.rules.noise.shot)))
 
 
-## 카메라를 lead만큼 밀면 캐릭터는 화면에서 반대로 간다: 조작키 없는 안쪽(hud.stage)을 벗어나지 않을 만큼만 민다
+## 카메라를 lead만큼 밀면 캐릭터(드론을 조종하면 드론)는 화면에서 반대로 간다: 조작키 없는 안쪽(hud.stage)을 벗어나지 않을 만큼만 민다
 func _on_stage(lead: Vector2) -> Vector2:
 	var now := _cam.position
-	var feet := _player.position
+	var feet := _focus
 	_cam.position = feet + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)  # 밀지 않은 자리에서 잰다
 	var p := _cam.unproject_position(feet - Vector3(lead.x, 0, lead.y))
 	if not hud.stage.has_point(p):
@@ -504,6 +536,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
 	_fx = RaidFx.new()
 	add_child(_fx)
+	add_child(_drone)
 	_fx.place = _at
 	_fx.story = sim.floor_of
 	_fx.in_view = func(at: Vector3) -> bool: return not _cam.is_position_behind(at) and get_viewport().get_visible_rect().has_point(_cam.unproject_position(at))
@@ -525,6 +558,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 
 	_player = _character(db.rig, player_skin)
 	_player.position = _at(sim.player.pos)
+	_focus = _player.position
 	_cam.position = _player.position + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)  # 첫 tick의 소리도 화면 자리를 잰다
 	_lamp = SpotLight3D.new()  # 모델 앞면(+Z)을 비춘다. 손 높이에서는 바닥에 거의 안 비쳐서 머리 위로 올렸다
 	_lamp.rotation = Vector3(-0.24, PI, 0)

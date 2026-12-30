@@ -3,8 +3,9 @@
 ## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
 ## 버튼 상호작용·재장전·구르기·퀵 1~3. 퀵 버튼에 지정한 약은 누르면 쓰고, 투척물은 누른 채 끌어 방향을 정하고 떼면 던진다.
 ## 취소는 치료·재장전 중에만. 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
+## 드론을 조종하는 동안은 왼쪽 스틱이 이동, 오른쪽 스틱의 위아래가 상승·하강이고, 버튼은 드론(회수) 하나만 남는다.
 ## 조작키의 종류·자리·크기는 설정의 조작키 편집을 따른다 (touch_controls.gd의 layout). 왼손 모드는 조작부 전체를 좌우로 뒤집는다.
-## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체.
+## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, F 드론.
 extends Control
 
 signal bag_requested
@@ -162,6 +163,8 @@ func read() -> Dictionary:
 		"roll": pads.roll.take_edge() or _key_edge(KEY_SHIFT),
 		"cancel": pads.cancel.take_edge() or _key_edge(KEY_X),
 		"quick": quick,
+		"drone": pads.drone.take_edge() or _key_edge(KEY_F),
+		"climb": -aim.y,
 	}
 	_swap_edge = false
 	return input
@@ -179,6 +182,12 @@ func show_state(s: Dictionary, covered: bool) -> void:
 	if stick.hot != s.sprinting:
 		stick.hot = s.sprinting
 		stick.queue_redraw()
+	var fly: bool = s.drone.get("state") == "fly"
+	for id in pads:
+		pads[id].visible = not fly
+	covered = covered or fly
+	pads.drone.visible = s.drone.get("state", "down") != "down"
+	pads.drone.text = {"fly": "회수", "home": "조종"}.get(s.drone.get("state"), "드론")
 	pads.fire.text = "공격" if s.melee else "사격"
 	pads.fire2.text = pads.fire.text
 	pads.interact.enabled = s.can_interact

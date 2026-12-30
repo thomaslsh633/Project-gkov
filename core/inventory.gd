@@ -1,15 +1,17 @@
 ## 칸·무게 기반 컨테이너 연산.
 ## 순수 함수만 둔다: 입력 배열을 바꾸지 않고 새 배열을 담은 결과를 반환한다.
-## 스택 형식: { "id": String, "qty": int, "dur"(선택): float, "mods"(선택, 총): {부착 칸: 부착물 id} }
+## 스택 형식: { "id": String, "qty": int, "dur"(선택): float, "mods"(선택, 총): {부착 칸: 부착물 id}, "charge"(선택, 드론): 남은 배터리(초) }
 extends RefCounted
 
 
-## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로, 여러 번 쓰는 약은 최대 횟수로 시작한다.
+## 정의에 맞는 새 스택. 방어구와 총은 최대 내구도로, 여러 번 쓰는 약은 최대 횟수로, 드론은 가득 찬 배터리로 시작한다.
 static func new_stack(defs: Dictionary, id: String, qty: int) -> Dictionary:
 	var s := {"id": id, "qty": qty}
 	var max_dur := max_durability(defs[id])
 	if max_dur > 0.0:
 		s.dur = max_dur
+	if defs[id].has("drone"):
+		s.charge = float(defs[id].drone.battery_sec)
 	return s
 
 
@@ -20,6 +22,13 @@ static func max_durability(def: Dictionary) -> float:
 	if def.has("weapon") and def.weapon.has("durability"):
 		return float(def.weapon.durability)
 	return float(def.get("consumable", {}).get("uses", 0.0))
+
+
+## 남은 내구도·횟수·배터리의 비율 0~1. 그런 것이 없는 물건이면 -1
+static func gauge(stack: Dictionary, def: Dictionary) -> float:
+	if stack.has("charge"):
+		return clampf(float(stack.charge) / float(def.drone.battery_sec), 0.0, 1.0)
+	return clampf(float(stack.dur) / max_durability(def), 0.0, 1.0) if stack.has("dur") and max_durability(def) > 0.0 else -1.0
 
 
 static func weight(stacks: Array, defs: Dictionary) -> float:

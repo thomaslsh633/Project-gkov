@@ -18,7 +18,7 @@
   "quick_slots": 3,
   "base_carry_weight": 40.0,
   "overweight_speed_mult": 0.6,
-  "equipment_slots": { "primary": "weapon", "secondary": "weapon", "melee": "weapon", "helmet": "helmet", "armor": "armor", "bag": "bag" },
+  "equipment_slots": { "primary": "weapon", "secondary": "weapon", "melee": "weapon", "helmet": "helmet", "armor": "armor", "bag": "bag", "drone": "drone" },
   "mod_slots_by_rarity": [3, 4, 5, 6, 6, 6],
 
   "player": { "hp": 200, "stamina": 100, "stamina_regen": 15, "radius": 0.3,

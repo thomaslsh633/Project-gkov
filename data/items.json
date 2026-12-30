@@ -169,6 +169,10 @@
     "desc": "떨어진 곳에서 큰 소리를 내 적을 끌어들인다.",
     "throw": { "kind": "lure", "fuse_sec": 0.8, "radius": 1.2, "sec": 8 } },
 
+  { "id": "drone_scout", "name": "정찰 드론", "short": "드론", "category": "drone", "rarity": 4, "weight": 1.5, "price": 3400, "max_stack": 1,
+    "desc": "담 너머를 먼저 살피는 네 날개 드론.",
+    "drone": { "speed": 7.0, "climb_speed": 2.5, "climb_drain": 1.5, "alt_max": 12.0, "signal": 50.0, "battery_sec": 90, "vision": 18.0 } },
+
   { "id": "kit_weapon", "name": "총기 수리 키트", "short": "총수리", "category": "tool", "rarity": 2, "weight": 0.8, "price": 320, "max_stack": 2,
     "desc": "장착한 총의 내구도를 되살린다.",
     "tool": { "repair": "weapon", "amount": 30 } },
@@ -188,7 +192,8 @@
   { "id": "cable_reel", "name": "전선 릴", "short": "전선", "category": "loot", "rarity": 1, "weight": 1.0, "price": 180, "max_stack": 3,
     "desc": "새것 같은 전선이 감겨 있다." },
   { "id": "battery_cell", "name": "배터리 셀", "short": "배터리", "category": "loot", "rarity": 2, "weight": 0.4, "price": 220, "max_stack": 4,
-    "desc": "아직 충전이 남은 산업용 배터리." },
+    "desc": "아직 충전이 남은 산업용 배터리.",
+    "tool": { "repair": "battery", "amount": 45 } },
   { "id": "powder_can", "name": "화약 통", "short": "화약", "category": "loot", "rarity": 2, "weight": 0.8, "price": 260, "max_stack": 3,
     "desc": "탄과 폭발물을 만드는 재료. 불을 가까이하지 말 것." },
   { "id": "circuit_board", "name": "회로 기판", "short": "기판", "category": "loot", "rarity": 2, "weight": 0.3, "price": 340, "max_stack": 3,

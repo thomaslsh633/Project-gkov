@@ -14,6 +14,7 @@ const RaidWindow = preload("res://scenes/raid/raid_window.gd")
 const StoryPanel = preload("res://scenes/raid/story_panel.gd")
 const PauseMenu = preload("res://scenes/raid/pause_menu.gd")
 
+const DRONE_NOTES := {"indoors": "실내에서는 드론을 띄울 수 없습니다", "empty": "드론 배터리가 없습니다", "docked": "드론을 회수했습니다", "dead": "드론 배터리가 떨어져 내려앉았습니다"}
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
 
 var db: Dictionary       # add_child 전에 넣는다
@@ -37,6 +38,7 @@ var _hp: ProgressBar
 var _hp_text: Label
 var _status: Label
 var _stamina: ProgressBar
+var _battery: ProgressBar  # 떠 있는 드론의 배터리
 var _caption: Label
 var _time: Label
 var _weapon: Label
@@ -64,15 +66,9 @@ func _ready() -> void:
 	# 왼쪽 위: 체력·스태미나
 	var vitals := _panel(Vector2(m.left, m.top), 260)
 	_hp = _bar(vitals, "체력")
-	_hp.custom_minimum_size.y = 20.0
-	_hp_text = Style.label("", 14)  # 막대 안의 수치. 막대가 희어서 검은 테두리를 두른다
-	_hp_text.add_theme_constant_override("outline_size", 8)
-	_hp_text.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
-	_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_hp.add_child(_hp_text)
-	_hp_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hp_text = vitals.get_child(0)
 	_stamina = _bar(vitals, "스태미나")
+	_battery = _bar(vitals, "드론 배터리")
 	_status = Style.label("", 15)  # 출혈·진통제·과적 중 가장 급한 것 한 줄
 	vitals.add_child(_status)
 
@@ -139,7 +135,7 @@ func _ready() -> void:
 	controls.vibration = vibration
 	controls.setup(keys, db.rules, gear.get_parent())  # 무기 정보를 누르면 무기 교체
 	controls.bag_requested.connect(bag_requested.emit)
-	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 110.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 280.0), keys)
+	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 140.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 310.0), keys)
 	stage = Rect2(fx.exit_area.position.x, m.top + 150.0, fx.exit_area.size.x, view.y - m.top - m.bottom - 194.0)  # 맨 아래에 서면 진행 막대보다 아래고, 발밑에 뒤쪽 적 화살표가 들어갈 자리가 남는다
 
 	# 창과 메뉴는 맨 위. 비어 있을 때는 화면을 막지 않는다
@@ -221,12 +217,15 @@ func _back() -> void:
 func show_state(s: Dictionary, events: Array) -> void:
 	_hp.max_value = s.hp_max
 	_hp.value = s.hp
-	_hp_text.text = "%d / %d" % [maxi(0, ceili(s.hp)), int(s.hp_max)]
+	_hp_text.text = "체력 %d" % maxi(0, ceili(s.hp))
 	_status.text = s.status
 	_status.visible = s.status != ""
 	_stamina.max_value = s.stamina_max
 	_stamina.value = s.stamina
 	_stamina.modulate.a = 0.4 if s.tired else 1.0  # 지침: 다시 밝아질 때까지 전력질주 못 함
+	_battery.value = s.drone.get("charge", 0.0) * 100.0
+	_battery.visible = s.drone.get("state", "") != ""
+	_battery.get_parent().get_child(_battery.get_index() - 1).visible = _battery.visible
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
 	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
@@ -253,6 +252,8 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_notify("잠겨 있습니다 · %s 필요" % e.name)
 			"unlocked":
 				_notify("%s로 문을 열었습니다" % e.name)
+			"drone":
+				_notify(DRONE_NOTES[e.what])
 	_flash.color.a = maxf(0.0, _flash.color.a - 0.03)
 
 
