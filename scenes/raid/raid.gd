@@ -67,7 +67,6 @@ var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _env: Environment
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
-var _upper_fog: MeshInstance3D  # 위층의 안개 판. 위층에 있는 동안 아래층을 한 번 더 어둡게 한다
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
@@ -264,8 +263,8 @@ func _process(dt: float) -> void:
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
-	_blocks.update(dt, here, story, eye.far, show, _ride, _flying)
-	_update_fog(dt, 0 if _flying else story, eye.pos)  # 드론은 어느 고도에서든 바깥을 본다
+	_blocks.update(dt, here, story, eye.far, show, _ride)
+	_update_fog(dt, story, eye.pos)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
 	_lead = _lead.lerp(Vector2.ZERO if _flying else _on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
@@ -364,16 +363,9 @@ func _update_fog(dt: float, story: int, at: Vector2) -> void:
 	_fog_fan.scale = Vector2.ONE * MASK_PX
 	_fog_fan.push(dt, at, Senses.vision_polygon(sim))
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
-	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에 깐다
-	_ground_fog.material_override.set_shader_parameter("blind", story > 0)  # 위층에 있으면 땅은 모두 시야 밖
-	var m: ShaderMaterial = _upper_fog.material_override
-	var dark: float = move_toward(m.get_shader_parameter("darkness"), FOG_DARK if story > 0 else 0.0, dt * FOG_DARK / RaidBlocks.FADE_SEC)
-	m.set_shader_parameter("darkness", dark)
-	_upper_fog.visible = dark > 0.0 and _ride < 0
-	if story > 0:
-		_upper_fog.position.y = story * RaidBlocks.STORY + 0.2  # 옆 건물의 지붕보다 위
-	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else dark if story > 0 else FOG_DARK)
-	_blocks.mat.set_shader_parameter("fog_y", (_upper_fog if story > 0 else _ground_fog).position.y)
+	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
+	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
+	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
 
 
 ## 지도 좌표 -> 월드. 위층은 격자에서 rows줄씩 아래에 있지만 화면에서는 1층 바로 위에 놓인다. y는 그 자리 바닥에서의 높이
@@ -531,18 +523,12 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_blocks.mat.set_shader_parameter("size", ground)
 	var fog_mesh := PlaneMesh.new()
 	fog_mesh.size = ground
-	for upper in [false, true]:
-		var fog_mat := ShaderMaterial.new()
-		fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
-		fog_mat.set_shader_parameter("mask", mask)
-		fog_mat.set_shader_parameter("size", ground)
-		fog_mat.set_shader_parameter("darkness", FOG_DARK)
-		var fog := _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
-		if upper:
-			fog_mat.set_shader_parameter("darkness", 0.0)
-			_upper_fog = fog
-		else:
-			_ground_fog = fog
+	var fog_mat := ShaderMaterial.new()
+	fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
+	fog_mat.set_shader_parameter("mask", mask)
+	fog_mat.set_shader_parameter("size", ground)
+	fog_mat.set_shader_parameter("darkness", FOG_DARK)
+	_ground_fog = _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)
 	_fx = RaidFx.new()

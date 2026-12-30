@@ -144,12 +144,10 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 				return false
 			_turn(sim, e, to, dt)
 			var keep := float(w.range) * float(ai.ranged_keep_mult) if aerial or def.behavior == "ranged" else float(ai[def.behavior + "_keep"])
-			# 낮은 엄폐물 뒤의 나는 보여도 못 맞힌다: 쏘지 않고 맞힐 수 있는 자리로 돌아온다
-			var clear := aerial or Cover.duel(sim, e.pos, sim.player.pos)
-			if dist > keep or not clear:
+			if dist > keep:
 				if e.repath_t <= 0.0:
 					path_to(sim, e, target)
-				follow(sim, e, speed * (float(ai.push_mult) if def.behavior == "push" and clear else DASH if dist > float(w.range) else 1.0), dt, false)
+				follow(sim, e, speed * (float(ai.push_mult) if def.behavior == "push" else DASH if dist > float(w.range) else 1.0), dt, false)
 			elif def.behavior == "ranged" and not aerial and dist < keep * 0.5:  # 숨을 데가 없으면 물러나며 쏜다
 				e.path = []
 				_walk(sim, e, -to.normalized() * speed * 0.5, dt)
@@ -378,14 +376,13 @@ static func _dash(sim, e: Dictionary) -> void:
 	path_to(sim, e, e.spot[0])
 
 
-## 겨누기를 마쳤으면 한 발 (탄창과 쿨다운을 줄이고 true). 나도 맞힐 수 있는 자리에서만 쏘고, 오래 볼수록 정확해진다.
+## 겨누기를 마쳤으면 한 발 (탄창과 쿨다운을 줄이고 true). 낮은 엄폐물 뒤의 나에게도 쏘고(총알이 얼마쯤 막힌다), 오래 볼수록 정확해진다.
 ## 내가 못 본 적의 첫 발과 순번(Squad)이 아닌 적의 견제 사격은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다.
 ## pin: 보이지 않는 나 대신 마지막으로 본 자리에 넓게 쏜다
 static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2, pin := false) -> bool:
 	if e.reload_left > 0.0 or e.fire_cd > 0.0 or to.length() > float(w.range) or absf(e.facing.angle_to(to)) > AIMED \
 			or (not pin and e.aim_t < float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction)) \
-			or (pin and Grid.ray(sim.layout.walls, sim.layout.size, e.pos, to.normalized(), to.length(), Grid.OVER_COVER) < to.length() - PIN_NEAR) \
-			or not (pin or e.aerial or Cover.duel(sim, e.pos, sim.player.pos)):
+			or (pin and Grid.ray(sim.layout.walls, sim.layout.size, e.pos, to.normalized(), to.length()) < to.length() - PIN_NEAR):
 		return false
 	var ai: Dictionary = sim.rules.enemy_ai
 	e.fire_cd = maxf(Combat.fire_interval(w), float(ai.pin_gap) if pin else 0.0)
@@ -450,7 +447,7 @@ static func _spots_drone(sim, e: Dictionary) -> bool:
 	var dist := Vector2(to.length(), sim.drone.alt - sim.floor_of(e.pos) * Grid.STORY).length()
 	return dist <= float(def.vision_range) * float(sim.diff.enemy_vision) * float(sim.cond.get("enemy_vision", 1.0)) * float(sim.db.items[sim.drone.stack.id].drone.spot_mult) \
 			and (dist < float(sim.rules.enemy_ai.near_sense) or absf(e.facing.angle_to(to)) <= _view_half(sim, def, dist)) \
-			and Drone.uncovered(sim, e.pos) and Senses.clear(sim, Drone.eye(sim), sim.flat(e.pos))
+			and Drone.uncovered(sim, e.pos, Drone.band(sim)) and Senses.clear(sim, Drone.eye(sim), sim.flat(e.pos))
 
 
 ## 레이저가 닿은 자리(at)를 본 순찰 중인 적은 빛이 온 쪽으로 찾으러 온다

@@ -31,7 +31,7 @@ static func aim(sim) -> Dictionary:
 	var t := trace(sim, sim.player.pos, dir, rng_m, -1)
 	var spread := float(gun.spread_deg) * spread_mult(sim)
 	var far: float = t.dist if t.hit >= 0 else rng_m  # 적에게 닿으면 거기서 끝난다
-	var fan := _fan(sim, dir, spread, func(d): return Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, far, Grid.OVER_COVER))
+	var fan := _fan(sim, dir, spread, func(d): return Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, far))
 	return {"pos": sim.player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
 		"aiming": sim.player.aiming, "look": handling(sim, "look_ahead", 0.0), "laser": gun.get("laser", false),
 		"spread_deg": spread, "fan": fan}
@@ -72,7 +72,7 @@ static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 		var to: Vector2 = e.pos - sim.player.pos
 		var d := to.length()
 		if d < best_d and absf(dir.angle_to(to)) <= half \
-				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, e.pos, Grid.OVER_COVER) and not Senses.smoke_between(sim, sim.player.pos, e.pos):
+				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, e.pos) and not Senses.smoke_between(sim, sim.player.pos, e.pos):
 			best = i
 			best_d = d
 	return best
@@ -115,11 +115,13 @@ static func reach(ws: Dictionary) -> float:
 
 
 ## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, 그 외 = 적 인덱스
+## 저마다 cover_block의 확률로 낮게 날아 낮은 엄폐물에 막히고, 나머지는 넘어간다 (나와 적에게 똑같이)
 static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: float, shooter: int, speed_mult := 1.0) -> void:
 	var dir := facing
 	for i in int(w.get("pellets", 1)):  # 산탄총은 한 번에 여러 알
 		dir = facing.rotated(deg_to_rad(float(w.spread_deg) * spread) * sim.rng.randf_range(-0.5, 0.5))
-		sim.bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter})
+		sim.bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter,
+			"cover_from": Grid.OVER_COVER if sim.rng.randf() < float(sim.rules.cover_block) else INF})
 	sim.events.append({"type": "shot", "from": from, "dir": dir if int(w.get("pellets", 1)) == 1 else facing, "by": shooter})
 
 
@@ -166,7 +168,7 @@ static func update(sim, dt: float) -> void:
 	var flying := []
 	for b in sim.bullets:
 		var step := minf(float(b.speed) * dt, float(b.left))
-		var t := trace(sim, b.pos, b.dir, step, b.by, Grid.OVER_COVER - (float(b.w.range) - float(b.left)))
+		var t := trace(sim, b.pos, b.dir, step, b.by, b.cover_from - (float(b.w.range) - float(b.left)))
 		var flown: float = float(b.w.range) - float(b.left) + t.dist
 		if t.hit == -1:
 			hit_player(sim, b.w, b.dir, flown)
@@ -210,8 +212,8 @@ static func swing(sim, ws: Dictionary) -> void:
 
 
 ## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
-## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (날아온 총알은 이미 날아온 거리를 뺀다)
-static func trace(sim, from: Vector2, dir: Vector2, max_range: float, shooter: int, cover_from := Grid.OVER_COVER) -> Dictionary:
+## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (Grid.ray. 날아온 총알은 이미 날아온 거리를 뺀다)
+static func trace(sim, from: Vector2, dir: Vector2, max_range: float, shooter: int, cover_from := INF) -> Dictionary:
 	var end := Grid.ray(sim.layout.walls, sim.layout.size, from, dir, max_range, cover_from)
 	var hit := -2
 	if shooter == -1:

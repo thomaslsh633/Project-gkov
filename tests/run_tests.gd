@@ -1768,30 +1768,47 @@ func _test_tiles_017() -> void:
 	for y in range(8, 13):
 		_set_cell(L, 12, y, Grid.COVER)
 	check(Grid.line_of_sight(L.walls, L.size, Vector2(6, 10.5), Vector2(18, 10.5)), "엄폐물 너머가 보임")
-	check(not Grid.line_of_sight(L.walls, L.size, Vector2(6, 10.5), Vector2(18, 10.5), Grid.OVER_COVER), "먼 엄폐물에는 총알이 막힘")
+	check(not Grid.line_of_sight(L.walls, L.size, Vector2(6, 10.5), Vector2(18, 10.5), Grid.OVER_COVER), "먼 엄폐물에는 낮게 나는 총알이 막힘")
 	check(Grid.line_of_sight(L.walls, L.size, Vector2(11.5, 10.5), Vector2(18, 10.5), Grid.OVER_COVER), "바로 앞 엄폐물은 넘겨 쏨")
 	check(Grid.is_wall(L.walls, L.size, Vector2i(12, 10)), "엄폐물은 걸어서 못 지나감")
 
-	# 총알: 엄폐물 뒤에 붙은 나는 쏠 수 있고 맞지 않는다. 적은 돌아온다
+	# 총알: 엄폐물 뒤에 붙은 나는 막힘없이 쏘고, 날아오는 총알은 cover_block만큼만 막힌다. 거꾸로도 같다. 적은 돌아오지 않고 쏜다
 	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
 	sim.player.pos = Vector2(11.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
 	sim.enemies[0].hp = 1000.0
 	check(Gunplay.aim(sim).enemy == 0, "엄폐물 너머 적을 겨눔")
-	Gunplay.shoot(sim, sim.enemies[0].pos, Vector2.LEFT, db.items.dmr_l10.weapon, 0.0, 0)
-	_run(sim, 0.5)
-	check(sim.player.hp == float(db.rules.player.hp), "멀리서 쏜 총알은 내 앞 엄폐물에 막힘")
+	var landed := func(from: Vector2, dir: Vector2, by: int) -> float:  # 300발 가운데 맞은 비율
+		sim.rng.seed = 7
+		sim.enemies[0].id = "target_dummy"  # 움직이지 않는 표적
+		var hits := 0
+		for i in 300:
+			sim.player.hp = 1000.0
+			sim.enemies[0].hp = 1000.0
+			Gunplay.shoot(sim, from, dir, db.items.dmr_l10.weapon, 0.0, by)
+			for k in 60:
+				Gunplay.update(sim, 1.0 / 30.0)
+				if sim.bullets.is_empty():
+					break
+			hits += 1 if sim.player.hp < 1000.0 or sim.enemies[0].hp < 1000.0 else 0
+		sim.player.hp = float(db.rules.player.hp)
+		return hits / 300.0
+	var pass_mult: float = 1.0 - float(db.rules.cover_block)
+	var got := [landed.call(sim.enemies[0].pos, Vector2.LEFT, 0), landed.call(sim.player.pos, Vector2.RIGHT, -1)]
+	check(absf(got[0] - pass_mult) < 0.08 and got[1] == 1.0, "내 앞 엄폐물은 날아오는 총알의 일부만 막고 내 총알은 다 넘김 %s" % [got])
+	sim.player.pos = Vector2(8.5, 10.5)
+	sim.enemies[0].pos = Vector2(13.5, 10.5)
+	got = [landed.call(sim.enemies[0].pos, Vector2.LEFT, 0), landed.call(sim.player.pos, Vector2.RIGHT, -1)]
+	check(got[0] == 1.0 and absf(got[1] - pass_mult) < 0.08, "엄폐물 뒤에 붙은 적도 똑같이 지켜짐 %s" % [got])
+	sim.player.pos = Vector2(11.5, 10.5)
 	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
-	sim.enemies[0].id = "target_dummy"  # 움직이지 않는 표적
-	Gunplay.shoot(sim, sim.player.pos, Vector2.RIGHT, db.items.dmr_l10.weapon, 0.0, -1)
-	var seen := _run(sim, 0.5)
-	check("enemy_hit" in seen, "내 총알은 엄폐물을 넘어 여러 tick 뒤에도 맞음")
-	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.LEFT)]
-	seen = _run(sim, 1.0)
-	check(sim.enemies[0].state == "attack" and not "shot" in seen and sim.enemies[0].pos.distance_to(Vector2(18.5, 10.5)) > 1.0, "적은 엄폐물에 대고 쏘지 않고 돌아서 옴")
-	_run(sim, 6.0)
-	check(sim.player.hp < float(db.rules.player.hp) or sim.outcome == "died", "돌아온 적은 쏜다")
+	var over := 0
+	for i in 45:
+		sim.player.hp = float(db.rules.player.hp)
+		sim.tick(1.0 / 30.0, {})
+		over += 1 if sim.enemies[0].pos.x > 14.0 and sim.events.any(func(ev): return ev.type == "shot") else 0
+	check(over >= 2, "적은 엄폐물 뒤의 나를 돌아 들어올 때까지 기다리지 않고 넘겨 쏨 (1.5초에 %d발)" % over)
 
 	# 풀숲: 가만히 있으면 적의 시야 거리가 절반
 	L = _room_layout(30, 30)
@@ -2493,6 +2510,27 @@ func _test_windows_023() -> void:
 		broke += glass.call(sim)
 		sparks += sim.events.filter(func(e): return e.type == "impact").size()
 	check(broke == 1 and sparks == 0 and sim.bullets.is_empty(), "위층 창밖으로 쏜 총알은 유리만 깨고 사라짐")
+
+	# 위층 창으로 바깥 땅이 보인다. 벽 너머, 아래층 안, 맨 땅에서 위층 안은 여전히 안 보인다
+	T = _tower_layout()
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	sim.player.pos = Vector2(13.5, 24 + 11.5)
+	sim.player.facing = Vector2.RIGHT
+	var sees := func(x: float, y: float) -> bool: return Senses.can_see(sim, Vector2(x, y))
+	check(sees.call(20.5, 11.5) and not sees.call(16.5, 8.5) and not sees.call(8.5, 20.5), "2층 창으로 보이는 땅만 보임")
+	check(sees.call(12.5, 24 + 11.5) and not sees.call(12.5, 11.5) and not sees.call(12.5, 48 + 11.5) and not sees.call(20.5, 24 + 11.5), "건물 안은 같은 층만 보임")
+	var lit: PackedVector2Array = Senses.vision_polygon(sim)
+	check(Geometry2D.is_point_in_polygon(Vector2(20.5, 11.5), lit) and not Geometry2D.is_point_in_polygon(Vector2(16.5, 8.5), lit), "밝아지는 자리도 같음")
+	sim.enemies = [_idle_enemy(Vector2(20.5, 11.5), Vector2.LEFT)]
+	sim.enemies[0].id = "target_dummy"
+	sim.tick(dt, {})
+	check(sim.enemies[0].seen and Gunplay.auto_target(sim, 30.0, Vector2.RIGHT) == -1, "창밖 땅의 적이 보임 (아직 겨누지는 못함)")
+	Interact.shatter(sim, Vector2i(14, 24 + 11), Vector2i.RIGHT, true)
+	check(sees.call(20.5, 11.5), "깨진 창으로도 보임")
+	sim.player.pos = Vector2(20.5, 11.5)
+	sim.player.facing = Vector2.LEFT
+	check(sees.call(16.5, 11.5) and not sees.call(13.5, 11.5) and not sees.call(13.5, 24 + 11.5), "땅에서는 위층 창 안이 안 보임")
 
 	# 생성 지도: 창은 건물 바깥벽에만, 잠긴 방에는 없고, 다른 건물에는 층마다 있다
 	var inside := 0
@@ -3198,7 +3236,7 @@ func _test_combat_fx_029() -> void:
 			far = [maxf(far[0], absf(a[Mesh.ARRAY_VERTEX][i].x) * 2.0), maxf(far[1], a[Mesh.ARRAY_COLOR][i].r)]
 	check(far[0] < RaidFx.TRACER_W * 0.2 and far[1] == 0.0, "꼬리 끝은 가늘고 투명함")
 	sim.events.clear()
-	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1}]
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "cover_from": INF}]
 	while not sim.bullets.is_empty():
 		raid._physics_process(1.0 / 60.0)
 	check(fx._trails.size() == 1 and absf(fx._trails[0].len - 5.6) < 0.3, "맞은 뒤에도 궤적이 남음: %s" % [fx._trails])
@@ -3246,7 +3284,7 @@ func _test_combat_fx_029() -> void:
 	check(is_equal_approx(bars._cuts[7].ghost, bars.items[0].ratio), "출혈로 줄어도 다 깎임")
 	# 쓰러진 적의 막대는 다 깎일 때까지 남는다
 	sim.enemies[0].hp = 1.0
-	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1}]
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "cover_from": INF}]
 	while not sim.bullets.is_empty():
 		raid._physics_process(1.0 / 60.0)
 	check(sim.enemies[0].hp <= 0.0, "적이 쓰러짐")
@@ -4472,21 +4510,18 @@ func _test_ai_cover_043() -> void:
 	sim.enemies[0].pos = Vector2(35.5, 14.5)
 	check(Cover.find(sim, sim.enemies[0], gun).size() == 2, "같은 자리도 가까이 있으면 씀")
 
-	# 낮은 엄폐물에 붙은 적은 나만 못 맞히는 자리다: 거기서는 쏘지 않고 나온다
+	# 낮은 엄폐물에 붙은 적: 나와 똑같이 총알의 일부만 막히므로 비키지 않고 그 자리에서 쏜다
 	var low := _room_layout(40, 24)
 	for y in range(8, 17):
 		_set_cell(low, 20, y, Grid.COVER)
-	for kind in ["scrapper", "rifleman"]:
-		sim = make.call(kind, Vector2(21.5, 12.5), low)
-		fair = true
-		var shots := 0
-		for i in 30 * 8:
-			sim.player.hp = 200.0
-			sim.tick(dt, {})
-			if sim.events.any(func(ev): return ev.type == "shot"):
-				shots += 1
-				fair = fair and Cover.duel(sim, sim.enemies[0].pos, sim.player.pos)
-		check(fair and shots > 0, "규칙 5: %s은 서로 맞힐 수 있는 자리에서만 쏨 (%d발)" % [kind, shots])
+	sim = make.call("scrapper", Vector2(21.5, 12.5), low)
+	var first := INF
+	for i in 30 * 8:
+		sim.player.hp = 200.0
+		sim.tick(dt, {})
+		if first == INF and sim.events.any(func(ev): return ev.type == "shot"):
+			first = sim.enemies[0].pos.distance_to(Vector2(21.5, 12.5))
+	check(first < 2.0, "낮은 엄폐물 너머로 바로 쏨 (첫 발까지 %.1fm 움직임)" % first)
 
 	# 숨을 데가 없는 방: 외치고 트인 곳에서 싸운다. 옆으로 돌아 들어가면 숨은 자리를 버린다
 	sim = make.call("rifleman", Vector2(20.5, 12.5), _room_layout(40, 24))
@@ -5795,7 +5830,9 @@ func _test_buildings() -> void:
 	blocks.update(1.0, Vector2(10, 10), 2, 8.0, {})
 	check(shown.call() == [true, true, true, false], "3층에 오르면 3층이 켜짐")
 	blocks.update(1.0, Vector2(10, 15.5), 1, 8.0, {})
-	check(shown.call() == [true, true, true, true], "다른 건물 2층에서 옆 건물은 덮인 그대로")
+	check(shown.call() == [true, true, false, false], "다른 건물 2층에서 창밖으로 보는 옆 건물은 그 층까지 걷힘")
+	blocks.update(1.0, Vector2(20, 20), 1, 5.0, {})
+	check(shown.call() == [true, true, true, true], "2층에서도 시야 거리 밖의 건물은 덮인 그대로")
 	var half := RaidBlocks.STORY / 2.0
 	var smooth := true
 	for f in 2:  # 서쪽 줄로 올라 층계참에서 돌아 동쪽 줄로: 높이가 끊기지 않고 한 층 오른다

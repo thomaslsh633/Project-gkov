@@ -12,21 +12,25 @@ const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알�
 
 
 ## 지금 화면이 보는 눈: 드론을 조종하는 동안은 드론, 아니면 나. walls·size: 광선을 쏠 지도, half: 시야각의 절반(라디안),
-## near: 방향과 상관없이 보이는 거리, far: 시야 거리, corners: 그림자가 시작될 수 있는 점들, smokes: 시야를 가리는 연막
+## near: 방향과 상관없이 보이는 거리, far: 시야 거리, corners: 그림자가 시작될 수 있는 점들, smokes: 시야를 가리는 연막.
+## level: 위층 높이에서 보는 눈이면 그 층. 창밖의 땅과 옆 건물의 같은 층이 함께 보인다 (pos는 평면 위치).
+## shortcut: 땅 위의 담과 창 바로 밑은 가리지 않는다(높이를 모른다). 높이 사격을 넣을 때 눈높이로 잰다 (docs/height-plan.md)
 static func eye(sim) -> Dictionary:
 	if Drone.piloting(sim):
 		return Drone.eye(sim)
-	return {"walls": sim.layout.walls, "size": sim.layout.size, "pos": sim.player.pos, "facing": sim.player.facing, "half": _vision_half(sim),
+	var out := {"walls": sim.layout.walls, "size": sim.layout.size, "pos": sim.player.pos, "facing": sim.player.facing, "half": _vision_half(sim),
 		"near": float(sim.rules.vision.near_radius), "far": vision_range(sim), "corners": sim.corners[floori(sim.player.pos.y / sim.rows)], "smokes": sim.smokes}
+	var story: int = sim.floor_of(sim.player.pos)
+	return Drone.aloft(sim, story, out) if story > 0 else out
 
 
 ## 가까운 원(near) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
 static func can_see(sim, pos: Vector2) -> bool:
-	if Drone.piloting(sim):
-		if not Drone.uncovered(sim, pos):
+	var e := eye(sim)
+	if e.has("level"):
+		if not Drone.uncovered(sim, pos, e.level):
 			return false
 		pos = sim.flat(pos)
-	var e := eye(sim)
 	var to: Vector2 = pos - e.pos
 	var d: float = to.length()
 	if d > e.far or (d > e.near and absf(e.facing.angle_to(to)) > e.half):

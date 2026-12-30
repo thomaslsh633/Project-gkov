@@ -9,7 +9,7 @@ const FIGHT := 0.35    # 싸우기 좋은 거리: 무기 사거리의 이 비율
 const FAR_COST := 0.4  # 좋은 거리에서 1m 벗어난 것은 이만큼 더 걷는 것과 같다
 
 
-## a에서 쏜 총알이 b에 닿는지 (쏘는 사람 바로 앞의 낮은 엄폐물은 넘긴다)
+## a에서 쏜 총알이 막히지 않고 b에 닿는지: 낮은 엄폐물은 총알을 얼마쯤만 막지만(rules.cover_block) 여기서는 막는 것으로 친다. 쏘는 사람 바로 앞의 것은 넘긴다
 static func hits(sim, a: Vector2, b: Vector2) -> bool:
 	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
 
@@ -19,7 +19,7 @@ static func open(sim, a: Vector2, b: Vector2) -> bool:
 	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, 0.0)
 
 
-## 서로 맞힐 수 있는지. 적은 이런 자리에서만 쏜다: 나만 못 맞히는 자리에서 쏘면 불공평하다
+## 서로 막힘없이 맞힐 수 있는지. 옆으로 도는 적은 내 엄폐물이 소용없는 이런 자리를 찾는다
 static func duel(sim, a: Vector2, b: Vector2) -> bool:
 	return hits(sim, a, b) and hits(sim, b, a)
 
@@ -45,7 +45,7 @@ static func find(sim, e: Dictionary, w: Dictionary) -> Array:
 		if cost < best_cost and at.distance_to(threat) > float(ai.cover_near) and not c in taken and not hits(sim, threat, at):
 			for dir in SIDES:
 				var out := Grid.walk(sim.layout.walls, sim.layout.size, sim.rows, c, dir)
-				if out != c and duel(sim, sim.center(out), threat):
+				if out != c and hits(sim, threat, sim.center(out)):  # 내가 낮은 엄폐물 뒤에 있어도 나와서 쏜다. 나도 막힘없이 맞힐 수 있는 자리만
 					best = [at, sim.center(out)]
 					best_cost = cost
 					break

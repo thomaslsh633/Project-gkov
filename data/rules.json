@@ -42,6 +42,7 @@
   "weapon_wear_per_shot": 0.25,
   "worn_spread_max": 1.0,
   "blast_edge_mult": 0.3,
+  "cover_block": 0.6,
 
   "enemy_reaction_sec": 0.5,
   "enemy_spread_mult": 2.0,

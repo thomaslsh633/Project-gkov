@@ -418,14 +418,18 @@ static func band(sim) -> int:
 ## Senses.eye의 드론 쪽: 사방을 본다
 static func eye(sim) -> Dictionary:
 	var d: Dictionary = sim.drone
-	var level := band(sim)
 	var far := float(sim.db.items[d.stack.id].drone.vision) * float(sim.cond.get("vision", 1.0))
-	return {"walls": sim.sky[level].walls, "size": Vector2i(sim.layout.size.x, sim.rows), "pos": d.pos, "facing": d.facing, "half": PI, "near": far, "far": far,
+	return aloft(sim, band(sim), {"pos": d.pos, "facing": d.facing, "half": PI, "near": far, "far": far})
+
+
+## level층 높이에서 보는 눈: 그 높이의 하늘 지도로, 평면 위치로 본다 (드론, 위층의 나)
+static func aloft(sim, level: int, looks: Dictionary) -> Dictionary:
+	return looks.merged({"level": level, "walls": sim.sky[level].walls, "size": Vector2i(sim.layout.size.x, sim.rows), "pos": sim.flat(looks.pos),
 		"corners": sim.sky[level].corners,
-		"smokes": sim.smokes.filter(func(s): return sim.floor_of(s.pos) == level).map(func(s): return {"pos": sim.flat(s.pos), "r": s.r})}
+		"smokes": sim.smokes.filter(func(s): return sim.floor_of(s.pos) == level).map(func(s): return {"pos": sim.flat(s.pos), "r": s.r})}, true)
 
 
-## 그 자리가 드론에게서 지붕이나 바닥에 덮이지 않는지: 건물 안은 같은 높이의 층만, 야외는 땅 위 전부
-static func uncovered(sim, at: Vector2) -> bool:
+## 그 자리가 level층 높이의 눈에게서 지붕이나 바닥에 덮이지 않는지: 건물 안은 같은 높이의 층만, 야외는 땅 위 전부
+static func uncovered(sim, at: Vector2, level: int) -> bool:
 	var story: int = sim.floor_of(at)
-	return story == (0 if _roof(sim, sim.flat(at), 0.0) == 0.0 else band(sim))
+	return story == (0 if _roof(sim, sim.flat(at), 0.0) == 0.0 else level)

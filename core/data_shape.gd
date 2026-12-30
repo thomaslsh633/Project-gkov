@@ -112,7 +112,7 @@ const SHAPE := {
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"interact_range": "num>0", "extract_radius": "num>0",
 		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",
-		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0",
+		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0", "cover_block": "num>=0",
 		"enemy_reaction_sec": "num>=0", "enemy_spread_mult": "num>=0",
 		"enemy_ai": {"near_sense": "num>=0", "search_sec": "num>=0", "patrol_speed_mult": "num>=0", "patrol_wait": "range",
 			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0",

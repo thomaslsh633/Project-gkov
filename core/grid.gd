@@ -5,7 +5,7 @@ extends RefCounted
 
 const OPEN := 0
 const WALL := 1    # 이동·시야·총알을 모두 막는다
-const COVER := 2   # 낮은 엄폐물·난간: 이동과 총알을 막고 시야는 통과한다
+const COVER := 2   # 낮은 엄폐물·난간: 이동을 막고 총알은 얼마쯤 막는다(rules.cover_block). 시야는 통과한다
 const GRASS := 3   # 풀 (칸에만): 아무것도 막지 않는다 (안에 가만히 있으면 숨는다)
 const DOOR := 4    # 닫힌 문 (경계에만): 벽과 같다. 열면 OPEN이 된다
 const STEP := 5    # 층계참 한가운데 (경계에만): 동쪽으로 넘으면 위층, 서쪽으로 넘으면 아래층. 건너편은 다른 층이라 보이지 않는다
@@ -136,7 +136,7 @@ static func _solid(walls: PackedByteArray, size: Vector2i, axis: int, line: int,
 
 
 ## 벽 앞면까지의 거리 (없으면 max_dist). dir은 정규화된 벡터.
-## cover_from: 이 거리부터는 낮은 엄폐물에도 막힌다. 시야 = INF(안 막힘), 총알 = OVER_COVER, 폭발 = 0
+## cover_from: 이 거리부터는 낮은 엄폐물에도 막힌다. 시야와 넘어가는 총알 = INF(안 막힘), 낮게 나는 총알 = OVER_COVER, 폭발 = 0
 ## 시야 다각형이 한 프레임에 수백 번 부르므로 at·side를 풀어 썼다
 static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vector2, max_dist: float, cover_from := INF) -> float:
 	var x := floori(from.x)

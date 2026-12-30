@@ -29,7 +29,7 @@ func _initialize() -> void:
 	var fired_at := []   # 나를 쏜 거리
 	var at_once := {}    # 동시에 나를 보는 적의 수 -> tick 수
 	var first := {"모두": 0, "못 본 적": 0, "못 본 적이 맞힘": 0}
-	var unfair := 0
+	var shielded := 0
 	var unaware := 0
 	var overlap := 0
 	var alert := 0
@@ -108,7 +108,7 @@ func _initialize() -> void:
 					if sim.enemies[ev.by].get("act") != "pin":
 						fired_at.append(sim.enemies[ev.by].pos.distance_to(sim.player.pos))
 					if sim.enemies[ev.by].get("act") != "pin" and not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
-						unfair += 1
+						shielded += 1
 					if not fired.has(ev.by):
 						fired[ev.by] = true
 						first["모두"] += 1
@@ -154,7 +154,7 @@ func _initialize() -> void:
 	print("  나를 본 뒤 버틴 시간: 모두 %s초 (%d명) %s | 나를 알아보기 전에 죽음 %d%%" % [_mid(all), all.size(), lived.keys().map(func(id): return "%s %s" % [id, _mid(lived[id])]), 100 * unaware / maxi(1, unaware + all.size())])
 	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 교전당 적 %s명, 큰 10%%의 경계 %s명 | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), _mid(crowd), _mid(crowd, 0.9), 100 * pair / maxi(1, busy)])
 	print("  반격도 못 하고 쓰러짐: %s | 나를 쏜 거리 중앙 %sm, 먼 10%%의 경계 %sm" % [", ".join(["10m 안", "10~18m", "18m 밖"].filter(func(b): return died.has(b)).map(func(b): return "%s %d%% (%d명)" % [b, 100 * died[b][1] / died[b][0], died[b][0]])), _mid(fired_at), _mid(fired_at, 0.9)])
-	print("  적마다 첫 발 %s | 나는 못 맞히는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, unfair, 100.0 * overlap / maxi(1, alert)])
+	print("  적마다 첫 발 %s | 내 총알은 반블록에 걸리는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, shielded, 100.0 * overlap / maxi(1, alert)])
 	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
 	print("  %s, 수류탄 피해 %d" % [acts, blast])
 	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])

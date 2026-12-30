@@ -70,7 +70,7 @@ var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거�
 var blasts: Array = []   # 곧 터질 파편 수류탄 {pos, radius, k(0~1), foe} (Throwables가 tick마다 채운다)
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 칸에 있거나 없다
-var sky: Array = []      # 드론이 날고 보는 지도 (Drone.open_sky)
+var sky: Array = []      # 층 높이마다의 하늘 지도: 드론이 날고 보고, 위층의 내가 창밖을 본다 (Drone.open_sky)
 var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가운데 값이 높이), speed, left, w, map} (Gunplay.shoot_drone)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
@@ -144,8 +144,8 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			if layout.walls[i] >> look[0] & 7 == Grid.WINDOW:
 				var c := Vector2i(i % layout.size.x, i / layout.size.x)
 				posts.append_array([c, c + look[1]].filter(func(p): return astar.has_point(point_id(p))).map(center))
-	if loadout.equipment.get(Drone.SLOT) != null:
-		Drone.open_sky(self)  # 띄우는 순간 끊기지 않게 로딩 중에
+	if loadout.equipment.get(Drone.SLOT) != null or layout.get("buildings", []).any(func(b): return b.floors > 1):
+		Drone.open_sky(self)  # 드론을 띄우거나 위층에 올라서는 순간 끊기지 않게 로딩 중에
 
 
 func tick(dt: float, input: Dictionary) -> void:
