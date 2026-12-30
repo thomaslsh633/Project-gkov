@@ -45,7 +45,8 @@ static func nearest_crate(sim) -> int:
 static func open_crate(sim, i: int) -> void:
 	var c: Dictionary = sim.crates[i]
 	if c.items == null:
-		c.items = Loot.roll(sim.db.loot_tables[c.table], sim.rng).map(func(r): return Inventory.new_stack(sim.db.items, r.id, int(r.qty)))
+		c.items = (Loot.carried(sim.db, sim.enemies[c.enemy], sim.rng) if c.body else []) \
+				+ Loot.roll(sim.db.loot_tables[c.table], sim.rng).map(func(r): return Inventory.new_stack(sim.db.items, r.id, int(r.qty)))
 	sim.opened = i
 	sim.player.search = -2  # 버튼을 뗄 때까지 다시 열지 않는다
 	sim.events.append({"type": "opened", "index": i})

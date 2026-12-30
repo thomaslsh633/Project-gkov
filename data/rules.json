@@ -46,7 +46,10 @@
   "enemy_reaction_sec": 0.5,
   "enemy_spread_mult": 2.0,
   "enemy_ai": { "near_sense": 2.0, "search_sec": 3.0, "patrol_speed_mult": 0.5, "patrol_wait": [1.0, 3.0],
-                "rush_keep": 1.5, "ranged_keep_mult": 0.6, "door_sec": 0.4 },
+                "rush_keep": 1.5, "ranged_keep_mult": 0.6, "door_sec": 0.4,
+                "notice_sec": [0.15, 0.6], "forget_sec": 2.0, "view_mult": [1.4, 0.8], "turn_deg": 290, "guess_range": 8.0, "guess_deg": 17,
+                "loose_mult": 2.5, "loose_sec": 1.5, "warn_gap": 0.8, "warn_sec": 0.7,
+                "cover_steps": 7, "cover_near": 4.0, "hide_sec": [0.7, 1.4], "peek_sec": 2.2 },
   "noise": { "walk": 8, "step": 14, "talk": 14, "door": 16, "shot": 45 },
 
   "lift": { "floor_sec": 1.5, "door_sec": 0.6 }

@@ -45,8 +45,9 @@ const SHAPE := {
 	"enemies": {"*": {
 		"id": "text", "name": "text", "hp": "num>0", "xp?": "num>=0", "move_speed": "num>=0", "behavior": "text",
 		"weapon": "text", "armor?": "text", "helmet?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
-		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"]},
-		"skin": "text", "drop_table": "text",
+		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"], "cover?": ["text"], "nowhere?": ["text"]},
+		"turn_deg?": "num>0",  # 몸을 돌리는 빠르기(초당 도). 없으면 rules.enemy_ai의 값
+		"skin": "text", "drop_table": "text", "gear_dur?": "range", "spare_ammo?": "range",  # 쓰러지면 남기는 총·방어구의 내구도 비율과 예비 탄
 	}},
 	"npcs": {"*": {"id": "text", "name": "text", "skin": "text", "lines": ["text"]}},  # 레이드에서 말을 거는 사람
 	"maps": {"*": {
@@ -110,7 +111,10 @@ const SHAPE := {
 		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0",
 		"enemy_reaction_sec": "num>=0", "enemy_spread_mult": "num>=0",
 		"enemy_ai": {"near_sense": "num>=0", "search_sec": "num>=0", "patrol_speed_mult": "num>=0", "patrol_wait": "range",
-			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0"},
+			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0",
+			"notice_sec": "range", "forget_sec": "num>0", "view_mult": ["num>0", 2], "turn_deg": "num>0", "guess_range": "num>0", "guess_deg": "num>=0",  # 알아보는 시간·시야각 배율은 [코앞, 시야 끝]
+			"loose_mult": "num>0", "loose_sec": "num>0", "warn_gap": "num>0", "warn_sec": "num>=0",  # 첫 탄퍼짐, 못 본 적의 첫 발이 비켜 가는 거리와 그 뒤 쉬는 시간
+			"cover_steps": "int>0", "cover_near": "num>=0", "hide_sec": "range", "peek_sec": "num>0"},
 		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
 		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
 	},

@@ -171,7 +171,7 @@ static func update(sim, dt: float) -> void:
 		if t.hit == -1:
 			hit_player(sim, b.w, b.dir, flown)
 		elif t.hit >= 0:
-			hit_enemy(sim, t.hit, b.w, flown)
+			hit_enemy(sim, t.hit, b.w, b.pos - b.dir * (flown - t.dist), flown)
 		var stop: Vector2 = b.pos + b.dir * t.dist
 		var through := Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
@@ -202,7 +202,7 @@ static func swing(sim, ws: Dictionary) -> void:
 		if sim.enemies[i].hp > 0.0 and to.length() <= reach(ws) \
 				and absf(sim.player.facing.angle_to(to)) <= deg_to_rad(float(ws.arc_deg)) / 2.0 \
 				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, sim.enemies[i].pos):
-			hit_enemy(sim, i, ws)
+			hit_enemy(sim, i, ws, sim.player.pos)
 	Interact.break_glass(sim, sim.player.pos, sim.player.pos + sim.player.facing * (Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, sim.player.facing, reach(ws)) + 0.02), true)
 	EnemyAI.hear(sim, sim.player.pos, float(sim.rules.player.step_noise_range))
 
@@ -250,7 +250,8 @@ static func hit_player(sim, w: Dictionary, dir: Vector2, flown := 0.0) -> void:
 		sim.events.append({"type": "bleed"})
 
 
-static func hit_enemy(sim, index: int, w: Dictionary, flown := 0.0) -> void:
+## from: 어느 쪽에서 맞았는지 (쏜 곳이나 터진 곳)
+static func hit_enemy(sim, index: int, w: Dictionary, from: Vector2, flown := 0.0) -> void:
 	var e: Dictionary = sim.enemies[index]
 	var def: Dictionary = sim.db.enemies[e.id]
 	var head := _head(sim, w)
@@ -259,10 +260,7 @@ static func hit_enemy(sim, index: int, w: Dictionary, flown := 0.0) -> void:
 	var r := Combat.hit(w, {"dur": e[slot + "_dur"]} if armor else null, armor, sim.rules, flown, head)
 	e[slot + "_dur"] = maxf(0.0, r.armor_dur)
 	e.hp -= r.damage
-	if e.state != "attack":
-		e.state = "search"
-		e.last_known = sim.player.pos
-		EnemyAI.path_to(sim, e, sim.player.pos)
+	EnemyAI.hurt(sim, e, from)
 	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage, "head": head})
 	if e.hp <= 0.0:
 		kill_enemy(sim, index)

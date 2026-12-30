@@ -58,7 +58,7 @@ class Ring extends Control:
 
 
 ## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{id: 누구인지, pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
-## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), fill: 나를 알아본 정도 0~1(배지의 테두리가 차오른다), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 ## 줄어든 체력은 옅은 잔상으로 잠깐 남는다.
 class HealthBars extends Control:
 	const W := 48.0
@@ -99,7 +99,7 @@ class HealthBars extends Control:
 				continue
 			var c := top - Vector2(0, 13)  # 지름 24 배지
 			draw_circle(c, 12.0, Color(0, 0, 0, 0.6))
-			draw_arc(c, 12.0, 0, TAU, 24, Color(1, 1, 1, 0.9), 2.0 if mark == "!" else 1.5, true)
+			draw_arc(c, 12.0, -PI / 2.0, -PI / 2.0 + TAU * it.get("fill", 1.0), 24, Color(1, 1, 1, 0.9), 1.5 if mark == "?" and it.get("fill", 1.0) >= 1.0 else 2.5, true)
 			if mark == "reload":  # 돌아가는 화살표
 				draw_arc(c, 6.0, -PI * 0.4, PI * 1.2, 16, Color.WHITE, 2.0, true)
 				var tip := c + Vector2.from_angle(-PI * 0.4) * 6.0

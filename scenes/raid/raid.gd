@@ -323,11 +323,11 @@ func _process(dt: float) -> void:
 			bars.append({"id": k, "pos": _cam.unproject_position(_at(e.pos, HEAD_HEIGHT)), "ratio": 0.0})
 		if not e.seen:
 			continue
-		var mark: String = "reload" if e.reload_left > 0.0 else {"search": "?", "attack": "!"}.get(e.state, "")
+		var mark: String = "reload" if e.reload_left > 0.0 else "?" if e.glimpse else {"search": "?", "attack": "!"}.get(e.state, "")
 		var lines: Array = sim.db.enemies[e.id].get("callouts", {}).get(e.say, []) if e.say_t > 0.0 else []
 		if e.hp < e.hp_max or mark != "" or not lines.is_empty():
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
-				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "say": "" if lines.is_empty() else lines[k % lines.size()]})
+				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "fill": e.sus if e.glimpse else 1.0, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
 	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p),
 			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))))

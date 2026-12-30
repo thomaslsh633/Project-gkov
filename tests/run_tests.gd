@@ -37,6 +37,7 @@ const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const RangeLayout = preload("res://core/range_layout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Cover = preload("res://core/cover.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
 const Bag = preload("res://core/bag.gd")
@@ -95,6 +96,9 @@ func _initialize() -> void:
 		_test_drone_040()
 		_test_drone_items_040()
 		_test_drone_inside_041()
+		_test_ai_fair_043()
+		_test_ai_cover_043()
+		_test_body_loot_043()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -1460,7 +1464,8 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false}
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false,
+		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -1788,7 +1793,7 @@ func _test_tiles_017() -> void:
 	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]  # 11m (약탈자 시야 16m)
 	sim.tick(1.0 / 30.0, {})
 	check(sim.enemies[0].state == "patrol" and sim.hud().status.begins_with("풀숲"), "풀숲에 가만히 있으면 11m 앞 적도 못 봄")
-	sim.tick(1.0 / 30.0, {"move": Vector2(0.4, 0.0)})
+	_run(sim, 0.6, {"move": Vector2(0.4, 0.0)})
 	check(sim.enemies[0].state == "attack" and sim.enemies[0].say == "spot" and sim.enemies[0].say_t > 0.0, "움직이면 들키고 '발견'을 외침")
 
 	# 잠긴 문: 열쇠가 없으면 알림, 있으면 한 번 쓰고 열린다
@@ -1871,7 +1876,7 @@ func _test_raid_017() -> void:
 		if absf(p.y - 10.5) < 0.05 and p.x > 6.0:
 			reach = maxf(reach, p.x)
 	check(absf(reach - 7.5) < 0.05, "보이는 영역도 연막 앞에서 끊김 (%.2f)" % reach)
-	_run(sim, 5.1)
+	_run(sim, 5.6)
 	check(sim.smokes.is_empty() and sim.enemies[0].state == "attack", "연막이 걷히면 다시 봄")
 
 	# 소음 유인기: 순찰 중인 적이 떨어진 자리로 온다
@@ -1903,7 +1908,7 @@ func _test_raid_017() -> void:
 	sim.player.pos = Vector2(5.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
-	sim.tick(1.0 / 30.0, {})
+	_run(sim, 0.6)
 	check(Senses.can_see(sim, Vector2(24.5, 10.5)) and sim.enemies[0].state == "attack", "손전등: 멀리 보이지만 들킴")
 	for id in ["day", "rain"]:
 		sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, {}, db.conditions[id])
@@ -2415,9 +2420,10 @@ func _test_windows_023() -> void:
 	# 적도 창 너머로 보고 쏜다
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, _split_layout(Grid.WINDOW))
 	sim.player.pos = Vector2(8.5, 10.5)
+	sim.player.facing = Vector2.RIGHT
 	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.LEFT), _idle_enemy(Vector2(12.5, 4.5), Vector2.UP)]
 	broke = 0
-	for i in 45:
+	for i in 75:
 		sim.tick(dt, {})
 		broke += glass.call(sim)
 	check(sim.player.hp < float(db.rules.player.hp) and broke == 1, "적이 창 너머로 쏘면 유리가 깨지고 맞음")
@@ -2870,7 +2876,7 @@ func _test_lift_026() -> void:
 	sim.enemies = []
 	_run(sim, 5.0)
 	sim.enemies = [_idle_enemy(Vector2(23.0, 12.5), Vector2.UP)]
-	_run(sim, 0.1)
+	_run(sim, 0.6)
 	check(sim.enemies[0].state == "attack", "열린 문 너머로 적이 나를 봄")
 	Lift.go(sim, l, 2)
 	_run(sim, 2.0)
@@ -3528,7 +3534,7 @@ func _test_damage_037() -> void:
 	check(is_equal_approx(fire.call(1.0, 5, "heavy_guard")[0].damage, 33.0 * 2 / 5), "중무장 경비: 헬멧이 머리 명중도 줄임")
 	var sim = head[2]
 	sim.events.clear()
-	Gunplay.hit_enemy(sim, 0, db.items.melee_axe.weapon)
+	Gunplay.hit_enemy(sim, 0, db.items.melee_axe.weapon, sim.player.pos)
 	Throwables.explode(sim, sim.enemies[0].pos + Vector2(0.5, 0), db.items.throw_frag["throw"])
 	var others: Array = sim.events.filter(func(e): return e.type == "enemy_hit")
 	check(others.size() == 2 and others.all(func(e): return not e.head), "근접과 폭발은 머리 판정이 없음")
@@ -4255,6 +4261,265 @@ func _test_drone_repair_041() -> void:
 
 
 ## 0.40 드론 화면: 버튼, 카메라, 스틱, 배터리 막대
+## 0.43 공정한 적: 보거나 듣거나 맞은 것만 안다. 번호는 docs/ai-plan.md 6장의 규칙
+func _test_ai_fair_043() -> void:
+	var dt := 1.0 / 30.0
+	var L := _room_layout(40, 24)
+	var set_up := func(me: Vector2, my_facing: Vector2, at: Vector2, facing: Vector2, kind := "scrapper", seed := 1):
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), seed, L)
+		sim.player.pos = me
+		sim.player.facing = my_facing
+		sim.enemies = [_idle_enemy(at, facing)]
+		sim.enemies[0].id = kind
+		return sim
+
+	# 1. 등 뒤에서 맞은 적은 방향만 안다
+	var gun: Dictionary = db.items.pistol_p12.weapon
+	for seed in 8:
+		var sim = set_up.call(Vector2(4.5, 12.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.RIGHT, "scrapper", seed)
+		Gunplay.hit_enemy(sim, 0, gun, sim.player.pos)
+		var e: Dictionary = sim.enemies[0]
+		var to: Vector2 = e.last_known - e.pos
+		check(e.state == "search" and not e.path.is_empty() and to.length() < 8.0 and absf(to.angle_to(Vector2.LEFT)) < deg_to_rad(18), "맞은 쪽으로 8m 안을 짐작 (%s)" % to)
+		var guess: Vector2 = e.last_known
+		sim.player.pos = Vector2(4.5, 3.5 + seed)
+		sim.tick(dt, {})
+		check(e.last_known == guess, "규칙 1: 안 보이는 내가 자리를 옮겨도 기억은 그대로")
+	var sim = set_up.call(Vector2(4.5, 4.5), Vector2.DOWN, Vector2(20.5, 12.5), Vector2.RIGHT)
+	Throwables.explode(sim, Vector2(22.5, 12.5), db.items.throw_frag["throw"])
+	check(sim.enemies[0].last_known.distance_to(Vector2(22.5, 12.5)) < 1.5, "폭발에 맞으면 내가 아니라 터진 곳을 본다")
+	sim = set_up.call(Vector2(4.5, 12.5), Vector2.RIGHT, Vector2(20.5, 16.5), Vector2.UP)
+	EnemyAI.notice(sim, Vector2(20.5, 12.5))
+	check(sim.enemies[0].state == "search" and sim.enemies[0].last_known.distance_to(sim.player.pos) > 7.0 and sim.enemies[0].last_known.x < 14.0, "레이저를 본 적도 빛이 온 쪽만 안다")
+
+	# 2. 의심 게이지: 가까울수록 빨리 차고, 차기 전에는 쏘지 않는다
+	var times := []
+	for gap in [3.0, 9.0, 15.0]:
+		sim = set_up.call(Vector2(20.5 - gap, 12.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.LEFT)
+		var n := 0
+		while sim.enemies[0].state != "attack" and n < 60:
+			check(sim.bullets.is_empty(), "규칙 2: 알아보기 전에는 쏘지 않음")
+			sim.tick(dt, {})
+			n += 1
+		times.append(n * dt)
+	check(times[0] < times[1] and times[1] < times[2] and times[0] >= 0.15 and times[2] <= 0.65, "의심 게이지는 가까울수록 빨리 참 %s" % [times])
+	sim = set_up.call(Vector2(8.5, 12.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.LEFT)
+	_run(sim, 0.3)
+	check(sim.enemies[0].glimpse and sim.enemies[0].state == "patrol" and sim.enemies[0].sus > 0.5, "의심하는 중")
+	sim.smokes = [{"pos": Vector2(14.5, 12.5), "r": 2.0, "left": 9.0}]
+	sim.tick(dt, {})
+	check(sim.enemies[0].state == "search" and sim.enemies[0].last_known == Vector2(8.5, 12.5), "다 차기 직전에 숨으면 본 자리로 확인하러 옴")
+	sim = set_up.call(Vector2(8.5, 12.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.LEFT)
+	_run(sim, 0.12)
+	sim.smokes = [{"pos": Vector2(14.5, 12.5), "r": 2.0, "left": 9.0}]
+	_run(sim, 1.0)
+	check(sim.enemies[0].state == "patrol" and sim.enemies[0].sus == 0.0, "잠깐 스친 것은 잊는다")
+	var hard = RaidSim.new(db, "factory", _raid_loadout(), 1, L, db.difficulty.hard)
+	hard.player.pos = Vector2(8.5, 12.5)
+	hard.enemies = [_idle_enemy(Vector2(20.5, 12.5), Vector2.LEFT)]
+	_run(hard, 0.35)
+	check(hard.enemies[0].state == "attack", "어려움은 더 빨리 알아봄")
+
+	# 몸을 돌리는 데 시간이 걸린다. 중무장 경비는 더 느리다
+	var turned := {}
+	for kind in ["rifleman", "heavy_guard"]:
+		sim = set_up.call(Vector2(19.0, 12.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.RIGHT, kind)
+		_run(sim, 0.2)
+		turned[kind] = absf(sim.enemies[0].facing.angle_to(Vector2.RIGHT))
+	check(turned.rifleman > turned.heavy_guard and turned.heavy_guard > 0.3 and turned.rifleman < 1.3, "돌아보는 데 걸리는 시간 %s" % turned)
+
+	# 가까이는 넓게, 멀리는 좁게 본다 (약탈자의 시야각은 100도)
+	sim = set_up.call(Vector2(2.5, 2.5), Vector2.RIGHT, Vector2(20.5, 12.5), Vector2.LEFT)
+	var at_deg := func(deg: float, gap: float): return EnemyAI.sees(sim, sim.enemies[0], Vector2(20.5, 12.5) + Vector2.LEFT.rotated(deg_to_rad(deg)) * gap, 2.0)
+	check(at_deg.call(60, 3.0) and not at_deg.call(60, 10.0) and at_deg.call(38, 10.0) and not at_deg.call(47, 14.0), "가까이는 넓게, 멀리는 좁게 봄")
+
+	# 3. 내가 못 본 적의 첫 발은 가만히 있어도 맞지 않고, 그 뒤로는 맞는다
+	for seed in 8:
+		sim = set_up.call(Vector2(8.5, 12.5), Vector2.LEFT, Vector2(18.5, 12.5), Vector2.LEFT, "rifleman", seed)
+		var shots := 0
+		var clean := true
+		var hurt := false
+		for i in 150:
+			sim.tick(dt, {})
+			for ev in sim.events:
+				shots += 1 if ev.type == "shot" else 0
+				if ev.type == "player_hit":
+					clean = clean and shots > 1
+					hurt = true
+		check(clean and hurt, "규칙 3: 못 본 적의 첫 발은 빗나감 (씨앗 %d)" % seed)
+		for way in [Vector2.UP, Vector2.DOWN]:  # 옆으로 걷고 있어도 총알 쪽으로 걸어 들어가지 않게
+			sim = set_up.call(Vector2(8.5, 12.5), Vector2.LEFT, Vector2(18.5, 12.5), Vector2.LEFT, "scrapper", seed)
+			while sim.enemies[0].mag == 12 and sim.time_left > 0.0:
+				sim.tick(dt, {"move": way * 0.9})
+			sim.enemies[0].fire_cd = 9.0
+			check(not "player_hit" in _run(sim, 0.6, {"move": way * 0.9}), "규칙 3: 걷고 있어도 첫 발은 빗나감 (씨앗 %d)" % seed)
+	sim = set_up.call(Vector2(8.5, 12.5), Vector2.RIGHT, Vector2(14.5, 12.5), Vector2.LEFT, "scrapper")
+	var spreads := []
+	for i in 90:
+		sim.player.hp = 200.0
+		sim.tick(dt, {})
+		if sim.events.any(func(ev): return ev.type == "shot"):
+			spreads.append(sim.enemies[0].loose)
+			check(sim.enemies[0].off == 0.0, "보이는 적은 첫 발부터 나를 겨눔")
+	check(spreads[0] > 1.5 and spreads[-1] == 1.0, "처음에는 탄이 넓게 퍼지고 오래 볼수록 정확해짐 (%.1f)" % spreads[0])
+
+
+## 0.43 엄폐 전투: 달려가 숨고, 숨어서 재장전하고, 한 걸음 나와 쏜다
+func _test_ai_cover_043() -> void:
+	var dt := 1.0 / 30.0
+	# 벽 기둥 하나가 있는 방
+	var L := _room_layout(40, 24)
+	for y in range(9, 12):
+		_set_cell(L, 22, y, Grid.WALL)
+	var make := func(kind: String, at: Vector2, layout: Dictionary):
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), 3, layout)
+		sim.player.pos = Vector2(10.5, 12.5)
+		sim.player.facing = Vector2.RIGHT
+		sim.rules = sim.rules.duplicate(true)
+		sim.enemies = [_idle_enemy(at, Vector2.LEFT)]
+		sim.enemies[0].id = kind
+		sim.enemies[0].mag = 30
+		return sim
+	var sim = make.call("rifleman", Vector2(21.5, 14.5), L)
+	var e: Dictionary = sim.enemies[0]
+	var acts := []
+	var fair := true
+	var loads := []
+	var peeked := 0
+	for i in 30 * 14:
+		sim.player.hp = 200.0
+		var was: float = e.reload_left
+		sim.tick(dt, {})
+		if acts.is_empty() or acts[-1] != e.act:
+			acts.append(e.act)
+		if e.act == "hide":
+			fair = fair and not Cover.hits(sim, sim.player.pos, e.pos)
+		if sim.events.any(func(ev): return ev.type == "shot"):
+			fair = fair and Cover.duel(sim, e.pos, sim.player.pos)
+			peeked += 1 if e.act in ["peek", "go"] else 0
+		if e.reload_left > 0.0 and was <= 0.0:
+			loads.append(e.act)
+	var order := "/".join(acts)
+	check("go/hide/peek/go/hide/peek" in order and peeked > 5, "숨었다가 나와 쏘기를 되풀이 (%s, %d발)" % [order.left(60), peeked])
+	check(fair, "규칙 5: 숨은 자리는 안 맞고, 쏘는 자리는 나도 맞힐 수 있음")
+	check(not loads.is_empty(), "탄이 떨어지면 재장전 %s" % [loads])
+
+	# 자리 고르기: 나에게 달려들어야 닿는 자리는 빼고, 동료가 맡은 자리는 피한다
+	sim = make.call("rifleman", Vector2(26.5, 10.5), L)
+	e = sim.enemies[0]
+	e.last_known = sim.player.pos
+	var gun: Dictionary = db.items.rifle_r5.weapon
+	var spot := Cover.find(sim, e, gun)
+	check(spot.size() == 2 and not Cover.hits(sim, sim.player.pos, spot[0]) and Cover.duel(sim, spot[1], sim.player.pos) and is_equal_approx(spot[0].distance_to(spot[1]), 1.0), "숨는 자리와 한 걸음 옆의 쏘는 자리 %s" % [spot])
+	var mate := _idle_enemy(Vector2(30.5, 20.5), Vector2.LEFT)
+	mate.act = "hide"
+	mate.spot = spot
+	sim.enemies.append(mate)
+	var other := Cover.find(sim, e, gun)
+	check(other.is_empty() or other[0] != spot[0], "동료가 맡은 자리는 피함")
+	# 숨을 데가 나에게 4m 다가간 기둥 뒤뿐인 구석
+	var nook := _room_layout(40, 24)
+	_set_cell(nook, 33, 16, Grid.WALL)
+	for i in 24:
+		_set_cell(nook, 36 + i % 3, 15 + i / 3, Grid.WALL)
+	sim = make.call("rifleman", Vector2(38.5, 14.5), nook)
+	sim.enemies[0].last_known = sim.player.pos
+	check(Cover.find(sim, sim.enemies[0], gun).is_empty(), "나에게 달려들어야 닿는 자리는 뺌")
+	sim.enemies[0].pos = Vector2(35.5, 14.5)
+	check(Cover.find(sim, sim.enemies[0], gun).size() == 2, "같은 자리도 가까이 있으면 씀")
+
+	# 낮은 엄폐물에 붙은 적은 나만 못 맞히는 자리다: 거기서는 쏘지 않고 나온다
+	var low := _room_layout(40, 24)
+	for y in range(8, 17):
+		_set_cell(low, 20, y, Grid.COVER)
+	for kind in ["scrapper", "rifleman"]:
+		sim = make.call(kind, Vector2(21.5, 12.5), low)
+		fair = true
+		var shots := 0
+		for i in 30 * 8:
+			sim.player.hp = 200.0
+			sim.tick(dt, {})
+			if sim.events.any(func(ev): return ev.type == "shot"):
+				shots += 1
+				fair = fair and Cover.duel(sim, sim.enemies[0].pos, sim.player.pos)
+		check(fair and shots > 0, "규칙 5: %s은 서로 맞힐 수 있는 자리에서만 쏨 (%d발)" % [kind, shots])
+
+	# 숨을 데가 없는 방: 외치고 트인 곳에서 싸운다. 옆으로 돌아 들어가면 숨은 자리를 버린다
+	sim = make.call("rifleman", Vector2(20.5, 12.5), _room_layout(40, 24))
+	var said := {}
+	for i in 90:
+		sim.player.hp = 200.0
+		sim.tick(dt, {})
+		said[sim.enemies[0].say] = true
+	sim.enemies[0].pos = Vector2(38.6, 12.5)  # 등이 벽에 닿아 있다
+	sim.player.pos = Vector2(31.5, 12.5)
+	var stepping := false
+	for i in 40:
+		sim.player.hp = 200.0
+		sim.tick(dt, {})
+		stepping = stepping or (i > 5 and sim.enemies[0].moving)
+	check(not stepping and sim.enemies[0].act == "", "벽에 등이 닿으면 제자리걸음을 하지 않음")
+	check(said.has("nowhere") and sim.enemies[0].act == "" and sim.enemies[0].mag < 30, "숨을 데가 없으면 외치고 그 자리에서 쏨 %s" % [said.keys()])
+	sim = make.call("rifleman", Vector2(21.5, 14.5), L)
+	for i in 300:
+		sim.player.hp = 200.0
+		sim.tick(dt, {})
+		if sim.enemies[0].act == "hide":
+			break
+	sim.player.pos = sim.enemies[0].pos + Vector2(2.5, 0)
+	sim.tick(dt, {})
+	sim.player.pos = sim.enemies[0].pos + Vector2(1.5, 0)
+	_run(sim, 0.4)
+	check(sim.enemies[0].act != "hide", "옆으로 돌아 들어가면 숨은 자리를 버림")
+	for id in db.enemies:
+		check(db.enemies[id].behavior != "ranged" or db.enemies[id].callouts.has_all(["cover", "nowhere"]), "%s: 엄폐 외침" % id)
+
+
+## 0.43 쓰러진 적의 소지품: 들고 싸우던 총, 남은 탄, 입고 있던 방어구
+func _test_body_loot_043() -> void:
+	var L := _room_layout(24, 24)
+	var open := func(kind: String, change: Dictionary, seed := 1):
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), seed, L)
+		var e := _idle_enemy(Vector2(5.5, 5.5), Vector2.LEFT)
+		e.id = kind
+		var def: Dictionary = db.enemies[kind]
+		for slot in ["armor", "helmet"]:
+			e[slot + "_dur"] = float(db.items[def[slot]].armor.durability) if def.has(slot) else 0.0
+		e.merge(change, true)
+		sim.enemies = [e]
+		Gunplay.kill_enemy(sim, 0)
+		Interact.open_crate(sim, sim.crates.size() - 1)
+		return sim.crates[-1].items
+	for kind in ["scrapper", "rifleman", "heavy_guard"]:
+		var def: Dictionary = db.enemies[kind]
+		var gun: Dictionary = db.items[def.weapon].weapon
+		for seed in 6:
+			var items: Array = open.call(kind, {"mag": 7}, seed)
+			var by := func(id): return items.filter(func(s): return s.id == id)
+			var g: Dictionary = by.call(def.weapon)[0]
+			var ratio: float = g.dur / Inventory.max_durability(db.items[def.weapon])
+			check(ratio > def.gear_dur[0] - 0.02 and ratio < def.gear_dur[1] + 0.02, "%s: 들고 있던 총이 닳은 채로 나옴 (%.2f)" % [kind, ratio])
+			var rounds: int = items[1].qty
+			check(items[1].id == gun.ammo and rounds >= 7 + def.spare_ammo[0] and rounds <= 7 + def.spare_ammo[1], "%s: 탄창에 남은 탄과 예비 탄 (%d발)" % [kind, rounds])
+			for slot in ["armor", "helmet"]:
+				check(not def.has(slot) or by.call(def[slot]).size() == 1, "%s: 입고 있던 %s" % [kind, slot])
+			check(items.all(func(s): return int(s.qty) <= int(db.items[s.id].max_stack)), "한 칸에 들어가는 수만")
+	var worn: Array = open.call("rifleman", {"armor_dur": 10.0, "helmet_dur": 0.0})
+	check(worn.any(func(s): return s.id == "vest_light" and s.dur <= 6.0 and s.dur >= 1.0) and not worn.any(func(s): return s.id == "helmet_light"), "맞아서 닳은 만큼 더 낡고, 부서진 것은 남지 않음")
+	check(open.call("rifleman", {}) == open.call("rifleman", {}), "같은 씨앗이면 같은 소지품")
+	check(open.call("target_dummy", {}).size() <= 3, "사격장 표적은 소지품이 없음")
+	# 상자에서는 그대로 상자 물건만
+	var box = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	box.crates = [{"pos": Vector2(5, 5), "table": "crate_common", "items": null, "search_sec": 1.0, "body": false}]
+	Interact.open_crate(box, 0)
+	check(box.crates[0].items.size() <= 3, "상자에는 적의 소지품이 섞이지 않음")
+	# 닳은 장비는 닳은 만큼 싸게 팔린다
+	var gun := Inventory.new_stack(db.items, "rifle_r5", 1)
+	check(Shop.sell_value(db, gun) == 1600, "새 총은 정가의 절반")
+	gun.dur *= 0.5
+	check(Shop.sell_value(db, gun) == 800, "반쯤 닳은 총은 그 절반")
+
+
 func _test_drone_view_040() -> void:
 	var L := _room_layout(90, 90)
 	L.spawn = Vector2i(45, 45)

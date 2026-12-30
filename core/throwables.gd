@@ -72,7 +72,7 @@ static func explode(sim, at: Vector2, d: Dictionary) -> void:
 		if sim.enemies[i].hp > 0.0:
 			var w := _blast(sim, at, sim.enemies[i].pos, d)
 			if not w.is_empty():
-				Gunplay.hit_enemy(sim, i, w)
+				Gunplay.hit_enemy(sim, i, w, at)
 	var mine := _blast(sim, at, sim.player.pos, d)
 	if not mine.is_empty():
 		Gunplay.hit_player(sim, mine, at.direction_to(sim.player.pos))

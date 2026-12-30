@@ -1,0 +1,160 @@
+extends SceneTree
+## 적 AI 측정: 봇이 폐공장을 돌아다니며 싸운다. 적의 수치나 AI를 바꾼 뒤 전과 후를 비교할 때 쓴다 (docs/ai-plan.md 7장의 표).
+## 봇은 죽지도 물러서지도 않으므로 절대값이 아니라 차이로 본다.
+##   GUN=rifle_r5 SEC=40 godot --headless --path . --script res://tools/ai_bench.gd     (SEC: 걸리는 시간)
+
+const DataRegistry = preload("res://systems/data_registry.gd")
+const RaidSim = preload("res://core/raid_sim.gd")
+const SaveCodec = preload("res://core/save_codec.gd")
+const Inventory = preload("res://core/inventory.gd")
+const Grid = preload("res://core/grid.gd")
+const EnemyAI = preload("res://core/enemy_ai.gd")
+
+const DT := 1.0 / 30.0
+const QUIET := 6.0  # 이만큼(초) 아무도 나를 못 보면 교전이 끝난 것으로 센다
+
+var db: Dictionary
+
+
+func _initialize() -> void:
+	db = DataRegistry.load_db("res://data").db
+	var gun := OS.get_environment("GUN") if OS.has_environment("GUN") else "rifle_r5"
+	var limit := float(OS.get_environment("SEC")) if OS.has_environment("SEC") else 40.0
+	var lived := {}      # 적 종류 -> 나를 본 뒤 버틴 시간들
+	var hurt := []       # 교전마다 받은 피해
+	var at_once := {}    # 동시에 나를 보는 적의 수 -> tick 수
+	var first := {"모두": 0, "못 본 적": 0, "못 본 적이 맞힘": 0}
+	var unfair := 0
+	var unaware := 0
+	var overlap := 0
+	var alert := 0
+	var ticks := []
+	var raids := 0
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < limit * 1000.0:
+		var sim = _raid(raids, gun)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = raids
+		raids += 1
+		var me := {"path": [], "pos": sim.player.pos, "repath_t": 0.0}
+		var began := {}
+		var fired := {}   # 이미 쏜 적
+		var blind := []   # 못 본 적의 첫 발
+		var react := 0.0
+		var quiet := QUIET
+		var damage := 0.0
+		for i in 30 * 150:
+			sim.player.hp = float(db.rules.player.hp)
+			sim.player.bleeding = false
+			sim.player.extract_t = 0.0
+			sim.time_left = 500.0
+			var foe = _target(sim)
+			react = react + DT if foe != null else 0.0
+			var was: Array = sim.enemies.map(func(e): return [e.hp, e.seen])
+			var before: Array = sim.bullets.duplicate()
+			var t := Time.get_ticks_usec()
+			sim.tick(DT, _input(sim, me, foe if react > 0.35 else null, rng, i))
+			ticks.append((Time.get_ticks_usec() - t) / 1000.0)
+			var seeing := 0
+			for k in sim.enemies.size():
+				var e: Dictionary = sim.enemies[k]
+				if e.hp <= 0.0:
+					if was[k][0] > 0.0 and not began.has(k):
+						unaware += 1
+					elif was[k][0] > 0.0:
+						lived.get_or_add(e.id, []).append(i * DT - began[k])
+					began.erase(k)
+					continue
+				if e.state == "attack" and not began.has(k):
+					began[k] = i * DT
+				elif e.state == "patrol":
+					began.erase(k)
+					fired.erase(k)
+				if e.aim_t > 0.0:
+					seeing += 1
+				if e.state != "patrol":
+					alert += 1
+					overlap += sim.enemies.filter(func(o): return not is_same(o, e) and o.hp > 0.0 and o.state != "patrol" and o.pos.distance_to(e.pos) < 0.6).size()
+			for ev in sim.events:
+				if ev.type == "shot" and ev.by >= 0:
+					if not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
+						unfair += 1
+					if not fired.has(ev.by):
+						fired[ev.by] = true
+						first["모두"] += 1
+						if not was[ev.by][1]:
+							first["못 본 적"] += 1
+							blind.append_array(sim.bullets.filter(func(b): return b.by == ev.by and not before.any(func(o): return is_same(o, b))))
+				elif ev.type == "player_hit":
+					damage += ev.damage
+			if sim.events.any(func(ev): return ev.type == "player_hit"):  # 맞혀서 사라진 총알 가운데 못 본 적의 첫 발이 있는지
+				first["못 본 적이 맞힘"] += blind.filter(func(b): return not sim.bullets.any(func(o): return is_same(o, b)) \
+						and Geometry2D.get_closest_point_to_segment(sim.player.pos, b.pos, b.pos + b.dir * b.speed * DT).distance_to(sim.player.pos) <= float(db.rules.player.radius)).size()
+			blind = blind.filter(func(b): return sim.bullets.any(func(o): return is_same(o, b)))
+			at_once[seeing] = at_once.get(seeing, 0) + 1
+			quiet = 0.0 if seeing > 0 else quiet + DT
+			if quiet > QUIET and damage > 0.0:
+				hurt.append(damage)
+				damage = 0.0
+			if sim.outcome != "":
+				break
+	var all := []
+	for id in lived:
+		all.append_array(lived[id])
+	var busy := 0
+	var pair := 0
+	for n in at_once:
+		busy += at_once[n] if n > 0 else 0
+		pair += at_once[n] if n > 1 else 0
+	print("%s, 레이드 %d번" % [gun, raids])
+	print("  나를 본 뒤 버틴 시간: 모두 %s초 (%d명) %s | 나를 알아보기 전에 죽음 %d%%" % [_mid(all), all.size(), lived.keys().map(func(id): return "%s %s" % [id, _mid(lived[id])]), 100 * unaware / maxi(1, unaware + all.size())])
+	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), 100 * pair / maxi(1, busy)])
+	print("  적마다 첫 발 %s | 나는 못 맞히는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, unfair, 100.0 * overlap / maxi(1, alert)])
+	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])
+	quit()
+
+
+func _raid(seed: int, gun: String):
+	var eq: Dictionary = SaveCodec.new_profile(db).equipment
+	eq.primary = Inventory.new_stack(db.items, gun, 1)
+	eq.bag = Inventory.new_stack(db.items, "bag_large", 1)
+	var pack := []
+	for k in 6:
+		pack.append(Inventory.new_stack(db.items, db.items[gun].weapon.ammo, 60))
+	return RaidSim.new(db, "factory", {"equipment": eq, "backpack": pack, "pouch": []}, seed)
+
+
+func _hits(sim, a: Vector2, b: Vector2) -> bool:
+	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
+
+
+func _target(sim):
+	var best = null
+	for e in sim.enemies:
+		var d: float = e.pos.distance_to(sim.player.pos)
+		if e.hp > 0.0 and e.seen and d < 18.0 and _hits(sim, sim.player.pos, e.pos) and (best == null or d < best.pos.distance_to(sim.player.pos)):
+			best = e
+	return best
+
+
+## 보이는 적이 있으면 옆걸음 치며 쏘고, 없으면 상자를 찾아 걷는다
+func _input(sim, me: Dictionary, foe, rng: RandomNumberGenerator, i: int) -> Dictionary:
+	if foe != null:
+		var aim: Vector2 = sim.player.pos.direction_to(foe.pos).rotated(rng.randfn(0.0, 0.045))
+		return {"aim": aim, "fire": i % 3 != 0, "move": aim.orthogonal() * (0.6 if (i / 40) % 2 else -0.6)}
+	me.pos = sim.player.pos
+	while not me.path.is_empty() and sim.flat(me.path[0]).distance_to(sim.flat(me.pos)) < 0.12:
+		me.path.pop_front()
+	if me.path.is_empty():
+		EnemyAI.path_to(sim, me, sim.crates[rng.randi() % sim.crates.size()].pos)
+	var input := {"move": Vector2.ZERO if me.path.is_empty() else (sim.flat(me.path[0]) - sim.flat(me.pos)).normalized() * 0.9}
+	var door: int = sim.hud().door
+	input.interact = i % 4 == 0 and door >= 0 and not sim.doors[door].open and not me.path.is_empty()
+	return input
+
+
+func _mid(a: Array, q := 0.5) -> String:
+	if a.is_empty():
+		return "-"
+	a.sort()
+	return "%.2f" % a[mini(a.size() - 1, int(a.size() * q))]

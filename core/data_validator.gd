@@ -115,6 +115,10 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 				_ref(e, items, "enemies/%s: %s" % [id, slot], en[slot], slot)
 		if not db.loot_tables.has(en.get("drop_table")):
 			e.append("enemies/%s: drop_table '%s' 없음" % [id, en.get("drop_table")])
+		if en.has("gear_dur") != en.has("spare_ammo"):
+			e.append("enemies/%s: gear_dur와 spare_ammo는 함께 있어야 함" % id)
+		if en.has("gear_dur") and float(en.gear_dur[1]) > 1.0:
+			e.append("enemies/%s: gear_dur는 0~1" % id)
 		if not en.behavior in EnemyAI.BEHAVIORS:
 			e.append("enemies/%s: behavior는 %s 중 하나" % [id, EnemyAI.BEHAVIORS])
 		for k in en.get("callouts", {}):
