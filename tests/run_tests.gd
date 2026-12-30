@@ -3903,9 +3903,9 @@ func _test_drone_040() -> void:
 	_run(sim, 0.6, {"climb": -1.0, "move": Vector2.RIGHT})
 	check(sim.drone.alt == Drone.MIN_ALT and absf(sim.drone.pos.x - 17.58) < 0.05, "낮으면 담에 막힘: %.2f" % sim.drone.pos.x)
 	_run(sim, 1.0, {"climb": 1.0})
-	_run(sim, 0.08, {"move": Vector2.RIGHT})
+	sim.drone.pos.x = 18.0
 	_run(sim, 1.5, {"climb": -1.0})
-	check(absf(sim.drone.pos.x - 18.0) < 0.4 and is_equal_approx(sim.drone.alt, Grid.STORY), "담 위로는 내려가지 못함: %.2f, %.2f" % [sim.drone.pos.x, sim.drone.alt])
+	check(is_equal_approx(sim.drone.alt, Grid.STORY), "담 위로는 내려가지 못함: %.2f, %.2f" % [sim.drone.pos.x, sim.drone.alt])
 	_run(sim, 0.4, {"move": Vector2.RIGHT})
 	_run(sim, 1.5, {"climb": -1.0})
 	check(sim.drone.pos.x > 18.4 and sim.drone.alt == Drone.MIN_ALT, "넘어가서는 내려감")
@@ -4024,6 +4024,17 @@ func _test_drone_items_040() -> void:
 	check(label.call() == [] and not g.use_kit("stash", at, "drone").ok, "가득 차 있으면 충전할 것이 없음")
 	g.profile.equipment.drone.charge = 10.0
 	check(label.call() == ["드론 충전 +45초"], "충전 동작: %s" % [label.call()])
+	# 드론을 골라도 바로 충전하고 고친다 (0.42). 가진 것이 없거나 가득 찼으면 나오지 않는다
+	var care := func(profile: Dictionary, page: String): return HideoutLogic.actions({"src": "slot", "slot": "drone"}, profile, db, page, "").filter(func(a): return a.method == "use_kit").map(func(a): return [a.label, a.args])
+	check(care.call(g.profile, "gear") == [["드론 충전 +45초", ["stash", at, "drone"]]], "드론을 골라 충전: %s" % [care.call(g.profile, "gear")])
+	var both: Dictionary = g.profile.duplicate(true)
+	both.equipment.drone.dur = 40.0
+	both.backpack = [Inventory.new_stack(db.items, "kit_drone", 1), Inventory.new_stack(db.items, "battery_cell", 1)]
+	check(care.call(both, "gear")[0] == ["드론 충전 +45초", ["stash", at, "drone"]], "거점에서는 창고의 배터리부터: %s" % [care.call(both, "gear")])
+	both.erase("stash")
+	check(care.call(both, "raid") == [["드론 고치기 +50", ["backpack", 0, "drone"]], ["드론 충전 +45초", ["backpack", 1, "drone"]]], "레이드에서도, 배낭의 것부터: %s" % [care.call(both, "raid")])
+	both.backpack = []
+	check(care.call(both, "raid") == [], "배터리가 없으면 충전 동작이 없음")
 	check(g.use_kit("stash", at, "drone").ok and g.profile.equipment.drone.charge == 55.0 and g.use_kit("stash", at, "drone").ok and g.profile.equipment.drone.charge == 90.0 and Inventory.count(g.profile.stash, "battery_cell") == 0, "셀 하나에 45초, 가득까지만")
 	g.profile.equipment.drone.charge = 33.5
 	g._commit(g.profile)

@@ -48,6 +48,8 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	var stack = Loadout.at(profile, sel)
 	if stack == null:
 		return out
+	if src == "slot" and sel.slot == "drone":
+		out.append_array(_care_actions(stack, profile, db))
 	if page == "raid":
 		if src == "slot":
 			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
@@ -102,8 +104,7 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 		if Loadout.fits(db, slot, stack.id):
 			out.append(_act("%s 장착" % SLOT_NAMES.get(slot, slot), "equip", [sel.src, sel.index, slot]))
 		if Loadout.kit_fits(db, profile.equipment.get(slot), stack.id):
-			var tool: Dictionary = db.items[stack.id].tool
-			out.append(_act(("%s 충전 +%d초" if tool.repair == "battery" else "%s 고치기 +%d") % [SLOT_NAMES.get(slot, slot), int(tool.amount)], "use_kit", [sel.src, sel.index, slot]))
+			out.append(_kit_act(db.items[stack.id].tool, sel.src, sel.index, slot))
 	if db.items[stack.id].category in Loadout.QUICK_CATEGORIES:
 		var list := Loadout.quick(profile, db)
 		for i in list.size():
@@ -111,6 +112,21 @@ static func _use_actions(sel: Dictionary, stack: Dictionary, profile: Dictionary
 			var label: String = " 해제" if mine else "" if list[i] == "" else " · " + db.items[list[i]].short
 			out.append(_act("퀵 %d%s" % [i + 1, label], "set_quick", [i, "" if mine else stack.id]))
 	return out
+
+
+static func _kit_act(tool: Dictionary, src: String, index: int, slot: String) -> Dictionary:
+	return _act(("%s 충전 +%d초" if tool.repair == "battery" else "%s 고치기 +%d") % [SLOT_NAMES.get(slot, slot), int(tool.amount)], "use_kit", [src, index, slot])
+
+
+## 장착한 드론을 골랐을 때: 가진 배터리와 수리 키트로 바로 충전하고 고친다 (종류마다 하나씩). 거점에서는 창고의 것부터 써서 챙긴 짐을 아낀다
+static func _care_actions(drone: Dictionary, profile: Dictionary, db: Dictionary) -> Array:
+	var acts := {}
+	for src in ["stash", "backpack", "pouch"]:
+		var list: Array = profile.get(src, [])
+		for i in list.size():
+			if not acts.has(list[i].id) and Loadout.kit_fits(db, drone, list[i].id):
+				acts[list[i].id] = _kit_act(db.items[list[i].id].tool, src, i, "drone")
+	return acts.values()
 
 
 ## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸이 낀 경우만 (칸끼리 옮기기는 core/bag.gd의 move). 할 게 없으면 {}
