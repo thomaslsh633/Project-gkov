@@ -11,8 +11,10 @@ const Interact = preload("res://core/interact.gd")
 const Drone = preload("res://core/drone.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Heights = preload("res://core/heights.gd")
+const Ally = preload("res://core/ally.gd")
 
 const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
+const ALLY := -3       # 총알의 주인(by)이나 맞은 대상(hit)이 내 동료 (-1 나, 0+ 적, -2 없음)
 const LEVEL := 0.002   # 총의 기울기가 이보다 작으면 수평이다 (20m 앞에서 4cm)
 
 
@@ -158,7 +160,7 @@ static func muzzle(sim, at: Vector2, slope: float) -> Dictionary:
 	return {"pos": sim.flat(at) if lofty else at, "alt": Heights.CHEST + (Heights.feet(sim, at) if lofty else 0.0), "slope": slope, "lofty": lofty}
 
 
-## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, 그 외 = 적 인덱스, slope: 1m 나아갈 때 오르는 높이
+## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, ALLY = 동료, 그 외 = 적 인덱스, slope: 1m 나아갈 때 오르는 높이
 ## 저마다 cover_block의 확률로 낮게 날아 낮은 엄폐물(올려 쏘면 창턱)에 막히고, 나머지는 넘어간다. 내려 쏘면 덜 막힌다(cover_block_above). 나와 적에게 똑같이
 static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: float, shooter: int, speed_mult := 1.0, slope := 0.0) -> void:
 	var dir := facing
@@ -218,9 +220,13 @@ static func update(sim, dt: float) -> void:
 		var flown: float = float(b.w.range) - float(b.left) + t.dist / run
 		if t.hit == -1:
 			hit_player(sim, b.w, b.dir, flown)
+		elif t.hit == ALLY:
+			hit_ally(sim, b.w, flown)
 		elif t.hit >= 0:
-			hit_enemy(sim, t.hit, b.w, b.from, flown)
+			hit_enemy(sim, t.hit, b.w, b.from, flown, b.by)
 		var stop: Vector2 = b.pos + b.dir * t.dist
+		if b.by == ALLY:
+			Ally.suppress(sim, b.pos, stop, b.lofty)
 		if b.lofty:
 			Heights.break_glass(sim, b.pos, b.alt, b.dir, b.slope, t.dist + 0.02, b.by == -1)
 		else:
@@ -245,7 +251,7 @@ static func _impact(sim, b: Dictionary, at: Vector2, surface: String) -> void:
 	if b.lofty:
 		at = Heights.on_map(sim, at, alt)
 		alt -= Heights.feet(sim, at)
-	if b.by == -1 and surface != "body":  # 소음기를 달아도 곁에 박히면 알아챈다
+	if b.by < 0 and surface != "body":  # 소음기를 달아도 곁에 박히면 알아챈다
 		EnemyAI.hear_shot(sim, at, float(sim.rules.enemy_ai.near_miss), b.from)
 	sim.events.append({"type": "impact", "at": at, "dir": b.dir, "surface": surface, "by": b.by, "speed": b.speed, "alt": alt, "slope": b.slope,
 		"flown": float(b.w.range) - float(b.left) + gone})
@@ -264,23 +270,24 @@ static func swing(sim, ws: Dictionary) -> void:
 	EnemyAI.hear(sim, sim.player.pos, float(sim.rules.player.step_noise_range))
 
 
-## 광선이 처음 닿는 곳까지의 평면 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적. m: 총구나 날아가는 총알 (muzzle)
+## 광선이 처음 닿는 곳까지의 평면 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, ALLY 동료, 0+ 적. 나와 동료의 총알은 적만, 적의 총알은 나와 동료만 맞힌다. m: 총구나 날아가는 총알 (muzzle)
 ## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (Grid.ray. 날아온 총알은 이미 날아온 거리를 뺀다)
 static func trace(sim, m: Dictionary, dir: Vector2, max_range: float, shooter: int, cover_from := INF) -> Dictionary:
 	var end := _ray(sim, m, dir, max_range, cover_from)
 	var hit := -2
-	if shooter == -1:
+	if shooter < 0:
 		for i in sim.enemies.size():
 			if sim.enemies[i].hp > 0.0:
 				var t := _meets(sim, m, dir, sim.enemies[i].pos, EnemyAI.RADIUS, sim.enemies[i].perch * Grid.STORY)
 				if t >= 0.0 and t < end:
 					end = t
 					hit = i
-	elif sim.player.roll_left <= 0.0:  # 구르는 중에는 맞지 않는다
-		var t := _meets(sim, m, dir, sim.player.pos, float(sim.rules.player.radius), 0.0)
-		if t >= 0.0 and t < end:
-			end = t
-			hit = -1
+	else:
+		for a in ([] if sim.player.roll_left > 0.0 else [[-1, sim.player.pos]]) + ([[ALLY, sim.ally.pos]] if Ally.standing(sim) else []):  # 구르는 중에는 맞지 않는다
+			var t := _meets(sim, m, dir, a[1], float(sim.rules.player.radius), 0.0)
+			if t >= 0.0 and t < end:
+				end = t
+				hit = a[0]
 	return {"dist": end, "hit": hit}
 
 
@@ -331,8 +338,16 @@ static func hit_player(sim, w: Dictionary, dir: Vector2, flown := 0.0) -> void:
 		sim.events.append({"type": "bleed"})
 
 
-## from: 어느 쪽에서 맞았는지 (쏜 곳이나 터진 곳)
-static func hit_enemy(sim, index: int, w: Dictionary, from: Vector2, flown := 0.0) -> void:
+## 동료가 맞았다. 방어구는 이번 레이드 동안만 닳고, 출혈은 없다
+static func hit_ally(sim, w: Dictionary, flown := 0.0) -> void:
+	var worn := {"dur": sim.ally.armor_dur}
+	var r := Combat.hit(w, worn, sim.db.items[sim.db.allies[sim.ally.id].armor].armor, sim.rules, flown, _head(sim, w), float(sim.diff.enemy_damage))
+	sim.ally.armor_dur = maxf(0.0, r.armor_dur)
+	Ally.hurt(sim, r.damage)
+
+
+## from: 어느 쪽에서 맞았는지 (쏜 곳이나 터진 곳), by: 누가 맞혔는지 (-1 나, ALLY 동료)
+static func hit_enemy(sim, index: int, w: Dictionary, from: Vector2, flown := 0.0, by := -1) -> void:
 	var e: Dictionary = sim.enemies[index]
 	var def: Dictionary = sim.db.enemies[e.id]
 	var head := _head(sim, w)
@@ -342,7 +357,7 @@ static func hit_enemy(sim, index: int, w: Dictionary, from: Vector2, flown := 0.
 	e[slot + "_dur"] = maxf(0.0, r.armor_dur)
 	e.hp -= r.damage
 	EnemyAI.hurt(sim, e, from)
-	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage, "head": head})
+	sim.events.append({"type": "enemy_hit", "index": index, "at": e.pos, "damage": r.damage, "head": head, "by": by})
 	if e.hp <= 0.0:
 		kill_enemy(sim, index)
 	elif not e.bleeding and rolls_bleed(sim, w):

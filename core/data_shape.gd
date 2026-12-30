@@ -54,6 +54,15 @@ const SHAPE := {
 		"drops?": {"gun?": "num>=0", "ammo?": "num>=0", "armor?": "num>=0", "helmet?": "num>=0", "grenade?": "num>=0"},  # 저마다 남을 확률 (없으면 0)
 	}},
 	"npcs": {"*": {"id": "text", "name": "text", "skin": "text", "lines": ["text"]}},  # 레이드에서 말을 거는 사람
+	"allies": {"*": {  # 함께 출격하는 동료 (core/ally.gd)
+		"id": "text", "name": "text", "role": "text", "skin": "text", "level": "int>0", "cost": "int>=0",
+		"hp": "num>0", "regen": "num>=0", "move_speed": "num>0", "turn_deg": "num>0", "vision_range": "num>0",  # regen: 한동안 맞지 않으면 초마다 회복
+		"weapon": "text", "mods": ["text"], "armor": "text",
+		"react_sec": "num>=0", "spread_mult": "num>0", "burst": "range", "rest_sec": "range", "cover_rest_mult": "num>=0",  # 끊어 쏘기. 내가 위험하면 덜 쉰다
+		"ammo_gifts": "int>=0", "ammo_mags": "int>0", "med_gifts": "int>=0", "med": "text", "med_below": "num>0",  # 한 판에 건네는 횟수. 탄은 내 총의 탄창 수만큼
+		"down_sec": "num>0", "raise_sec": "num>0", "raise_hp": "num>0", "raises": "int>=0", "rest_raids": "range",  # rest_raids: [내가 쓰러짐, 동료를 두고 옴]
+		"lines": {"cover": ["text"], "ammo": ["text"], "med": ["text"], "follow": ["text"], "hold": ["text"], "go": ["text"], "reload": ["text"], "dodge": ["text"], "down": ["text"], "up": ["text"]},
+	}},
 	"maps": {"*": {
 		"id": "text", "name": "text", "danger": "int>0", "time_limit_sec": "num>0", "extract_hold_sec": "num>0",
 		"crate_search_sec": "num>0", "body_search_sec": "num>0", "spawn_safe_radius": "num>0", "enemy_spacing": "num>0",

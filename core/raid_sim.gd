@@ -5,7 +5,7 @@
 ##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림),
 ##          weapon: 바로 들 무기의 칸 (primary|secondary|melee, 없으면 ""),
 ##          raise: int(이번 프레임에 겨누는 층을 올린 수. 음수는 내린 수),
-##          drone: bool(드론 버튼), climb: -1 하강 ~ 1 상승 (드론을 조종하는 동안 move와 climb은 드론의 것) }
+##          ally: bool(동료 버튼: 따라오기 ↔ 기다리기, 겨누면서 누르면 그 자리로), drone: bool(드론 버튼), climb: -1 하강 ~ 1 상승 (드론을 조종하는 동안 move와 climb은 드론의 것) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
@@ -13,15 +13,16 @@
 ##   throw|explosion|beep|locked|unlocked|glass|lift, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
-##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
+##   enemy_hit{index, at, damage, head(머리에 맞음), by(-1 나, Gunplay.ALLY 동료)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
 ##   drone{what: signal 지하나 엘리베이터라 못 띄움 | empty 배터리가 없음 | broken 고장 | docked 돌아옴 | dead 배터리가 떨어져 내려앉음 | crash 부서져 떨어짐}
+##   ally{what: down 쓰러짐 | out 더는 못 싸움} / ally_hit: 동료가 맞음
 ##   drone_hit{damage, at: Vector3}: 드론이 총에 맞음
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론)
+##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론) ally(함께 온 동료)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
@@ -41,6 +42,7 @@ const Bag = preload("res://core/bag.gd")
 const Supplies = preload("res://core/supplies.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
 const Drone = preload("res://core/drone.gd")
+const Ally = preload("res://core/ally.gd")
 
 var db: Dictionary
 var map_def: Dictionary
@@ -73,10 +75,11 @@ var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거�
 var blasts: Array = []   # 곧 터질 파편 수류탄 {pos, radius, k(0~1), foe} (Throwables가 tick마다 채운다)
 var smokes: Array = []   # 연막 {pos, r, left(남은 시간)}
 var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 칸에 있거나 없다
+var ally := {}           # 함께 온 동료 (Ally). 비어 있으면 혼자다
 var sky: Array = []      # 층 높이마다의 하늘 지도: 드론이 날고 보고, 위층의 내가 창밖을 본다 (Drone.open_sky)
 var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가운데 값이 높이), speed, left, w, map} (Gunplay.shoot_drone)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
-var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적), from(쏜 자리), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이),
+var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적, Gunplay.ALLY 동료), from(쏜 자리), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이),
                          #  cover_from, lofty(높이로 나는 총알: pos는 평면 위치, alt는 땅에서 잰 높이)} (Gunplay.shoot)
 var top_story := 0       # 겨눌 수 있는 가장 높은 층 (건물의 맨 위층, 사격장 표적의 perch). 0이면 높이 조준이 없다
 var lens := Vector3.ZERO # 카메라의 자리 (화면이 채운다. 비어 있으면 높은 곳의 적도 제자리로 보고 방향을 잰다)
@@ -114,7 +117,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0, "assist": 0.0,
 		"slope": 0.0, "aim_story": 0, "story_pick": -1,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동)
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
-		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
+		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "help_t": 0.0, "extract_t": 0.0,  # help_t: 쓰러진 동료를 일으킨 시간
 	}
 	for slot in Bag.WEAPON_SLOTS:
 		Bag.fit_gun(self, slot)
@@ -132,7 +135,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
-			"aerial": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
+			"aerial": false, "mate": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
 			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "window": false, "perch": e.get("perch", 0),  # window: 창가를 맡아 층이 다른 나를 쏜다 (Squad), perch: 딛고 선 받침의 층 (0 = 바닥)
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
@@ -140,7 +143,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		top_story = maxi(top_story, enemies[-1].perch)
 	for c in layout.crates:
 		crates.append({"pos": center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
-	for n in layout.get("npcs", []):
+	for n in layout.get("npcs", []).filter(func(n): return n.id != loadout.get("ally", "")):  # 나를 따라온 사람은 거기 서 있지 않다
 		npcs.append({"id": n.id, "pos": center(n.cell), "facing": Vector2.DOWN, "moving": false})
 	for d in layout.get("doors", []):
 		doors.append({"cell": d.cell, "dir": d.dir, "pos": Interact.door_pos(self, d), "key": d.key, "open": d.get("open", false)})
@@ -159,6 +162,8 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		top_story = maxi(top_story, b.floors - 1)
 	if loadout.equipment.get(Drone.SLOT) != null or top_story > 0:
 		Drone.open_sky(self)  # 드론을 띄우거나 층 사이로 쏘는 순간 끊기지 않게 로딩 중에
+	if loadout.get("ally", "") != "":
+		ally = Ally.join(self, loadout.ally)
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -192,6 +197,7 @@ func tick(dt: float, input: Dictionary) -> void:
 				Gunplay.shoot(self, e.pos, e.facing.rotated(e.off), ew, spread * e.loose, i, float(diff.enemy_bullet_speed), Heights.slope(self, e.pos, e.last_known))
 			Senses.noise(self, e, "shot")
 			EnemyAI.hear_shot(self, e.pos, INF, e.pos, false)  # 다른 적은 쏜 적이 있는 곳으로 온다. 내 자리는 모른다
+	Ally.update(self, dt)
 	Gunplay.update(self, dt)
 	Throwables.update(self, dt)
 	Gunplay.update_flak(self, dt)
@@ -219,6 +225,8 @@ func hud() -> Dictionary:
 	elif ride >= 0:
 		var l: Dictionary = lifts[ride]
 		progress = {"label": "%d층으로 이동 중" % (l.goal + 1), "ratio": (l.y - l.at) / (l.goal - l.at)}
+	elif player.help_t > 0.0:
+		progress = {"label": "일으키는 중", "ratio": player.help_t / Ally.raise_sec(self)}
 	elif player.extract_t > 0.0:
 		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
@@ -232,12 +240,12 @@ func hud() -> Dictionary:
 		"reserve": Supplies.reserve(self, w.weapon) if w and not melee else 0,
 		"slot": player.slot, "weapons": player.mag.keys(),  # 들고 있는 무기의 칸, 장착한 무기의 칸들
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": target.crate >= 0 or target.door >= 0 or target.npc >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
+		"can_interact": target.ally or target.crate >= 0 or target.door >= 0 or target.npc >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,
 		"door": target.door,
 		"lift": target.lift,
 		"npc": target.npc,
-		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
+		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": top_story if floor_of(player.pos) >= 0 else 0,
@@ -250,6 +258,7 @@ func hud() -> Dictionary:
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
 		"drone": Drone.hud(self),
+		"ally": Ally.hud(self),
 	}
 
 
@@ -278,10 +287,17 @@ func _end(result: String) -> void:
 	outcome = result
 	if result == "extracted":
 		Drone.stow(self)  # 돌아오던 드론도 함께
+	if not ally.is_empty():
+		loadout.ally_rest = Ally.rest_raids(self)
 	# 탄창에 남은 탄은 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
 	for slot in player.mag:
 		Bag.return_rounds(self, player.ammo[slot], player.mag[slot])
 		player.mag[slot] = 0
+
+
+## 나, 적, 동료: 문간을 막거나 엘리베이터에 타는 사람 모두
+func everyone() -> Array:
+	return [player] + enemies + ([] if ally.is_empty() else [ally])
 
 
 # ---------- 지도 위의 자리 ----------

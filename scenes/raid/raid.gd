@@ -21,6 +21,7 @@ const Gunplay = preload("res://core/gunplay.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
 const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
+const Ally = preload("res://core/ally.gd")
 const DroneView = preload("res://scenes/raid/drone_view.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
@@ -83,6 +84,7 @@ var _shake_t := 0.0
 var _buzz_t := 0.0
 var _state := {}         # 마지막 sim.hud()
 var _npcs: Array = []    # sim.npcs와 같은 순서
+var _mate: Node3D        # 함께 온 동료 (없으면 null)
 var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, look: 그때 보던 곳, eye·face: 다가갈 자리와 볼 곳, k: 0~1 다가간 정도}. 비어 있지 않으면 레이드는 멈춰 있다
 
 
@@ -148,6 +150,7 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud = RaidHud.new()
 	hud.db = db
 	hud.practice = layout.has("map")
+	hud.mate = not sim.ally.is_empty()
 	hud.condition = condition.get("name", "")
 	hud.vibration = settings.get("vibration", true)
 	hud.damage_numbers = settings.get("damage_numbers", true)
@@ -204,13 +207,16 @@ func _physics_process(dt: float) -> void:
 			"talk":
 				_talk(e.index)
 			"enemy_hit":
-				hud.fx.hit(_screen(e.at, sim.enemies[e.index].perch), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
+				if e.by == -1:  # 동료가 맞힌 것은 번쩍이기만 한다
+					hud.fx.hit(_screen(e.at, sim.enemies[e.index].perch), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
 				_enemies[e.index].flash()
 			"enemy_died":
 				_fallen[e.index] = BAR_LINGER
 			"player_hit":
 				_shake()
 				_buzz(40)
+			"ally_hit":
+				_mate.flash()
 			"drone_hit":
 				_buzz(30)
 				if _flying:
@@ -246,6 +252,12 @@ func _process(dt: float) -> void:
 		else:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
 			_enemies[i].position = _at(e.pos, e.perch * RaidBlocks.STORY + 0.2)
+	if _mate:
+		if sim.ally.hp > 0.0:
+			_place(_mate, sim.ally, Ally.fighting(sim))
+		else:
+			_mate.rotation.x = -PI / 2.0
+			_mate.position = _at(sim.ally.pos, 0.2)
 	while _crates.size() < sim.crates.size():  # 새로 생긴 시체(쓰러진 캐릭터가 대신 보임)나 버린 물건 더미
 		var c: Dictionary = sim.crates[_crates.size()]
 		_crates.append(null if c.body else _add_mesh(_pile_mesh, _mat(Color(0.7, 0.7, 0.7)), _at(c.pos, 0.1)))
@@ -269,6 +281,10 @@ func _process(dt: float) -> void:
 		_drone.follow(sim.drone, Drone.ground(sim), dt)
 		if _flying:
 			show.drone = Vector4(_focus.x, _focus.y, _focus.z, HOLE_BODY)
+	if _mate:
+		_mate.visible = _on_view(sim.ally.pos)
+		if _mate.visible:
+			show.ally = _hole(sim.ally.pos, HOLE_BODY)
 	for i in _enemies.size():
 		_enemies[i].visible = sim.enemies[i].seen or (sim.enemies[i].hp <= 0.0 and _on_view(sim.enemies[i].pos))  # 시야 밖의 적은 그리지 않는다 (시체는 남김)
 		if sim.enemies[i].seen:
@@ -323,7 +339,9 @@ func _process(dt: float) -> void:
 		_throw_mark.position = _at(spot.pos, 0.04)
 		_throw_mark.scale = Vector3(spot.radius, 1.0, spot.radius)
 	var i: int = _state.get("interact_index", -1)
-	if _state.get("door", -1) >= 0:
+	if _state.get("ally", {}).get("help", false):
+		hud.show_ring(_cam.unproject_position(_mate.to_global(Vector3(0, 0.9, 0))), sim.player.help_t / Ally.raise_sec(sim) if sim.player.help_t > 0.0 else -1.0)
+	elif _state.get("door", -1) >= 0:
 		hud.show_ring(_cam.unproject_position(_at(sim.doors[_state.door].pos, 1.0)), -1.0)
 	elif _state.get("lift", -1) >= 0 and _ride < 0:
 		hud.show_ring(_cam.unproject_position(_at(Lift.door_pos(sim, sim.lifts[_state.lift], story), 1.0)), -1.0)
@@ -337,6 +355,12 @@ func _process(dt: float) -> void:
 		hud.show_ring(null, -1.0)
 	# 체력 막대: 플레이어는 늘, 적은 맞은 뒤부터. 보이는 적은 상태(의심·발견·재장전)를 머리 위에 표시
 	var bars := [] if not (_player.visible and _fx.in_view.call(_player.position)) else [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
+	if _mate:
+		var a: Dictionary = sim.ally
+		var head := _screen_edge(_mate.position + Vector3(0, HEAD_HEIGHT if a.hp > 0.0 else 0.6, 0), a.hp <= 0.0 and a.down > 0.0)
+		if head != Vector2.INF:
+			bars.append({"id": Gunplay.ALLY, "pos": head, "ratio": a.hp / a.hp_max, "mark": "reload" if a.reload_left > 0.0 and a.hp > 0.0 else "",
+				"say": "%s %d초" % [_state.ally.name, ceili(a.down)] if a.hp <= 0.0 and a.say_t <= 0.0 else a.say if a.say_t > 0.0 else ""})
 	if _drone.visible:
 		var above := Vector3(sim.drone.pos.x, sim.drone.alt + 0.3, sim.drone.pos.y)
 		if _fx.in_view.call(above):
@@ -420,6 +444,17 @@ func _on_view(p: Vector2) -> bool:
 
 func _screen(p: Vector2, perch := 0) -> Vector2:
 	return _cam.unproject_position(_at(p, perch * RaidBlocks.STORY + AIM_HEIGHT))
+
+
+## 머리 위에 뜰 것의 화면 자리. 화면 밖이면 Vector2.INF이고, always면 그쪽 가장자리로 당겨 온다 (쓰러져 기다리는 동료를 찾아갈 수 있게)
+func _screen_edge(at: Vector3, always: bool) -> Vector2:
+	if _mate.visible and _fx.in_view.call(at):
+		return _cam.unproject_position(at)
+	if not always:
+		return Vector2.INF
+	var to := (Vector2(at.x, at.z) - Vector2(_focus.x, _focus.z)).normalized().rotated(CAMERA_YAW)
+	var from := _cam.unproject_position(_focus).clamp(hud.fx.exit_area.position, hud.fx.exit_area.end)
+	return FxOverlay.edge_point(hud.fx.exit_area, from, from + to * 2000.0, 0.0)
 
 
 ## 사격각의 점: 닿은 곳이 계단이어도 위아래로 꺾이지 않게 내 총구에서 총의 기울기대로 뻗은 자리에 놓는다
@@ -606,6 +641,9 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 			_stand(e.pos, e.perch)
 	for n in sim.npcs:
 		_npcs.append(_character(db.rig, load(DataRegistry.SKIN_PATH % db.npcs[n.id].skin)))
+	if not sim.ally.is_empty():
+		_mate = _character(db.rig, load(DataRegistry.SKIN_PATH % db.allies[sim.ally.id].skin))
+		_mate.position = _at(sim.ally.pos)
 
 
 ## 검은 바탕에 what을 그리는 화면 밖 그림

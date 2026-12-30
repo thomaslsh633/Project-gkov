@@ -32,6 +32,7 @@ const KEYS := {
 	"walk": {"name": "걷기", "r": 40.0, "from": "move", "at": Vector2(240, 0), "extra": true},  # 위와 같다. 둘 중 하나만 켜진다
 	"raise": {"name": "위층 조준", "r": 40.0, "from": "top", "at": Vector2(-210, 70), "extra": true},  # 사격 버튼을 끄는 것과 같다
 	"lower": {"name": "아래층 조준", "r": 40.0, "from": "top", "at": Vector2(-210, 160), "extra": true},
+	"ally": {"name": "동료", "r": 40.0, "from": "move", "at": Vector2(165, -182), "extra": true},  # 왼쪽 위의 동료 판을 누르는 것과 같다. 동료가 있을 때만 보인다
 	"bag": {"name": "가방", "r": 40.0, "from": "move", "at": Vector2(155, -90), "extra": true},
 	"pause": {"name": "일시정지", "r": 40.0, "from": "move", "at": Vector2(245, -90), "extra": true},
 	"move": {"name": "이동 스틱", "r": STICK_RADIUS, "from": "move", "at": Vector2.ZERO, "locked": true, "stick": true},

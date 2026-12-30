@@ -7,7 +7,7 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const TITLES := {"extracted": "생환", "died": "사망", "abandoned": "레이드 포기"}
 
 
-## summary: HideoutLogic.raid_summary 결과. stats: {map, time_sec, kills}
+## summary: HideoutLogic.raid_summary 결과. stats: {map, time_sec, kills, ally(함께 간 동료의 상태. 없으면 빠짐)}
 func setup(db: Dictionary, outcome: String, summary: Dictionary, stats: Dictionary) -> void:
 	theme = Style.make_theme()
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -40,7 +40,7 @@ func setup(db: Dictionary, outcome: String, summary: Dictionary, stats: Dictiona
 	if int(summary.to_next) > 0:
 		level_text += " · 다음까지 %d" % int(summary.to_next)
 	for row in [["생존 시간", "%d:%02d" % [t / 60, t % 60]], ["처치", "%d" % int(stats.kills)], ["경험치 · " + level_text, "+%d" % int(summary.xp)],
-			["가치 변화", "%s%d 크레딧" % ["+" if summary.delta_value >= 0 else "−", absi(int(summary.delta_value))]]]:
+			["가치 변화", "%s%d 크레딧" % ["+" if summary.delta_value >= 0 else "−", absi(int(summary.delta_value))]]] + ([["동료", stats.ally]] if stats.has("ally") else []):
 		left.add_child(Style.label(row[0], 15, Style.DIM))
 		left.add_child(Style.label(row[1], 30))
 	for kind in [["gained", "획득", "+"], ["lost", "손실", "−"]]:

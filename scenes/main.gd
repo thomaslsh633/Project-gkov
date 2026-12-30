@@ -117,6 +117,10 @@ func _update_badges(_p = null) -> void:
 		return next != null and Facilities.lack(Game.profile, _db, next) == "").size()
 	_base.set_badge("facilities", "가능 %d" % can if can > 0 else "")
 	var skills := Skills.all(_db).filter(func(n): return Skills.lack(Game.profile, _db, n) == "").size()
+	var mate: String = Game.profile.ally.id
+	var rest := int(Game.profile.ally.rest)
+	_base.set_badge("ally", "%d판 쉬는 중" % rest if rest > 0 else "")
+	_base.set_heeling(mate != "" and rest == 0)
 	_base.set_badge("skills", "가능 %d" % skills if skills > 0 else "")
 
 
@@ -148,6 +152,8 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 			"time_sec": float(_db.maps[map_id].time_limit_sec) - maxf(0.0, raid.sim.time_left),
 			"kills": raid.sim.enemies.filter(func(e): return e.hp <= 0.0).size(),
 		}
+		if final_loadout.has("ally"):
+			stats.ally = "%s · %s" % [_db.allies[final_loadout.ally].name, "무사" if final_loadout.ally_rest == 0 else "%d판 쉼" % final_loadout.ally_rest]
 		var kills := {}
 		for e in raid.sim.enemies:
 			if e.hp <= 0.0:

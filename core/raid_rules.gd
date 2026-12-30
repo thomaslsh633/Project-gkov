@@ -5,6 +5,8 @@
 ##          abandoned(앱 강제 종료 뒤 재실행) = 출격 전 안전 주머니만 보존.
 extends RefCounted
 
+const Facilities = preload("res://core/facilities.gd")
+
 const OUTCOMES := ["extracted", "died", "abandoned"]
 
 
@@ -47,6 +49,25 @@ static func _chosen(db: Dictionary, settings: Dictionary) -> Dictionary:
 	return db.difficulty.get(settings.get("difficulty", ""), db.difficulty.normal)
 
 
+## 동료 id가 이번 출격에 함께 가지 못하는 이유. 갈 수 있으면 "" (고른 동료는 profile.ally.id)
+## shortcut: 쉬는 판 수는 하나뿐이다, 둘째 대원이 생기면 대원마다 따로 센다
+static func ally_lack(profile: Dictionary, db: Dictionary, id: String) -> String:
+	if not db.allies.has(id):
+		return "동료 없음"
+	if int(profile.ally.rest) > 0:
+		return "%d판 쉬는 중" % int(profile.ally.rest)
+	return Facilities.lack(profile, db, {"level": db.allies[id].level, "credits": db.allies[id].cost})
+
+
+## 함께 갈 동료를 고른다 ("" = 혼자)
+static func pick_ally(profile: Dictionary, db: Dictionary, id: String) -> Dictionary:
+	if id != "" and not db.allies.has(id):
+		return {"ok": false, "profile": profile, "reason": "알 수 없는 동료"}
+	var p := profile.duplicate(true)
+	p.ally.id = id
+	return {"ok": true, "profile": p}
+
+
 static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dictionary:
 	if profile.raid != null:
 		return {"ok": false, "profile": profile, "reason": "이미 레이드 중"}
@@ -61,6 +82,11 @@ static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dicti
 		"quick": p.get("quick", []).duplicate(),
 		"facilities": p.get("facilities", {}).duplicate(),  # 안전 주머니 칸 수
 	}
+	if ally_lack(p, db, p.ally.id) == "":
+		var def: Dictionary = db.allies[p.ally.id]
+		p.credits = int(p.credits) - int(def.cost)
+		p.raid.ally_rest = int(def.rest_raids[0])  # 정산하지 못하고 끝나면 (앱 강제 종료) 내가 쓰러진 것과 같다
+		loadout.ally = p.ally.id
 	return {"ok": true, "profile": p, "loadout": loadout}
 
 
@@ -83,6 +109,7 @@ static func settle(profile: Dictionary, outcome: String, loadout: Dictionary) ->
 			p.stats.died = int(p.stats.died) + 1
 	if outcome != "abandoned" and loadout.has("quick"):  # 등록만 남는다 (물건이 아니다)
 		p.quick = loadout.quick.duplicate()
+	p.ally.rest = int(loadout.get("ally_rest", p.raid.ally_rest)) if p.raid.has("ally_rest") else maxi(0, int(p.ally.rest) - 1)  # 동료 없이 나간 판마다 한 판씩 쉰다
 	p.stats.raids = int(p.stats.raids) + 1
 	p.raid = null
 	return {"ok": true, "profile": p}

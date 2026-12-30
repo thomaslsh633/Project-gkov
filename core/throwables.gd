@@ -6,6 +6,7 @@ const Grid = preload("res://core/grid.gd")
 const Cover = preload("res://core/cover.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Gunplay = preload("res://core/gunplay.gd")
+const Ally = preload("res://core/ally.gd")
 const Interact = preload("res://core/interact.gd")
 const Supplies = preload("res://core/supplies.gd")
 
@@ -82,7 +83,7 @@ static func update(sim, dt: float) -> void:
 					d.damage *= float(sim.rules.enemy_ai.frag_damage_mult)
 				else:
 					d.damage *= float(sim.rules.me.blast)
-				explode(sim, g.pos, d)
+				explode(sim, g.pos, d, g.warned >= 0.0)
 			"smoke":
 				sim.smokes.append({"pos": g.pos, "r": float(d.radius), "left": float(d.sec)})
 			"lure":  # 1초마다 총소리만큼 큰 소리를 낸다
@@ -122,8 +123,8 @@ static func way_out(sim, from: Vector2, at: Vector2, radius: float, steps: int) 
 	return []
 
 
-## 폭발: 가까울수록 아프고 벽과 엄폐물 뒤는 안전하다. 던진 나도 다친다. 살아남은 적은 폭발한 자리로 달려온다
-static func explode(sim, at: Vector2, d: Dictionary) -> void:
+## 폭발: 가까울수록 아프고 벽과 엄폐물 뒤는 안전하다. 던진 나도 다친다. 동료는 적의 것(foe)에만 다친다. 살아남은 적은 폭발한 자리로 달려온다
+static func explode(sim, at: Vector2, d: Dictionary, foe := false) -> void:
 	sim.events.append({"type": "explosion", "at": at, "radius": float(d.radius)})
 	for i in sim.enemies.size():
 		if sim.enemies[i].hp > 0.0:
@@ -133,6 +134,10 @@ static func explode(sim, at: Vector2, d: Dictionary) -> void:
 	var mine := _blast(sim, at, sim.player.pos, d)
 	if not mine.is_empty():
 		Gunplay.hit_player(sim, mine, at.direction_to(sim.player.pos))
+	if foe and Ally.standing(sim):
+		var hers := _blast(sim, at, sim.ally.pos, d)
+		if not hers.is_empty():
+			Gunplay.hit_ally(sim, hers)
 	var near := Rect2i(Grid.cell_of(at), Vector2i.ONE).grow(ceili(float(d.radius)))
 	for i in near.get_area():
 		var c := near.position + Vector2i(i % near.size.x, i / near.size.x)

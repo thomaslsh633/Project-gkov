@@ -9,12 +9,14 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Lift = preload("res://core/lift.gd")
 const Supplies = preload("res://core/supplies.gd")
 const Drone = preload("res://core/drone.gd")
+const Ally = preload("res://core/ally.gd")
 
 
-## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc} (번호, -1 없음): 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
+## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 static func target(sim) -> Dictionary:
-	if Drone.piloting(sim):
-		return {"crate": -1, "door": -1, "lift": -1, "npc": -1}
+	var help: bool = not Drone.piloting(sim) and Ally.helpable(sim)
+	if help or Drone.piloting(sim):
+		return {"crate": -1, "door": -1, "lift": -1, "npc": -1, "ally": help}
 	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim)}
 	var best := ""
 	var best_d := INF
@@ -27,6 +29,7 @@ static func target(sim) -> Dictionary:
 	for k in found:
 		if k != best:
 			found[k] = -1
+	found.ally = false
 	return found
 
 
@@ -119,7 +122,7 @@ static func _put_sky(sim, cell: Vector2i, dir: Vector2i, kind: int) -> void:
 
 ## 문 한가운데 at, 문이 선 쪽 dir
 static func in_doorway(sim, at: Vector2, dir: Vector2i) -> bool:
-	for a in [sim.player] + sim.enemies + ([] if sim.drone.is_empty() else [{"pos": Drone.on_map(sim), "hp": 1.0}]):
+	for a in sim.everyone() + ([] if sim.drone.is_empty() else [{"pos": Drone.on_map(sim), "hp": 1.0}]):
 		var body: float = float(sim.rules.player.radius) if is_same(a, sim.player) else EnemyAI.RADIUS
 		var off: Vector2 = (a.pos - at).abs()
 		if dir.x == 0:

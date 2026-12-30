@@ -25,6 +25,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"quests": {},
 		"facilities": {},
 		"skills": [],
+		"ally": {"id": "", "rest": 0},  # 함께 갈 동료와, 다쳐서 쉴 판 수
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
 	}
 
@@ -89,6 +90,9 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 	var skills = data.get("skills", [])
 	if typeof(skills) == TYPE_ARRAY:  # 없어진 스킬은 버린다
 		p.skills = Skills.all(db).map(func(n): return n.id).filter(func(id): return id in skills)
+	var ally = data.get("ally", {})
+	if typeof(ally) == TYPE_DICTIONARY:
+		p.ally = {"id": ally.id if db.allies.has(ally.get("id")) else "", "rest": clampi(int(ally.get("rest", 0)), 0, 2)}
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

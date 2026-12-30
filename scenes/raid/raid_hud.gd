@@ -22,6 +22,7 @@ var db: Dictionary       # add_child 전에 넣는다
 var vibration := true    # 설정: 진동 (add_child 전에 넣는다)
 var practice := false    # 사격장: 시간과 배낭을 숨기고, 일시정지 메뉴가 '나가기'가 된다 (add_child 전에 넣는다)
 var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
+var mate := false        # 동료와 함께 나왔는지 (add_child 전에 넣는다)
 var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
 var settings := {}       # 조작키 설정: left_hand, button_scale, controls (add_child 전에 넣는다)
 var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
@@ -40,6 +41,10 @@ var _hp_text: Label
 var _status: Label
 var _stamina: ProgressBar
 var _battery: ProgressBar  # 떠 있는 드론의 배터리
+var _ally: PanelContainer   # 함께 온 동료: 이름, 하는 일, 체력. 누르면 명령 (raid_controls.gd)
+var _ally_name: Label
+var _ally_what: Label
+var _ally_hp: ProgressBar
 var _caption: Label
 var _time: Label
 var _weapon: Label
@@ -72,6 +77,21 @@ func _ready() -> void:
 	_battery = _bar(vitals, "드론 배터리")
 	_status = Style.label("", 15)  # 출혈·진통제·과적 중 가장 급한 것 한 줄
 	vitals.add_child(_status)
+
+	# 그 아래: 동료. 체력 판의 줄 수가 달라지면 따라 움직인다 (show_state)
+	var pal := _panel(Vector2(m.left, m.top + 100), 260)
+	_ally = pal.get_parent()
+	var line := HBoxContainer.new()
+	pal.add_child(line)
+	_ally_name = Style.label("", 16)
+	_ally_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(_ally_name)
+	_ally_what = Style.label("", 14, Style.DIM)
+	line.add_child(_ally_what)
+	_ally_hp = _bar(pal, "")
+	pal.get_child(1).free()  # 막대의 제목은 윗줄이 대신한다
+	_ally_hp.custom_minimum_size.y = 14
+	_ally.visible = false
 
 	# 가운데 위: 시간·날씨, 남은 시간
 	var mid := VBoxContainer.new()
@@ -134,11 +154,13 @@ func _ready() -> void:
 	var keys := TouchControls.layout(view, m, settings)
 	_fill(controls)
 	controls.vibration = vibration
-	controls.setup(keys, db.rules, gear.get_parent())  # 무기 정보를 누르면 무기 교체
+	controls.setup(keys, db.rules, gear.get_parent(), _ally)  # 무기 정보를 누르면 무기 교체, 동료 판을 누르면 명령
 	controls.bag_requested.connect(bag_requested.emit)
 	controls.pause_requested.connect(_open_menu)
 	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 140.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 310.0), keys)
 	stage = Rect2(fx.exit_area.position.x, m.top + 150.0, fx.exit_area.size.x, view.y - m.top - m.bottom - 194.0)  # 맨 아래에 서면 진행 막대보다 아래고, 발밑에 뒤쪽 적 화살표가 들어갈 자리가 남는다
+	if mate:  # 동료 판 아래에서만
+		fx.exit_area = fx.exit_area.grow_side(SIDE_TOP, -80.0)
 
 	# 창과 메뉴는 맨 위. 비어 있을 때는 화면을 막지 않는다
 	_fill(window)
@@ -228,6 +250,13 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_battery.value = s.drone.get("charge", 0.0) * 100.0
 	_battery.visible = s.drone.get("state", "") != ""
 	_battery.get_parent().get_child(_battery.get_index() - 1).visible = _battery.visible
+	_ally.visible = not s.ally.is_empty() and not window.is_open
+	if _ally.visible:
+		var above: Control = _hp.get_parent().get_parent()
+		_ally.position.y = above.position.y + above.get_combined_minimum_size().y + 10.0
+		_ally_name.text = s.ally.name
+		_ally_what.text = s.ally.what
+		_ally_hp.value = s.ally.hp * 100.0
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
 	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
@@ -254,6 +283,8 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_notify("잠겨 있습니다 · %s 필요" % e.name)
 			"unlocked":
 				_notify("%s로 문을 열었습니다" % e.name)
+			"ally":
+				_notify("%s %s" % [s.ally.name, "쓰러짐" if e.what == "down" else "부상"])
 			"drone":
 				_notify(DRONE_NOTES[e.what])
 	_flash.color.a = maxf(0.0, _flash.color.a - 0.03)
@@ -329,7 +360,7 @@ func _cover(on: bool) -> void:
 		controls.release_all()
 	for c in _root.get_children():
 		if c not in [window, story, menu, _flash, _time.get_parent()]:
-			c.visible = not on
+			c.visible = not on and (mate or c != _ally)
 	_time.get_parent().visible = true
 	_progress.get_parent().visible = false  # 다음 show_state가 상황에 맞게 다시 켠다
 

@@ -21,6 +21,7 @@ const Throwables = preload("res://core/throwables.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const Lift = preload("res://core/lift.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
+const Base = preload("res://scenes/base/base.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
@@ -52,6 +53,7 @@ const RaidPlayer = preload("res://core/raid_player.gd")
 const Drone = preload("res://core/drone.gd")
 const Skills = preload("res://core/skills.gd")
 const SkillPage = preload("res://scenes/hideout/skill_page.gd")
+const Ally = preload("res://core/ally.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -115,6 +117,11 @@ func _initialize() -> void:
 		_test_skills_052()
 		_test_stats_in_raid_052()
 		_test_custom_ends_052()
+		_test_ally_rules_053()
+		_test_ally_follow_053()
+		_test_ally_fight_053()
+		_test_ally_gifts_053()
+		_test_ally_down_053()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -137,6 +144,8 @@ func _initialize() -> void:
 		_test_extra_keys_050()
 		_test_story_038()
 		_test_drone_view_040()
+		_test_ally_raid_screen_053()
+		_test_ally_base_screen_053()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -269,7 +278,7 @@ func test_controls_editor() -> void:
 	# 삭제와 추가
 	_drag(e, e._keys.reload.at, e._keys.reload.at)
 	e._delete_b.pressed.emit()
-	check(not e._keys.has("reload") and e._hidden() == ["reload", "fire2", "swap", "primary", "secondary", "melee", "run", "walk", "raise", "lower", "bag", "pause"], "편집기: 삭제: %s" % [e._hidden()])
+	check(not e._keys.has("reload") and e._hidden() == ["reload", "fire2", "swap", "primary", "secondary", "melee", "run", "walk", "raise", "lower", "ally", "bag", "pause"], "편집기: 삭제: %s" % [e._hidden()])
 	_drag(e, e._keys.fire.at, e._keys.fire.at)
 	check(e._delete_b.disabled, "편집기: 필수 키는 지울 수 없음")
 	for name in ["사격 2", "무기 교체", "가방"]:
@@ -369,7 +378,7 @@ func _test_add_all_keys_050(g: Node) -> void:
 					e._add(id)
 				var middle := added.filter(func(id): return absf(e._keys[id].at.x - 640.0) < 220.0 + e._keys[id].r - 1.0)
 				var side: bool = (e._keys.run.at.x > 640.0) == left and (e._keys.primary.at.x > 640.0) == left  # 이동 스틱 쪽
-				check(added.size() == 11 and e._hidden().is_empty() and e._overlaps() == clash and middle.is_empty() and side,
+				check(added.size() == 12 and e._hidden().is_empty() and e._overlaps() == clash and middle.is_empty() and side,
 						"모두 추가 (왼손 %s, %d%%, 옮긴 키 %d): 겹침 %s, 가운데 %s" % [left, scale * 100, controls.size(), e._overlaps(), middle])
 				e.free()
 	for k in ["left_hand", "button_scale", "controls"]:
@@ -1597,7 +1606,7 @@ func _test_combat_014b() -> void:
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "squad": -1, "turn": false, "turn_t": 0.0, "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
-		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false,
+		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false, "mate": false,
 		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
 		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": 0, "window": false, "perch": 0}
 
@@ -1610,6 +1619,277 @@ func _find_cell(node: Node, short: String) -> Button:
 		if b:
 			return b
 	return null
+
+
+## 0.53 동료 서하와 함께 있는 레이드. 나는 at에 서 있고 동료는 그 왼쪽
+func _with_ally(L: Dictionary, at: Vector2, seed := 1) -> RefCounted:
+	var lo := _raid_loadout()
+	lo.ally = "scout"
+	var sim = RaidSim.new(db, "factory", lo, seed, L)
+	sim.player.pos = at
+	sim.player.facing = Vector2.RIGHT
+	sim.ally.pos = at + Vector2.LEFT * 1.7
+	return sim
+
+
+## 0.53 고르기, 비용, 쉬기, 저장, 레이드에 서 있던 서하
+func _test_ally_rules_053() -> void:
+	var def: Dictionary = db.allies.scout
+	var p := SaveCodec.new_profile(db)
+	check(p.ally == {"id": "", "rest": 0} and RaidRules.ally_lack(p, db, p.ally.id) == "동료 없음", "처음에는 혼자")
+	check(not RaidRules.pick_ally(p, db, "nobody").ok, "없는 동료는 고를 수 없음")
+	p = RaidRules.pick_ally(p, db, "scout").profile
+	p.credits = int(def.cost) - 1
+	var poor := RaidRules.deploy(p, db, "factory")
+	check(RaidRules.ally_lack(p, db, p.ally.id) == "크레딧 부족" and poor.ok and not poor.loadout.has("ally") and poor.profile.credits == p.credits, "비용이 없으면 혼자 나가고 크레딧도 그대로")
+	p.credits = int(def.cost) + 10
+	var out := RaidRules.deploy(p, db, "factory")
+	check(out.loadout.ally == "scout" and out.profile.credits == 10, "함께 나가면 비용을 냄")
+	var back := func(outcome: String, lo: Dictionary) -> int: return int(RaidRules.settle(out.profile, outcome, out.loadout.merged(lo)).profile.ally.rest)
+	check([back.call("extracted", {"ally_rest": 0}), back.call("died", {"ally_rest": 1}), back.call("extracted", {"ally_rest": 2}), back.call("abandoned", {})] == [0, 1, 2, 1], "무사하면 0판, 내가 쓰러지면 1판, 두고 오면 2판 쉼. 앱이 꺼지면 내가 쓰러진 것과 같음")
+	p.ally.rest = 2
+	p.credits = 5000
+	for left in [1, 0]:
+		var alone := RaidRules.deploy(p, db, "factory")
+		check(not alone.loadout.has("ally") and alone.profile.credits == 5000, "쉬는 동안은 혼자, 비용도 없음")
+		p = RaidRules.settle(alone.profile, "died", alone.loadout).profile
+		check(p.ally == {"id": "scout", "rest": left}, "나갔다 올 때마다 한 판씩: %s" % p.ally)
+	check(RaidRules.ally_lack(p, db, p.ally.id) == "", "다 쉬면 다시 함께")
+	p.ally.rest = 1
+	check(SaveCodec.decode(SaveCodec.encode(p), db).profile.ally == p.ally, "저장하고 불러와도 그대로")
+	var old: Dictionary = JSON.parse_string(SaveCodec.encode(p))
+	for bad in [[null, 0], ["x", 0], [{"id": "gone", "rest": 1}, 1], [{"id": 3}, 0], [{"id": "", "rest": 99}, 2]]:  # 혼자 가기로 해 두어도 쉬는 판은 남는다
+		old.ally = bad[0]
+		check(SaveCodec.decode(JSON.stringify(old), db).profile.ally == {"id": "", "rest": bad[1]}, "이상한 저장은 혼자로: %s" % str(bad))
+	old.erase("ally")
+	check(SaveCodec.decode(JSON.stringify(old), db).profile.ally == {"id": "", "rest": 0}, "동료가 없던 세이브")
+
+	var L := _room_layout(16, 16)
+	L.npcs = [{"id": "scout", "cell": Vector2i(8, 8)}]
+	check(RaidSim.new(db, "factory", _raid_loadout(), 1, L).npcs.size() == 1 and _with_ally(L, Vector2(4.5, 4.5)).npcs.is_empty(), "나를 따라온 서하는 지도에 또 서 있지 않음")
+	check(RaidSim.new(db, "factory", _raid_loadout(), 1, L).hud().ally.is_empty(), "혼자면 동료 판이 없음")
+
+
+## 0.53 따라오기, 기다리기, 겨눈 자리로 보내기, 문간 비키기, 엘리베이터
+func _test_ally_follow_053() -> void:
+	var sim = _with_ally(_room_layout(40, 24), Vector2(6.5, 12.5))
+	var worst := 0.0
+	for i in 30 * 6:
+		sim.tick(1.0 / 30.0, {"move": Vector2.RIGHT * 0.9})
+		worst = maxf(worst, sim.ally.pos.distance_to(sim.player.pos))
+	check(worst < 5.0, "달려도 뒤처지지 않음: 가장 멀 때 %.1fm" % worst)
+	_run(sim, 2.0)
+	var rest: Vector2 = sim.ally.pos
+	var gap: Vector2 = rest - sim.player.pos
+	check(gap.length() < 3.0 and absf(sim.player.facing.angle_to(gap)) > deg_to_rad(Ally.AHEAD) - 0.1, "앞을 막지 않고 곁에 섬: %s" % gap)
+	_run(sim, 3.0)
+	check(sim.ally.pos == rest and not sim.ally.moving, "내가 서 있으면 제자리")
+	check(_run(sim, 2.0, {"move": Vector2.LEFT * 0.9}).count("noise") == 0, "동료의 발소리는 적의 소리로 뜨지 않음")
+
+	_run(sim, 1.0)
+	sim.tick(1.0 / 30.0, {"ally": true})
+	var post: Vector2 = sim.ally.post
+	_run(sim, 3.0, {"move": Vector2.LEFT * 0.9})
+	check(sim.ally.order == "hold" and sim.ally.pos.distance_to(post) < 0.8 and sim.hud().ally.what == "기다리는 중", "기다리기: 내가 가도 그 자리")
+	sim.tick(1.0 / 30.0, {"ally": true})
+	_run(sim, 4.0)
+	check(sim.ally.order == "follow" and sim.ally.pos.distance_to(sim.player.pos) < 3.5, "다시 누르면 따라옴")
+	sim.tick(1.0 / 30.0, {"aim": Vector2.DOWN, "ally": true})
+	_run(sim, 4.0)
+	check(sim.ally.order == "hold" and sim.ally.pos.distance_to(sim.player.pos + Vector2.DOWN * Ally.SEND) < 1.2, "겨누면서 누르면 겨눈 자리로: %s" % (sim.ally.pos - sim.player.pos))
+
+	# 문 너머로도 따라오고, 문간에는 서지 않는다
+	var door = _with_ally(_split_layout(Grid.DOOR), Vector2(4.5, 5.5))
+	var at: Vector2 = door.doors[0].pos
+	door.player.pos = at + Vector2(door.doors[0].dir) * 1.2
+	door.ally.pos = at - Vector2(door.doors[0].dir) * 1.2
+	_run(door, 4.0)
+	check(not Interact.in_doorway(door, at, door.doors[0].dir) and (door.ally.pos - at).dot(Vector2(door.doors[0].dir)) > 0.0, "문을 열고 따라와 문간을 비움: %s" % (door.ally.pos - at))
+
+	# 함께 타고, 내린 층에서도 곁에. 혼자 올라가면 계단으로 따라온다
+	for ride in [true, false]:
+		var up = _with_ally(_lift_layout(), Vector2(6.5, 20.5))
+		var l: Dictionary = up.lifts[0]
+		up.player.pos = Vector2(l.rect.get_center()) + Vector2(1.0, 0.5)
+		up.ally.pos = Lift.door_pos(up, l, 0) + Vector2(0, 1.0)
+		if ride:
+			Lift.go(up, l, 0)
+			_run(up, 2.0)
+			check(Lift.inside(up, l, up.ally.pos), "문이 열려 있으면 함께 탐: %s" % (up.ally.pos - Vector2(l.rect.position)))
+		Lift.go(up, l, 2)
+		check(_run(up, 8.0).count("lift_blocked") == 0 and up.floor_of(up.player.pos) == 2, "동료 때문에 문이 막히지 않음")
+		if not ride:
+			_run(up, 25.0)
+		check(up.floor_of(up.ally.pos) == 2, "3층까지 따라옴 (%s)" % ("함께 타고" if ride else "계단으로"))
+
+
+## 0.53 엄호: 교전에 들어간 적만 쏘고, 내가 위험하면 엄호하며, 적도 나와 동료 가운데 하나를 고른다
+func _test_ally_fight_053() -> void:
+	var sim = _with_ally(_room_layout(30, 20), Vector2(6.5, 10.5))
+	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.RIGHT)]
+	check(not "shot" in _run(sim, 3.0), "나를 모르는 적은 쏘지 않음")
+	sim.enemies[0].facing = Vector2.LEFT
+	sim.player.pos = Vector2(6.5, 10.5)
+	sim.cond = {"enemy_vision": 0.5}  # 12m 앞의 나는 안 보이고
+	sim.ally.pos = Vector2(14.5, 10.5)  # 4m 앞의 동료는 보일 거리
+	sim.ally.order = "hold"
+	sim.ally.post = sim.ally.pos
+	_run(sim, 3.0)
+	check(sim.enemies[0].state == "patrol", "순찰하는 적은 동료를 알아보지 않음")
+	sim.cond = {}
+
+	var foe := func(at: Vector2, hp := 500.0) -> Dictionary:
+		var e := _idle_enemy(at, Vector2.LEFT)
+		e.merge({"id": "rifleman", "state": "attack", "last_known": Vector2(6.5, 10.5), "hp": hp, "hp_max": hp, "mag": 30}, true)
+		return e
+	sim = _with_ally(_room_layout(30, 20), Vector2(6.5, 10.5))
+	sim.enemies = [foe.call(Vector2(17.5, 10.5))]
+	var by := {}
+	for i in 30 * 6:
+		sim.player.hp = 200.0
+		sim.ally.hp = sim.ally.hp_max
+		sim.tick(1.0 / 30.0, {})
+		for e in sim.events.filter(func(e): return e.type == "shot"):
+			by[e.by] = by.get(e.by, 0) + 1
+	check(by.get(Gunplay.ALLY, 0) > 8 and sim.enemies[0].hp < 500.0, "교전에 들어간 적을 쏨: %s발, 남은 체력 %.0f" % [by, sim.enemies[0].hp])
+	check(sim.hud().ally.what == "엄호 중", "상태: %s" % sim.hud().ally.what)
+	check(sim.ally.pos.distance_to(sim.player.pos) < Ally.LEASH + 1.0, "나에게서 멀어지지 않음")
+
+	# 총알: 동료의 것은 나를 지나쳐 적만, 적의 것은 나와 동료만, 내 것은 동료를 지나친다
+	sim.player.pos = Vector2(8.5, 5.5)
+	sim.ally.pos = Vector2(10.5, 5.5)
+	sim.enemies[0].pos = Vector2(14.5, 5.5)
+	var hit := func(from: float, dir: Vector2, who: int) -> int: return Gunplay.trace(sim, Gunplay.muzzle(sim, Vector2(from, 5.5), 0.0), dir, 20.0, who).hit
+	check([hit.call(6.5, Vector2.RIGHT, Gunplay.ALLY), hit.call(6.5, Vector2.RIGHT, -1), hit.call(16.5, Vector2.LEFT, 0), hit.call(9.5, Vector2.LEFT, 0)] == [0, 0, Gunplay.ALLY, -1], "총알이 맞히는 대상")
+	var before: float = sim.ally.hp
+	Gunplay.hit_ally(sim, db.items.rifle_r5.weapon)
+	check(sim.ally.hp < before and sim.ally.armor_dur < 50.0, "맞으면 체력과 방어구가 줆")
+	var frag: Dictionary = db.items.throw_frag["throw"]
+	sim.ally.hp = 120.0
+	Throwables.explode(sim, sim.ally.pos, frag)
+	check(sim.ally.hp == 120.0, "내 수류탄에는 다치지 않음")
+	Throwables.explode(sim, sim.ally.pos, frag, true)
+	check(sim.ally.hp < 120.0, "적의 수류탄에는 다침")
+
+	# 스친 적은 처음부터 다시 겨눈다
+	var e: Dictionary = sim.enemies[0]
+	for far in [[0.8, 0.5], [2.0, 3.0]]:
+		e.aim_t = 3.0
+		Ally.suppress(sim, e.pos + Vector2(-5, far[0]), e.pos + Vector2(5, far[0]), false)
+		check(is_equal_approx(e.aim_t, far[1]), "총알이 %.1fm 옆을 지나가면 겨눈 시간 %.1f초: %.1f" % [far[0], far[1], e.aim_t])
+
+	# 내가 재장전하면 숨은 적의 자리에도 쏜다. 평소에는 안 보이는 적에게 쏘지 않는다
+	for guard in [true, false]:
+		var L := _room_layout(30, 20)
+		for y in range(8, 13):
+			_set_cell(L, 17, y, Grid.WALL)
+		sim = _with_ally(L, Vector2(6.5, 10.5))
+		sim.enemies = [foe.call(Vector2(18.4, 10.5))]
+		sim.enemies[0].act = "hide"
+		sim.enemies[0].act_t = 99.0
+		sim.enemies[0].spot = [sim.enemies[0].pos, sim.enemies[0].pos]
+		sim.ally.last_known = sim.enemies[0].pos
+		sim.ally.lost_t = 0.0
+		sim.player.hp = 60.0 if guard else 200.0
+		var seen := _run(sim, 2.5)
+		check(("shot" in seen) == guard and (sim.ally.said.has("cover")) == guard, "안 보이는 적에게 견제 사격은 내가 위험할 때만 (%s)" % guard)
+		check(not guard or sim.enemies[0].hp == 500.0, "벽 뒤의 적은 다치지 않음")
+
+	# 누구를 노리나: 훨씬 가까운 쪽. 비슷하면 나. 보이는 쪽
+	for c in [[Vector2(6.5, 10.5), Vector2(12.5, 10.5), true], [Vector2(6.5, 10.5), Vector2(7.5, 12.5), false], [Vector2(12.5, 10.5), Vector2(6.5, 10.5), false]]:
+		sim = _with_ally(_room_layout(30, 20), c[0])
+		sim.enemies = [foe.call(Vector2(18.5, 10.5))]
+		sim.ally.pos = c[1]
+		sim.ally.order = "hold"
+		sim.ally.post = c[1]
+		sim.tick(1.0 / 30.0, {})
+		check(sim.enemies[0].mate == c[2] and sim.enemies[0].last_known == (sim.ally.pos if c[2] else sim.player.pos), "내가 %s, 동료가 %s면 적은 %s" % [c[0], c[1], "동료를" if c[2] else "나를"])
+	sim.ally.hp = 0.0
+	sim.player.pos = Vector2(2.5, 2.5)
+	check(not EnemyAI._picks_mate(sim, sim.enemies[0], false), "쓰러진 동료는 노리지 않음")
+
+	# 적의 수류탄이 떨어질 자리에서 비켜선다
+	sim = _with_ally(_room_layout(30, 20), Vector2(6.5, 10.5))
+	Throwables.toss(sim, "throw_frag", Vector2(14.5, 10.5), sim.ally.pos, 0.6)
+	_run(sim, 3.0)
+	check(sim.ally.hp > 100.0 and sim.player.hp < 200.0, "피하지 않은 나는 다치고 동료는 비킴: %.0f" % sim.ally.hp)
+
+
+## 0.53 탄과 약 건네기: 모자랄 때만, 정해진 횟수만, 가방이 차면 발밑에
+func _test_ally_gifts_053() -> void:
+	var def: Dictionary = db.allies.scout
+	var sim = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
+	var stock := func() -> int: return sim.player.mag.primary + Inventory.count(sim.loadout.backpack, "ammo_9mm")
+	_run(sim, 3.0)
+	check(stock.call() == 30, "탄이 넉넉하면 건네지 않음")
+	for k in int(def.ammo_gifts) + 1:
+		sim.loadout.backpack = [Inventory.new_stack(db.items, "bandage", 2)]
+		sim.player.mag.primary = 3
+		var seen := _run(sim, 3.0)
+		var more: int = int(def.ammo_mags) * int(db.items.pistol_p12.weapon.mag_size) if k < int(def.ammo_gifts) else 0
+		check(stock.call() == 3 + more and ("loot" in seen) == (more > 0), "%d번째 탄: %d발" % [k + 1, stock.call()])
+	check(sim.ally.gifts.ammo == 0 and sim.ally.pos.distance_to(sim.player.pos) < 3.0, "가진 것을 다 줌")
+
+	sim.player.hp = 60.0
+	_run(sim, 3.0)
+	check(Inventory.count(sim.loadout.backpack, def.med) == 0, "내게 쓸 약이 있으면 건네지 않음")
+	for k in int(def.med_gifts) + 1:
+		sim.loadout.backpack = [Inventory.new_stack(db.items, "ammo_9mm", 60)]
+		sim.player.hp = 60.0 if k == 0 else 200.0
+		sim.player.bleeding = k > 0
+		_run(sim, 3.0)
+		check(Inventory.count(sim.loadout.backpack, def.med) == (1 if k < int(def.med_gifts) else 0), "%d번째 약 (%s)" % [k + 1, "체력이 낮을 때" if k == 0 else "피가 날 때"])
+
+	sim = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
+	sim.loadout.backpack = range(Loadout.capacity(sim.loadout, db, "backpack")).map(func(_i): return Inventory.new_stack(db.items, "fuel_can", 1))
+	sim.loadout.pouch = range(Loadout.capacity(sim.loadout, db, "pouch")).map(func(_i): return Inventory.new_stack(db.items, "fuel_can", 1))
+	sim.player.mag.primary = 0
+	_run(sim, 3.0)
+	check(sim.crates.size() == 1 and sim.crates[0].items[0].id == "ammo_9mm", "가방이 꽉 찼으면 발밑에")
+
+
+## 0.53 쓰러짐과 일으키기
+func _test_ally_down_053() -> void:
+	var def: Dictionary = db.allies.scout
+	var fell := func() -> RefCounted:
+		var s = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
+		s.ally.pos = s.player.pos + Vector2.LEFT
+		Ally.hurt(s, 999.0)
+		return s
+	var sim = fell.call()
+	check(sim.hud().can_interact and sim.hud().interact_label == "일으키기" and not sim.hud().ally.up, "쓰러지면 일으킬 수 있음")
+	sim.tick(1.0 / 30.0, {"interact": true})
+	_run(sim, float(def.raise_sec) - 0.5)
+	check(sim.ally.hp == 0.0 and sim.hud().progress.label == "일으키는 중", "한 번 누르면 차오름")
+	var left: float = sim.ally.down
+	_run(sim, 0.2)
+	check(sim.ally.down == left, "일으키는 동안은 시간이 멈춤")
+	_run(sim, 0.6)
+	check(is_equal_approx(sim.ally.hp, sim.ally.hp_max * float(def.raise_hp)) and not sim.hud().can_interact, "일어남: %.0f" % sim.ally.hp)
+	_run(sim, Ally.CALM_SEC + 5.0)
+	check(sim.ally.hp > sim.ally.hp_max * float(def.raise_hp) + 10.0, "한동안 맞지 않으면 회복")
+	sim.tick(1.0 / 30.0, {})
+	sim.ally.pos = sim.player.pos + Vector2.LEFT
+	Ally.hurt(sim, 999.0)
+	sim.tick(1.0 / 30.0, {"interact": true})
+	_run(sim, 0.5, {"move": Vector2.RIGHT * 0.5})
+	check(sim.player.help_t == 0.0 and sim.ally.hp == 0.0, "움직이면 끊김")
+	sim.player.pos = sim.ally.pos + Vector2.RIGHT
+	sim.tick(1.0 / 30.0, {"interact": true})
+	_run(sim, float(def.raise_sec) + 0.2)
+	Ally.hurt(sim, 999.0)
+	check(sim.ally.down == 0.0 and not Ally.helpable(sim) and sim.hud().ally.what == "부상", "두 번 일으킨 다음에는 끝")
+	sim._end("extracted")
+	check(sim.loadout.ally_rest == 2, "두고 오면 두 판")
+	sim = fell.call()
+	check("ally" in _run(sim, float(def.down_sec) + 0.5) and not Ally.helpable(sim), "제때 일으키지 못하면 끝")
+	sim = fell.call()
+	Ally.raise_up(sim)
+	sim._end("extracted")
+	check(sim.loadout.ally_rest == 0, "일으켜 함께 나오면 쉬지 않음")
+	sim = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
+	sim.abandon()
+	check(sim.loadout.ally_rest == 1, "내가 쓰러지면 한 판")
 
 
 func test_architecture() -> void:
@@ -6212,6 +6492,150 @@ func _test_drone_view_040() -> void:
 	step.call(60 * 12)
 	check(raid.sim.drone.is_empty() and not raid._drone.visible and not raid.hud._battery.visible and pads.drone.text == "드론", "드론이 돌아와 들어감")
 	raid.free()
+
+
+## 0.53 레이드 화면의 동료: 모습, 판(누르면 명령), 말풍선, 쓰러져 화면 밖에 있을 때의 표시, 일으키는 고리
+func _test_ally_raid_screen_053() -> void:
+	var L := _room_layout(90, 90)
+	L.spawn = Vector2i(45, 45)
+	L.extracts = [Vector2i(5, 5)]
+	L.map = db.maps.factory
+	L.enemies = [{"cell": Vector2i(51, 45), "id": "scrapper"}]
+	for with_mate in [false, true]:
+		var lo := _raid_loadout()
+		if with_mate:
+			lo.ally = "scout"
+		var raid := Raid.new()
+		root.add_child(raid)
+		raid.start(db, "factory", lo, load("res://skins/player.png"), 1, {"controls": {"ally": [0.5, 0.7, 1.0]}}, L)
+		raid.set_process(false)
+		raid.set_physics_process(false)
+		var sim = raid.sim
+		var hud = raid.hud
+		var step := func(n: int):
+			for i in n:
+				raid._physics_process(1.0 / 60.0)
+				raid._process(1.0 / 60.0)
+		sim.enemies[0].hp = 0.0
+		step.call(20)
+		var panel: Vector2 = hud._ally.get_global_rect().get_center()
+		var key: Vector2 = hud.controls.pads.ally.get_global_rect().get_center()
+		if not with_mate:
+			check(not hud._ally.visible and not hud.controls.pads.ally.visible and raid._mate == null and hud.controls.target_at(panel) != "order", "혼자면 동료 판도 키도 없음")
+			raid.free()
+			continue
+		var tap := func(at: Vector2):
+			_touch(hud, 5, at, true)
+			_touch(hud, 5, at, false)
+			step.call(2)
+		var bar := func(): return hud._bars.items.filter(func(b): return b.id == Gunplay.ALLY)
+		check(hud._ally.visible and hud._ally_name.text == "서하" and hud._ally_what.text == "따라오는 중" and hud._ally_hp.value == 100.0 and raid._mate.visible, "동료 판과 모습")
+		check(raid._mate.position.distance_to(raid._at(sim.ally.pos)) < 0.01 and bar.call().size() == 1, "모습과 체력 막대가 제자리")
+		check(not hud._ally.get_global_rect().intersects(hud._hp.get_parent().get_parent().get_global_rect()) and not hud._ally.get_global_rect().intersects(hud.fx.exit_area), "판은 체력 판과 탈출 표시에 겹치지 않음")
+		tap.call(panel)
+		check(hud._ally_what.text == "기다리는 중" and bar.call()[0].say in db.allies.scout.lines.hold, "판을 누르면 기다리고 말풍선이 뜸: %s" % [bar.call()])
+		tap.call(key)
+		check(hud._ally_what.text == "따라오는 중", "동료 키도 같은 일을 함")
+		hud.controls.aim_stick.press(hud.controls.aim_stick.home)
+		hud.controls.aim_stick.drag(hud.controls.aim_stick.home + Vector2(60, 0))
+		step.call(30)
+		tap.call(panel)
+		step.call(150)
+		hud.controls.aim_stick.release()
+		check(hud._ally_what.text == "기다리는 중" and sim.ally.pos.distance_to(sim.player.pos) > 5.0, "겨누면서 누르면 그 자리로: %.1fm" % sim.ally.pos.distance_to(sim.player.pos))
+		step.call(5)
+		tap.call(panel)
+		check(hud._ally_what.text == "따라오는 중", "조준을 뗀 뒤 누르면 다시 따라옴")
+		# 내가 맞힌 것만 숫자가 뜬다. 그녀가 맞힌 것은 번쩍이기만
+		for by in [Gunplay.ALLY, -1]:
+			hud.fx._nums.clear()
+			sim.enemies[0].hp = 500.0
+			Gunplay.shoot(sim, sim.enemies[0].pos + Vector2(0, 2.5), Vector2.UP, db.items.smg_v9.weapon, 0.0, by, 1.0, 0.0)
+			step.call(10)
+			check(sim.enemies[0].hp < 500.0 and hud.fx._nums.is_empty() == (by == Gunplay.ALLY), "피해 숫자는 내가 맞힌 것만 (%d): 체력 %.0f, 숫자 %d개" % [by, sim.enemies[0].hp, hud.fx._nums.size()])
+		sim.enemies[0].hp = 0.0
+		step.call(60)
+		# 쓰러짐: 눕고, 화면 밖이면 그쪽 가장자리에 남은 시간
+		sim.ally.pos = sim.player.pos + Vector2(30, 0)
+		Ally.hurt(sim, 999.0)
+		sim.ally.say_t = 0.0
+		step.call(2)
+		var far: Array = bar.call()
+		check(hud._ally_what.text.begins_with("쓰러짐 45초") and far.size() == 1 and far[0].say == "서하 45초" and hud.fx.exit_area.grow(1.0).has_point(far[0].pos), "화면 밖에 쓰러지면 가장자리에 표시: %s" % [far])
+		check(far[0].pos.x > 640.0 and is_equal_approx(raid._mate.rotation.x, -PI / 2.0), "동료가 있는 쪽이고, 누워 있음")
+		sim.ally.pos = sim.player.pos + Vector2(0.9, 0)
+		step.call(2)
+		check(hud._ring.visible and hud._ring.ratio < 0.0 and hud.controls.pads.interact.text == "일으키기", "곁에 가면 고리와 일으키기 버튼")
+		tap.call(hud.controls.pads.interact.get_global_rect().get_center())
+		step.call(60)
+		check(hud._ring.ratio > 0.2 and hud._ring.ratio < 0.5 and hud._progress_label.text == "일으키는 중", "일으키는 동안 고리가 차오름: %.2f" % hud._ring.ratio)
+		step.call(130)
+		check(sim.ally.hp > 0.0 and is_zero_approx(raid._mate.rotation.x) and not hud._ring.visible, "일어남")
+		raid.free()
+
+
+## 0.53 거점의 동료: 숙소 앞의 서하, 고르면 따라다님, 동료 화면, 출격 점검의 한 줄, 결과 화면
+func _test_ally_base_screen_053() -> void:
+	GameState.delete_slot(SAVE)
+	var g := GameState.new()
+	g.setup(db, SAVE)
+	g.profile.credits = 1000
+	var h := Hideout.new()
+	root.add_child(h)
+	h.bind(g, db, null)
+	var line := func(text: String) -> bool: return h.find_children("*", "Label", true, false).any(func(l): return l.text == text and l.is_visible_in_tree())
+	h.open_page("deploy")
+	check(line.call("동료   —"), "출격 점검: 혼자")
+	h.open_page("ally")
+	check(line.call("출격 가능") and line.call("V9 기관단총 + 소음기") and line.call("구급 키트 2번") and not _find_button(h, "상인").visible, "동료 화면")
+	_find_button(h, "함께 출격").pressed.emit()
+	check(g.profile.ally.id == "scout" and _find_button(h, "혼자 출격") != null, "함께 출격으로 고름")
+	h.open_page("deploy")
+	check(line.call("동료   서하 · 출격 비용 800"), "출격 점검에 이름과 비용")
+	g.profile.credits = 799
+	h.refresh()
+	check(line.call("동료   서하 · 크레딧 부족"), "크레딧이 모자라면 이유")
+	g.profile.ally.rest = 2
+	h.open_page("ally")
+	check(line.call("2판 쉬는 중"), "쉬는 동안의 이유")
+	_find_button(h, "혼자 출격").pressed.emit()
+	check(g.profile.ally == {"id": "", "rest": 2} and line.call("2판 쉬는 중") and _find_button(h, "함께 출격") != null, "혼자로 바꿔도 쉬는 판은 그대로")
+	h.free()
+	g.free()
+	GameState.delete_slot(SAVE)
+
+	var base := Base.new()
+	root.add_child(base)
+	base.build(db, load("res://skins/player.png"))
+	base.set_process(false)
+	var home: Vector2 = Vector2(base._mate.position.x, base._mate.position.z)
+	var walk := func(way: Vector2, n: int) -> float:
+		var worst := 0.0
+		base._stick.press(base._stick.home)
+		base._stick.drag(base._stick.home + way * 70.0)
+		for i in n:
+			base._process(1.0 / 30.0)
+			worst = maxf(worst, Vector2(base._mate.position.x, base._mate.position.z).distance_to(base.pos))
+		base._stick.release()
+		return worst
+	check(base.layout.stations.any(func(s): return s.page == "ally" and Vector2(s.cell).distance_to(home) < 2.0), "안 골랐으면 숙소 앞")
+	walk.call(Vector2.RIGHT, 30)
+	check(Vector2(base._mate.position.x, base._mate.position.z) == home, "안 골랐으면 따라오지 않음")
+	base.set_heeling(true)
+	var gap := 0.0
+	for way in [Vector2(1, 0.5), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 1), Vector2(0, -1)]:
+		gap = maxf(gap, walk.call(way, 60))
+	check(gap < 2.0 and gap > 1.0, "고르면 뒤를 따라옴: 가장 멀 때 %.1fm" % gap)
+	base.set_heeling(false)
+	check(Vector2(base._mate.position.x, base._mate.position.z) == home, "그만두면 숙소 앞으로")
+	base.free()
+
+	var res := ResultScreen.new()
+	root.add_child(res)
+	var none := {"gained": [], "lost": [], "delta_value": 0, "xp": 0, "levels": [1, 1], "to_next": 100}
+	res.setup(db, "extracted", none, {"map": "폐공장 지구", "time_sec": 10.0, "kills": 1, "ally": "서하 · 2판 쉼"})
+	check(res.find_children("*", "Label", true, false).any(func(l): return l.text == "서하 · 2판 쉼"), "결과 화면의 동료 줄")
+	res.free()
 
 
 ## HUD의 부품(조작부·창·일시정지 메뉴)이 서로 이어져 있는지. 사격장이면 메뉴가 다르다

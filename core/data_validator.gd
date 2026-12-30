@@ -25,7 +25,7 @@ const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계�
 const SKILL_ROWS := 3  # 스킬 화면에 들어가는 줄 수
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
-const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "deploy", "title", "range"]
+const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "ally", "deploy", "title", "range"]
 
 
 ## 총의 부착 칸: 레벨이 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
@@ -200,6 +200,20 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("npcs/%s: skin 파일 없음 '%s'" % [id, db.npcs[id].skin])
 		if db.npcs[id].lines.is_empty():
 			e.append("npcs/%s: lines 비어 있음" % id)
+
+	for id in db.get("allies", {}):
+		var a: Dictionary = db.allies[id]
+		if not resource_exists.call(a.skin):
+			e.append("allies/%s: skin 파일 없음 '%s'" % [id, a.skin])
+		_ref(e, items, "allies/%s: weapon" % id, a.weapon, "weapon")
+		_ref(e, items, "allies/%s: armor" % id, a.armor, "armor")
+		_ref(e, items, "allies/%s: med" % id, a.med, "consumable")
+		for m in a.mods:
+			_ref(e, items, "allies/%s: mods" % id, m, "mod")
+		if items.get(a.weapon, {}).get("weapon", {}).get("class") == "melee":
+			e.append("allies/%s: weapon은 총" % id)
+		if a.lines.values().any(func(l): return l.is_empty()):
+			e.append("allies/%s: lines에 빈 목록" % id)
 
 	var rules: Dictionary = db.rules
 	var ctl: Dictionary = rules.controls

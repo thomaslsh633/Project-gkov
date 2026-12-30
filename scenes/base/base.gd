@@ -9,12 +9,14 @@ const Grid = preload("res://core/grid.gd")
 const BlockCharacter = preload("res://scenes/actors/block_character.gd")
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
+const DataRegistry = preload("res://systems/data_registry.gd")
 
 const WALL_HEIGHT := 1.1   # 잘라낸 벽: 낮게 깎아 안이 들여다보이게
 const SLAB_DEPTH := 0.8    # 바닥판 두께 (허공 위에 떠 있는 디오라마)
 const CAMERA_YAW := 45.0   # 대각선에서 내려다보는 시점
 const CAMERA_OFFSET := Vector3(0, 17, 12)
 const CAMERA_FOV := 40.0
+const HEEL := 1.5          # 함께 갈 동료가 거점에서 내 뒤를 따라오는 거리
 
 var db: Dictionary
 var layout: Dictionary
@@ -30,6 +32,10 @@ var facing := Vector2(0, 1)
 var _player: Node3D
 var _labels := {}  # page -> [Label3D, 이름]
 var _phase := 0.0
+var _mate: Node3D          # 동료. 함께 가기로 했으면 따라다니고, 아니면 숙소 앞에 서 있다
+var _mate_phase := 0.0
+var _heeling := false
+var _trail := PackedVector2Array()  # 내가 지나온 자리: 동료가 그대로 밟는다
 var _cam: Camera3D
 var _hud: CanvasLayer
 var _stick: TouchControls.Stick
@@ -70,6 +76,7 @@ func _process(dt: float) -> void:
 	_player.position = Vector3(pos.x, 0, pos.y)
 	_player.rotation.y = atan2(facing.x, facing.y)
 	_player.pose(_phase, 0.7 if moving else 0.0, 0.0)
+	_heel(dt)
 	_cam.position = _cam.position.lerp(Vector3(pos.x, 0, pos.y) + _cam_offset(), minf(1.0, dt * 6.0))
 
 	_near = BaseLayout.nearest_station(layout, pos, float(db.base.interact_range))
@@ -78,6 +85,36 @@ func _process(dt: float) -> void:
 	_pad.queue_redraw()
 	if _pad.take_edge() and _near >= 0:
 		station_opened.emit(layout.stations[_near].page)
+
+
+## 동료가 HEEL만큼 뒤에서 따라온다. 벽이 막으면 내가 지나온 자리를 밟는다
+func _heel(dt: float) -> void:
+	var at := Vector2(_mate.position.x, _mate.position.z)
+	if not _heeling or Grid.fits(layout.walls, layout.size, at, pos, float(db.rules.player.radius)):
+		_trail = [pos]
+	elif _trail[-1].distance_to(pos) > 0.2:
+		_trail.append(pos)
+	var go := _heeling and at.distance_to(pos) > HEEL
+	if go:
+		while _trail.size() > 1 and at.distance_to(_trail[0]) < 0.2:
+			_trail.remove_at(0)
+		var to := _trail[0] - at
+		_mate.rotation.y = atan2(to.x, to.y)
+		at = at.move_toward(_trail[0], float(db.base.move_speed) * dt * at.distance_to(pos) / HEEL)  # 멀수록 빨리
+		_mate.position = Vector3(at.x, 0, at.y)
+	_mate_phase += dt * 10.0 if go else 0.0
+	_mate.pose(_mate_phase, 0.7 if go else 0.0, 0.0)
+
+
+## 동료가 함께 가기로 했으면 지금부터 따라다니고, 그만두면 숙소 앞으로 돌아간다
+func set_heeling(on: bool) -> void:
+	if on == _heeling:
+		return
+	_heeling = on
+	var home: Vector2 = layout.stations.filter(func(s): return s.page == "ally").map(func(s): return Vector2(s.cell) + Vector2(1.5, 0.5))[0]
+	var at := pos if on else home
+	_trail = [at]
+	_mate.position = Vector3(at.x, 0, at.y)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -159,6 +196,11 @@ func _build_world(skin: Texture2D) -> void:
 	_player = BlockCharacter.new()
 	add_child(_player)
 	_player.build(db.rig, skin)
+	_mate = BlockCharacter.new()  # shortcut: 대원이 한 명이라 하나만 세운다, 둘째 대원이 생기면 대원마다
+	add_child(_mate)
+	_mate.build(db.rig, load(DataRegistry.SKIN_PATH % db.allies.values()[0].skin))
+	_heeling = true
+	set_heeling(false)
 	var lamp := OmniLight3D.new()  # 캐릭터 주변을 비추는 작은 빛
 	lamp.position = Vector3(0, 2.2, 0)
 	lamp.omni_range = 4.0
@@ -193,6 +235,13 @@ func _station(s: Dictionary) -> void:
 			_add(_box(Vector3(0.3, 0.4, 0.02)), _mat(Color(0.9, 0.9, 0.9), true), at + Vector3(-0.2, 1.15, 0.05))
 			_add(_box(Vector3(0.3, 0.35, 0.02)), _mat(Color(0.8, 0.8, 0.8), true), at + Vector3(0.22, 1.05, 0.05))
 			_add(_box(Vector3(0.06, 0.6, 0.06)), _mat(Color(0.3, 0.3, 0.3)), at + Vector3(0, 0.3, 0))
+		"ally":  # 대원 숙소: 이층 침대
+			for x in [-0.46, 0.46]:
+				for z in [-0.4, 0.4]:
+					_add(_box(Vector3(0.08, 1.5, 0.08)), _mat(Color(0.3, 0.3, 0.32)), at + Vector3(x, 0.75, z))
+			for y in [0.35, 1.15]:
+				_add(_box(Vector3(1.0, 0.12, 0.88)), _mat(Color(0.55, 0.55, 0.57)), at + Vector3(0, y, 0))
+				_add(_box(Vector3(0.24, 0.1, 0.6)), _mat(Color(0.8, 0.8, 0.82)), at + Vector3(-0.32, y + 0.1, 0))
 		"range":  # 사격장 입구: 표적판
 			_add(_box(Vector3(0.6, 0.6, 0.06)), _mat(Color(0.85, 0.85, 0.85)), at + Vector3(0, 1.2, 0))
 			_add(_box(Vector3(0.3, 0.3, 0.07)), _mat(Color(0.25, 0.25, 0.25)), at + Vector3(0, 1.2, 0))

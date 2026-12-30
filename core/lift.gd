@@ -136,7 +136,7 @@ static func _warn(sim, l: Dictionary) -> void:
 
 
 static func _arrive(sim, l: Dictionary) -> void:
-	for a in [sim.player] + sim.enemies + sim.crates + sim.throws + sim.smokes + sim.bullets:
+	for a in sim.everyone() + sim.crates + sim.throws + sim.smokes + sim.bullets:
 		if inside(sim, l, a.pos):
 			a.pos.y += (l.goal - l.at) * sim.rows
 			if a.has("path"):

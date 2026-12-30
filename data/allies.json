@@ -1,0 +1,13 @@
+[
+  { "id": "scout", "name": "서하", "role": "정찰원", "skin": "npc_scout", "level": 1, "cost": 800,
+    "hp": 120, "regen": 4, "move_speed": 4.0, "turn_deg": 400, "vision_range": 20,
+    "weapon": "smg_v9", "mods": ["mod_silencer"], "armor": "vest_light",
+    "react_sec": 0.4, "spread_mult": 1.6, "burst": [5, 8], "rest_sec": [0.8, 1.5], "cover_rest_mult": 0.5,
+    "ammo_gifts": 2, "ammo_mags": 2, "med_gifts": 2, "med": "medkit", "med_below": 0.5,
+    "down_sec": 45, "raise_sec": 3.0, "raise_hp": 0.3, "raises": 2, "rest_raids": [1, 2],
+    "lines": {
+      "cover": ["엄호할게!", "내가 막을게!"], "ammo": ["탄 받아!", "여기, 탄이야!"], "med": ["이거 써!", "약 받아!"],
+      "follow": ["따라갈게", "바로 뒤에 있어"], "hold": ["여기서 기다릴게", "여긴 맡겨 둬"], "go": ["저기로 갈게", "자리 잡을게"],
+      "reload": ["재장전!"], "dodge": ["피해!"], "down": ["으윽…!", "일으켜 줘…"], "up": ["고마워, 살았어", "다시 갈 수 있어"]
+    } }
+]

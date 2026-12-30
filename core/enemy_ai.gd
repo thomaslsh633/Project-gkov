@@ -36,22 +36,28 @@ const DODGE_STEPS := 8   # 내 수류탄을 피해 뛸 자리를 이 걸음 안�
 const CLEAR := 1.5       # 동료가 던진 수류탄의 범위에서 이만큼(m) 밖에 멈춘다
 const AHEAD := 6.0       # 마지막 자리에 없으면 내가 가던 쪽으로 이만큼(m) 더 찾아 본다
 const BESIDE := 3        # 순찰할 때 앞장선 동료에게서 이 칸 안을 따라다닌다
+const LOYAL := 2.0       # 나와 동료가 다 보이면 가까운 쪽을 노리되, 겨누던 사람을 이만큼(m) 더 가깝게 친다 (처음에는 나)
 const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면 이만큼은 트인 곳에서 싸운다
 
 
-## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다). 겨눈 것이 내가 아니라 드론이면 e.aerial
+## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다). 겨눈 것이 내가 아니라 드론이면 e.aerial, 동료면 e.mate
 static func update(sim, e: Dictionary, dt: float) -> bool:
 	e.moving = false
 	var fire := _act(sim, e, dt)
 	if not e.moving and e.vel != Vector2.ZERO:  # 걷기를 그쳤다: 몇 걸음에 걸쳐 멈춘다
-		_walk(sim, e, Vector2.ZERO, dt)
+		walk(sim, e, Vector2.ZERO, dt)
 	e.moving = e.vel.length() > 0.2
 	return fire
 
 
-## 적의 걸음 빠르기 (난이도까지)
+## 적이나 내 동료(sim.ally)의 정의. 동료도 여기의 걷기(follow·walk·face)를 쓴다
+static func _who(sim, e: Dictionary) -> Dictionary:
+	return sim.db.allies[e.id] if is_same(e, sim.ally) else sim.db.enemies[e.id]
+
+
+## 적의 걸음 빠르기 (난이도까지. 동료는 난이도를 타지 않는다)
 static func _pace(sim, e: Dictionary) -> float:
-	return float(sim.db.enemies[e.id].move_speed) * float(sim.diff.enemy_speed)
+	return float(_who(sim, e).move_speed) * (1.0 if is_same(e, sim.ally) else float(sim.diff.enemy_speed))
 
 
 static func _act(sim, e: Dictionary, dt: float) -> bool:
@@ -80,16 +86,21 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 	var me: bool = not (above and e.state == "patrol") and sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim) * _alert(sim, e))  # 위층에서 순찰하는 적은 아래의 나를 지나친다: 들킨 뒤에만 창에서 쏜다
 	if e.act != "flee":
 		_mind_grenade(sim, e, dt)
-	var aerial: bool = not me and not e.act in ["alarm", "dodge"] and _spots_drone(sim, e)  # 둘 다 보이면 나를 먼저 쏜다
+	var mate := _picks_mate(sim, e, me)
+	var person := me or mate
+	var aerial: bool = not person and not e.act in ["alarm", "dodge"] and _spots_drone(sim, e)  # 둘 다 보이면 사람을 먼저 쏜다
 	if e.state != "attack" and _noticing(sim, e, me, dt):
 		return false
-	var seen := me or aerial
-	var target: Vector2 = Drone.on_map(sim) if aerial else sim.player.pos
+	var seen := person or aerial
+	var target: Vector2 = Drone.on_map(sim) if aerial else sim.ally.pos if mate else sim.player.pos
+	if mate:
+		above = sim.floor_of(e.pos) > sim.floor_of(target)
 	var to: Vector2 = sim.toward(e.pos, target)
 	var split := Heights.split(sim, e.pos, target)
 	var dist := to.length()
-	if e.aerial != aerial:  # 겨눌 것이 바뀌면 다시 겨눈다
+	if e.aerial != aerial or (person and e.mate != mate):  # 겨눌 것이 바뀌면 다시 겨눈다
 		e.aerial = aerial
+		e.mate = mate
 		e.aim_t = 0.0
 	var had: bool = e.aim_t > 0.0  # 바로 앞 tick까지 나를 보고 있었다
 	if seen:
@@ -129,7 +140,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 		"attack":
 			if aerial:
 				e.act = ""
-			elif e.act == "" and me and e.act_t <= 0.0 and sim.thinks > 0 and (e.window or not (split and above)) and (def.behavior == "ranged" or def.behavior == "push" and e.reload_left > 0.0):
+			elif e.act == "" and person and e.act_t <= 0.0 and sim.thinks > 0 and (e.window or not (split and above)) and (def.behavior == "ranged" or def.behavior == "push" and e.reload_left > 0.0):
 				sim.thinks -= 1
 				e.spot = Cover.find(sim, e, w)
 				if e.spot.is_empty():
@@ -139,7 +150,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 					_shout(sim, e, "cover")
 					_dash(sim, e)
 			if e.act != "":
-				return _from_cover(sim, e, w, speed, me, dt)
+				return _from_cover(sim, e, w, speed, person, dt)
 			if not seen and had and def.behavior == "push" and e.reload_left <= 0.0:  # 숨은 자리에 계속 쏴 고개를 못 들게 한다
 				e.act = "pin"
 				e.act_t = float(ai.pin_sec)
@@ -150,7 +161,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 				_say(sim, e, "lost")
 				_investigate(sim, e, e.last_known, e.drift)
 				return false
-			_turn(sim, e, to, dt)
+			face(sim, e, to, dt)
 			var keep := float(w.range) * float(ai.ranged_keep_mult) if aerial or def.behavior == "ranged" else float(ai[def.behavior + "_keep"])
 			if dist > keep or (split and not aerial and (def.behavior != "ranged" or above and not e.window)):  # 층이 다르면 계단으로 온다
 				if e.repath_t <= 0.0:
@@ -158,7 +169,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 				follow(sim, e, speed * (float(ai.push_mult) if def.behavior == "push" else DASH if dist > float(w.range) else 1.0), dt, false)
 			elif def.behavior == "ranged" and not aerial and dist < keep * 0.5:  # 숨을 데가 없으면 물러나며 쏜다
 				e.path = []
-				_walk(sim, e, -to.normalized() * speed * 0.5, dt)
+				walk(sim, e, -to.normalized() * speed * 0.5, dt)
 			return _fire(sim, e, w, to)
 	return false
 
@@ -200,7 +211,16 @@ static func _look_around(sim, e: Dictionary, dt: float) -> void:
 			if open > best:
 				best = open
 				e.gaze = dir
-	_turn(sim, e, e.gaze, dt * GAZE)
+	face(sim, e, e.gaze, dt * GAZE)
+
+
+## 나 대신 동료를 노릴지. 이미 교전에 들어간 적만 동료를 알아본다: 동료 때문에 내가 들키지 않게
+static func _picks_mate(sim, e: Dictionary, me: bool) -> bool:
+	if e.state != "attack" or sim.ally.get("hp", 0.0) <= 0.0:
+		return false
+	var gap: float = sim.toward(e.pos, sim.ally.pos).length() + (-LOYAL if e.mate else LOYAL)
+	return (not me or gap < sim.toward(e.pos, sim.player.pos).length()) \
+			and sees(sim, e, sim.ally.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0)) * float(sim.rules.enemy_ai.alert_sight))
 
 
 ## 의심 게이지: 내가 보이는 동안 차고(가까울수록 빨리) 안 보이면 빠진다. 다 차야 공격한다. 차는 동안은 멈춰서 나를 돌아본다 (true)
@@ -212,7 +232,7 @@ static func _noticing(sim, e: Dictionary, me: bool, dt: float) -> bool:
 		e.glimpse = e.sus < 1.0
 		if e.glimpse:
 			e.last_known = sim.player.pos
-			_turn(sim, e, sim.toward(e.pos, sim.player.pos), dt)
+			face(sim, e, sim.toward(e.pos, sim.player.pos), dt)
 		return e.glimpse
 	if e.glimpse and e.sus >= 0.5:  # 알아보기 직전에 숨었다: 본 자리로 확인하러 간다
 		_investigate(sim, e, e.last_known)
@@ -285,7 +305,7 @@ static func _mind_grenade(sim, e: Dictionary, dt: float) -> void:
 
 ## 숨을 자리로 달려가(go) 숨었다가(hide, 재장전은 여기서) 한 걸음 나와 쏘고(peek) 다시 숨는다. 옆으로 돌 때(flank)는 다 가서 peek부터.
 ## 그 밖의 동작: 숨은 자리에 견제 사격(pin), 수류탄(lob), 달아나기(flee), 총소리 난 쪽으로 돌아보기(alarm)와 달려가기(charge), 내 수류탄 피하기(dodge).
-## 쏘아야 하면 true.
+## me: 노리는 사람(나나 동료)이 보이는지. 쏘아야 하면 true.
 ## e.act를 비우면 다음 tick부터 트인 곳에서 싸운다. e.act_t: 그 동작에 남은 시간 (비어 있을 때는 다시 숨을 자리를 찾기까지)
 static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: bool, dt: float) -> bool:
 	var ai: Dictionary = sim.rules.enemy_ai
@@ -297,7 +317,7 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 				e.act = ""
 				_shout(sim, e, "spot")
 			elif e.act == "alarm":  # 돌아봤는데 안 보이면 달려간다
-				_turn(sim, e, to, dt)
+				face(sim, e, to, dt)
 				if to.length() < 0.01 or absf(e.facing.angle_to(to)) < AIMED:
 					e.act = "charge"
 					var post := Cover.find(sim, e, w) if e.window else []  # 창가를 맡았다: 내려가지 않고 쏠 창으로 간다
@@ -310,7 +330,7 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 					path_to(sim, e, Interact.before_lift(sim, e.last_known))
 				var clear := Heights.clear(sim, e.pos, e.last_known)
 				if clear:  # 길이 돌아가더라도 쏜 쪽을 보며 달린다
-					_turn(sim, e, to, dt)
+					face(sim, e, to, dt)
 				follow(sim, e, speed, dt, not clear)
 				if e.path.is_empty() and e.spot[0] == e.last_known:  # 다 왔는데 없다
 					_say(sim, e, "lost")
@@ -325,13 +345,13 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 			if e.path.is_empty() or e.act_t <= 0.0:  # 한숨 돌리며 둘러보다가 순찰로 돌아간다
 				_investigate(sim, e, e.pos)
 		"lob":
-			_turn(sim, e, to, dt)
+			face(sim, e, to, dt)
 			if e.act_t <= 0.0:
 				e.act = ""
 				e.frags -= 1
 				Throwables.toss(sim, sim.db.enemies[e.id].grenade, e.pos, e.spot[0], float(ai.frag_warn_sec) * float(sim.diff.enemy_reaction))
 		"pin":
-			_turn(sim, e, to, dt)
+			face(sim, e, to, dt)
 			if me or e.act_t <= 0.0 or e.reload_left > 0.0:
 				e.act = ""
 				e.act_t = 0.0
@@ -360,8 +380,8 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 					if e.reload_left <= 0.0 and e.mag < int(w.mag_size) / 2:
 						_reload(sim, e, w)
 		"hide":
-			_turn(sim, e, to, dt)
-			if me and Cover.hits(sim, sim.player.pos, e.pos):  # 옆으로 돌아 들어왔다
+			face(sim, e, to, dt)
+			if me and Cover.hits(sim, e.last_known, e.pos):  # 옆으로 돌아 들어왔다
 				e.act = ""
 				e.act_t = 0.0 if e.reload_left > 0.0 else FLUSHED_SEC
 			elif e.act_t <= 0.0 and e.reload_left <= 0.0 and push:  # 재장전을 마쳤다: 다시 밀고 나간다
@@ -372,7 +392,7 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 				e.path = [e.spot[1]]
 		"peek":
 			follow(sim, e, speed * SIDESTEP, dt, false)
-			_turn(sim, e, to, dt)
+			face(sim, e, to, dt)
 			if e.act_t <= 0.0 and not me:  # 나와 봤는데 없다
 				e.act = ""
 			elif e.act_t <= 0.0 or e.reload_left > 0.0:
@@ -421,10 +441,10 @@ static func _reload(sim, e: Dictionary, w: Dictionary) -> void:
 
 
 ## to 쪽으로 몸을 돌린다. 한 번에 돌 수 있는 각도에 한계가 있어 옆으로 돌면 틈이 생긴다
-static func _turn(sim, e: Dictionary, to: Vector2, dt: float) -> void:
+static func face(sim, e: Dictionary, to: Vector2, dt: float) -> void:
 	if to.length() < 0.01:  # 바로 머리 위의 드론: 보던 쪽 그대로
 		return
-	var most := deg_to_rad(float(sim.db.enemies[e.id].get("turn_deg", sim.rules.enemy_ai.turn_deg))) * dt
+	var most := deg_to_rad(float(_who(sim, e).get("turn_deg", sim.rules.enemy_ai.turn_deg))) * dt
 	e.facing = e.facing.rotated(clampf(e.facing.angle_to(to), -most, most)).normalized()
 
 
@@ -577,7 +597,7 @@ static func route(sim, from: Vector2, to: Vector2) -> Array:
 
 
 ## 속도를 want로 accel_sec에 걸쳐 바꾸며 한 걸음 옮기고 옮긴 거리를 돌려준다. 막히면 속도도 그만큼 준다
-static func _walk(sim, e: Dictionary, want: Vector2, dt: float) -> float:
+static func walk(sim, e: Dictionary, want: Vector2, dt: float) -> float:
 	var was: Vector2 = sim.flat(e.pos)
 	e.vel = e.vel.move_toward(want, _pace(sim, e) / float(sim.rules.enemy_ai.accel_sec) * dt)
 	sim.step(e, e.vel * dt, RADIUS)
@@ -615,7 +635,7 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 		if door.is_empty():  # 닫힌 엘리베이터 문은 열지 못한다
 			e.path = []
 			return
-		_turn(sim, e, Vector2(way), dt)
+		face(sim, e, Vector2(way), dt)
 		e.door_t += dt
 		if e.door_t >= float(sim.rules.enemy_ai.door_sec):
 			e.door_t = 0.0
@@ -627,9 +647,9 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 		pace = minf(speed, to.length() * ARRIVE)
 	elif absf(to.angle_to(sim.flat(e.path[1]) - sim.flat(e.path[0]))) > PI / 3.0:
 		pace = clampf(to.length() * ARRIVE, speed * 0.7, speed)
-	var gone := _walk(sim, e, to.normalized() * pace, dt)
+	var gone := walk(sim, e, to.normalized() * pace, dt)
 	if look:
-		_turn(sim, e, to, dt)
+		face(sim, e, to, dt)
 	var jam: float = e.jam
 	e.jam = 0.0 if gone > pace * dt * 0.2 else jam + dt
 	if jam < JAM_SEC and e.jam >= JAM_SEC:  # 걸렸다: 지금 칸의 한가운데부터 다시
@@ -639,9 +659,9 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 		e.jam = 0.0
 
 
-## 동료가 던진(던질) 수류탄의 범위로 걸어 들어가려는지
+## 적이 던진(던질) 수류탄의 범위로 걸어 들어가려는지. 이미 그 안에서 비켜서는 내 동료는 가던 대로 간다
 static func _blast_ahead(sim, e: Dictionary) -> bool:
-	return sim.blasts.any(func(b): return b.foe and e.pos.distance_to(b.pos) < b.radius + CLEAR and (e.path[0] - e.pos).dot(b.pos - e.pos) > 0.0)
+	return not (is_same(e, sim.ally) and e.act == "dodge") and sim.blasts.any(func(b): return b.foe and e.pos.distance_to(b.pos) < b.radius + CLEAR and (e.path[0] - e.pos).dot(b.pos - e.pos) > 0.0)
 
 
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 땅은 소리를 막는다. 총소리는 loud = INF

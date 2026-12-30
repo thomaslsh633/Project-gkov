@@ -110,6 +110,10 @@ func unlock_skill(id: String) -> Dictionary:
 	return _apply(Skills.unlock(profile, db, id))
 
 
+func pick_ally(id: String) -> Dictionary:
+	return _apply(RaidRules.pick_ally(profile, db, id))
+
+
 func craft(id: String) -> Dictionary:
 	return _apply(Crafting.craft(profile, db, id))
 

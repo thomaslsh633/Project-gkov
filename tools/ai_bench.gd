@@ -1,7 +1,7 @@
 extends SceneTree
 ## 적 AI 측정: 봇이 폐공장을 돌아다니며 싸운다. 적의 수치나 AI를 바꾼 뒤 전과 후를 비교할 때 쓴다 (docs/ai-plan.md 7장의 표).
 ## 봇은 죽지도 물러서지도 않으므로 절대값이 아니라 차이로 본다.
-##   GUN=rifle_r5 SEC=40 REACH=28 godot --headless --path . --script res://tools/ai_bench.gd     (SEC: 걸리는 시간)
+##   GUN=rifle_r5 SEC=40 REACH=28 godot --headless --path . --script res://tools/ai_bench.gd     (SEC: 걸리는 시간, ALLY=scout: 동료와 함께)
 
 const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
@@ -9,6 +9,8 @@ const SaveCodec = preload("res://core/save_codec.gd")
 const Inventory = preload("res://core/inventory.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
+const Ally = preload("res://core/ally.gd")
+const Gunplay = preload("res://core/gunplay.gd")
 
 const DT := 1.0 / 30.0
 const SCREEN := [20, 15, 13, 14, 20, 20, 26, 19, 16, 18, 26, 21]  # 지도의 0°, 30°, …에서 조준할 때 화면에 보이는 거리(m). shortcut: 16:9 화면에서 잰 값, 카메라를 바꾸면 다시 잰다
@@ -38,6 +40,7 @@ func _initialize() -> void:
 	var acts := {"견제": 0, "달아남": 0, "수류탄": 0, "동료가 맞음": 0}
 	var floors := {"내가 쓰러뜨림": 0, "위에서 쏨": 0, "아래에서 쏨": 0, "맞음": 0.0}  # 층이 다른 싸움
 	var blast := 0.0     # 수류탄에 맞은 피해 (봇은 피하지 않으므로 교전당 피해에서 뺀다)
+	var mate := {"준 피해": 0.0, "쓰러뜨림": 0, "쓰러짐": 0, "쓴 탄": 0}  # 동료의 몫
 	var ticks := []
 	var raids := 0
 	var t0 := Time.get_ticks_msec()
@@ -69,6 +72,17 @@ func _initialize() -> void:
 			var before: Array = sim.bullets.duplicate()
 			var t := Time.get_ticks_usec()
 			sim.tick(DT, _input(sim, me, foe if react > 0.35 else null, rng, i))
+			if not sim.ally.is_empty():
+				mate["쓰러짐"] += int(sim.events.any(func(ev): return ev.type == "ally" and ev.what == "down"))
+				sim.ally.down = minf(sim.ally.down, 9.0)
+				if sim.ally.hp <= 0.0 and sim.enemies.all(func(e): return e.hp <= 0.0 or e.state != "attack"):  # 봇 대신: 싸움이 끝나면 일으킨다
+					sim.ally.raises = 9
+					Ally.raise_up(sim)
+				mate["쓴 탄"] += sim.events.filter(func(ev): return ev.type == "shot" and ev.by == Gunplay.ALLY).size()
+				for ev in sim.events:
+					if ev.type == "enemy_hit" and ev.by == Gunplay.ALLY:
+						mate["준 피해"] += ev.damage
+						mate["쓰러뜨림"] += int(sim.enemies[ev.index].hp <= 0.0)
 			ticks.append((Time.get_ticks_usec() - t) / 1000.0)
 			var seeing := 0
 			for k in sim.enemies.size():
@@ -166,6 +180,8 @@ func _initialize() -> void:
 	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
 	print("  %s, 수류탄 피해 %d" % [acts, blast])
 	print("  층이 다른 싸움 %s (모두 쓰러뜨림 %d, 모두 맞음 %d)" % [floors, died.values().reduce(func(n, v): return n + v[0], 0), hurt.reduce(func(n, v): return n + v, 0.0)])
+	if OS.has_environment("ALLY"):
+		print("  동료: %s" % mate)
 	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])
 	quit()
 
@@ -177,7 +193,7 @@ func _raid(seed: int, gun: String):
 	var pack := []
 	for k in 6:
 		pack.append(Inventory.new_stack(db.items, db.items[gun].weapon.ammo, 60))
-	return RaidSim.new(db, "factory", {"equipment": eq, "backpack": pack, "pouch": []}, seed)
+	return RaidSim.new(db, "factory", {"equipment": eq, "backpack": pack, "pouch": [], "ally": OS.get_environment("ALLY")}, seed)
 
 
 func _shown(sim, e: Dictionary) -> bool:

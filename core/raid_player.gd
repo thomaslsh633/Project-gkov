@@ -11,6 +11,7 @@ const Gunplay = preload("res://core/gunplay.gd")
 const Interact = preload("res://core/interact.gd")
 const Bag = preload("res://core/bag.gd")
 const Supplies = preload("res://core/supplies.gd")
+const Ally = preload("res://core/ally.gd")
 
 const STEP_SEC := 0.5    # 달리는 발소리 간격
 
@@ -72,6 +73,8 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	var lob: String = quick if quick != "" and sim.db.items[quick].has("throw") else Throwables.next(sim) if input.get("throw", false) else ""
 	if lob != "" and p.heal_left <= 0.0:
 		Throwables.launch(sim, lob, input.get("reach", 1.0))
+	if input.get("ally", false):
+		Ally.command(sim)
 	_interact(sim, dt, input, firing)
 
 
@@ -86,6 +89,7 @@ static func _roll(sim, dt: float, input: Dictionary, move: Vector2) -> bool:
 		p.reload_left = 0.0
 		p.heal_left = 0.0
 		p.search = -1
+		p.help_t = 0.0
 		p.trigger = false
 		p.burst_left = 0
 		sim.opened = -1
@@ -228,11 +232,19 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 		EnemyAI.notice(sim, Gunplay.laser_spot(sim))
 
 
-## 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다. 문은 걸어가면서도 여닫는다
+## 상호작용: 한 번 누르면 수색(쓰러진 동료 앞이면 일으키기)을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다. 문은 걸어가면서도 여닫는다
 static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 	var p: Dictionary = sim.player
 	var interact: bool = input.get("interact", false)
-	if p.search >= 0:
+	if p.help_t > 0.0:
+		if p.moving or firing or p.heal_left > 0.0 or not Ally.helpable(sim):
+			p.help_t = 0.0
+		else:
+			p.help_t += dt
+			if p.help_t >= Ally.raise_sec(sim):
+				p.help_t = 0.0
+				Ally.raise_up(sim)
+	elif p.search >= 0:
 		if p.moving or firing or p.heal_left > 0.0 or Interact.nearest_crate(sim) != p.search:
 			p.search = -1
 		else:
@@ -244,7 +256,9 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 			p.search = -1  # 버튼을 뗐으니 다시 열 수 있다
 	elif interact and p.heal_left <= 0.0:
 		var target := Interact.target(sim)
-		if target.door >= 0:
+		if target.ally:
+			p.help_t = 0.0 if p.moving else dt
+		elif target.door >= 0:
 			Interact.use_door(sim, target.door)
 		elif target.lift >= 0:
 			Lift.use(sim, target.lift)
@@ -262,5 +276,5 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 static func _step(sim, delta: Vector2) -> void:
 	if sim.step(sim.player, delta, float(sim.rules.player.radius)):
 		for e in sim.enemies:
-			if e.aim_t > 0.0 and not e.aerial:
+			if e.aim_t > 0.0 and not e.aerial and not e.mate:
 				e.last_known = sim.player.pos

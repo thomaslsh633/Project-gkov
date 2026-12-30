@@ -342,11 +342,11 @@ func consume(events: Array, sim) -> void:
 	for e in events:
 		match e.type:
 			"shot":
-				if e.by == -1 or Senses.can_see(sim, e.from):
-					_flash(e.from, e.dir, e.by == -1)
+				if e.by < 0 or Senses.can_see(sim, e.from):  # 나와 동료의 것은 늘
+					_flash(e.from, e.dir, e.by < 0)
 			"impact":
-				if e.by == -1 or Senses.can_see(sim, e.at):
-					_trails.append({"at": e.at, "dir": e.dir, "alt": e.alt, "slope": e.slope, "len": _trail_len(e.speed, e.flown, e.by == -1), "speed": e.speed, "mine": e.by == -1})
+				if e.by < 0 or Senses.can_see(sim, e.at):
+					_trails.append({"at": e.at, "dir": e.dir, "alt": e.alt, "slope": e.slope, "len": _trail_len(e.speed, e.flown, e.by < 0), "speed": e.speed, "mine": e.by < 0})
 				if Senses.can_see(sim, e.at) and (e.surface != "ground" or e.alt < HEIGHT * 2.0):  # 위로 쏜 총알은 바닥에 떨어지지 않는다
 					_burst(e.at, e.dir, e.surface).position.y += e.alt - HEIGHT
 			"glass":
@@ -388,7 +388,7 @@ func draw_bullets(bullets: Array, can_see: Callable, flak := []) -> void:
 	for b in flak:
 		lines.append({"from": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - b.left, false), "mine": false})
 	for b in bullets:
-		var mine: bool = b.by == -1
+		var mine: bool = b.by < 0
 		if not (mine or can_see.call(b)):
 			continue
 		if b.lofty:  # 자리는 평면, 높이는 땅에서 잰 것
