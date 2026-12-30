@@ -25,7 +25,15 @@ const KEYS := {
 	"cancel": {"name": "취소", "r": 40.0, "from": "bar", "at": Vector2(0, -124)},  # 크게 하면 재장전과 닿지 않게 위로. 취소할 것이 있을 때만 보인다
 	"fire2": {"name": "사격 2", "r": 52.0, "from": "move", "at": Vector2(-40, -180), "extra": true},
 	"swap": {"name": "무기 교체", "r": 40.0, "from": "move", "at": Vector2(75, -165), "extra": true},
+	"primary": {"name": "주무기", "r": 40.0, "from": "move", "at": Vector2(-70, -300), "extra": true},  # 그 무기를 바로 든다. 이름은 장비 칸(core/bag.gd의 WEAPON_SLOTS)
+	"secondary": {"name": "보조무기", "r": 40.0, "from": "move", "at": Vector2(20, -300), "extra": true},
+	"melee": {"name": "근접무기", "r": 40.0, "from": "move", "at": Vector2(110, -300), "extra": true},
+	"run": {"name": "전력질주", "r": 40.0, "from": "move", "at": Vector2(150, 0), "extra": true},  # 누를 때마다 켜고 끈다
+	"walk": {"name": "걷기", "r": 40.0, "from": "move", "at": Vector2(240, 0), "extra": true},  # 위와 같다. 둘 중 하나만 켜진다
+	"raise": {"name": "위층 조준", "r": 40.0, "from": "top", "at": Vector2(-210, 70), "extra": true},  # 사격 버튼을 끄는 것과 같다
+	"lower": {"name": "아래층 조준", "r": 40.0, "from": "top", "at": Vector2(-210, 160), "extra": true},
 	"bag": {"name": "가방", "r": 40.0, "from": "move", "at": Vector2(155, -90), "extra": true},
+	"pause": {"name": "일시정지", "r": 40.0, "from": "move", "at": Vector2(245, -90), "extra": true},
 	"move": {"name": "이동 스틱", "r": STICK_RADIUS, "from": "move", "at": Vector2.ZERO, "locked": true, "stick": true},
 	"aim": {"name": "조준 스틱", "r": STICK_RADIUS, "from": "aim", "at": Vector2.ZERO, "locked": true, "stick": true},
 }
@@ -78,6 +86,7 @@ class Pad extends Control:
 	var radius := 40.0
 	var held := false
 	var enabled := true
+	var lit := false  # 켜져 있음 (전력질주·걷기, 들고 있는 무기): 테두리를 굵게
 	var notes := {}  # 이름 위아래에 작게 적는 것 {세로 자리(반지름에 대한 비율): 글자}
 	var _edge := false
 	var _drop := false
@@ -115,7 +124,7 @@ class Pad extends Control:
 	func _draw() -> void:
 		var a := 1.0 if enabled else 0.35
 		draw_circle(size / 2.0, radius, Color(1, 1, 1, (0.28 if held else 0.10) * a))
-		draw_arc(size / 2.0, radius, 0, TAU, 48, Color(1, 1, 1, 0.45 * a), 2.0, true)
+		draw_arc(size / 2.0, radius, 0, TAU, 48, Color(1, 1, 1, (0.85 if lit else 0.45) * a), 5.0 if lit else 2.0, true)
 		var font := get_theme_default_font()
 		var fs := 16 if radius < 60 else 22
 		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x

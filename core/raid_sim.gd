@@ -3,6 +3,7 @@
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
 ##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림),
+##          weapon: 바로 들 무기의 칸 (primary|secondary|melee, 없으면 ""),
 ##          raise: int(이번 프레임에 겨누는 층을 올린 수. 음수는 내린 수),
 ##          drone: bool(드론 버튼), climb: -1 하강 ~ 1 상승 (드론을 조종하는 동안 move와 climb은 드론의 것) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
@@ -222,7 +223,7 @@ func hud() -> Dictionary:
 		"melee": melee,
 		"mag": int(player.mag.get(player.slot, 0)),
 		"reserve": Supplies.reserve(self, w.weapon) if w and not melee else 0,
-		"can_swap": player.mag.size() > 1,
+		"slot": player.slot, "weapons": player.mag.keys(),  # 들고 있는 무기의 칸, 장착한 무기의 칸들
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
 		"can_interact": target.crate >= 0 or target.door >= 0 or target.npc >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,

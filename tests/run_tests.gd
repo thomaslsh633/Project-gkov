@@ -32,6 +32,7 @@ const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const RaidWindow = preload("res://scenes/raid/raid_window.gd")
 const RaidMarks = preload("res://scenes/raid/raid_marks.gd")
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
+const ControlsEditor = preload("res://scenes/title/controls_editor.gd")
 const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
@@ -124,6 +125,7 @@ func _initialize() -> void:
 		_test_hud_parts_034()
 		_test_aim_fan_035()
 		_test_height_aim_049()
+		_test_extra_keys_050()
 		_test_story_038()
 		_test_drone_view_040()
 		await test_stash_scroll()
@@ -202,7 +204,7 @@ func test_hud_layout() -> void:
 			var exit_mark: Rect2 = hud.fx.exit_area.grow(10)  # 꺾쇠는 구역 밖으로 10px 나온다
 			var bad := ["진행 막대-탈출 표시"] if exit_mark.intersects(bar) else []
 			var pads: Dictionary = hud.controls.pads.duplicate()
-			for id in ["fire2", "swap", "bag"]:  # 처음에는 꺼져 있는 키
+			for id in TouchControls.KEYS.keys().filter(func(k): return TouchControls.KEYS[k].has("extra")):  # 처음에는 꺼져 있는 키
 				if view.intersects(pads[id].get_global_rect()):
 					bad.append(id)
 				pads.erase(id)
@@ -258,7 +260,7 @@ func test_controls_editor() -> void:
 	# 삭제와 추가
 	_drag(e, e._keys.reload.at, e._keys.reload.at)
 	e._delete_b.pressed.emit()
-	check(not e._keys.has("reload") and e._hidden() == ["reload", "fire2", "swap", "bag"], "편집기: 삭제: %s" % [e._hidden()])
+	check(not e._keys.has("reload") and e._hidden() == ["reload", "fire2", "swap", "primary", "secondary", "melee", "run", "walk", "raise", "lower", "bag", "pause"], "편집기: 삭제: %s" % [e._hidden()])
 	_drag(e, e._keys.fire.at, e._keys.fire.at)
 	check(e._delete_b.disabled, "편집기: 필수 키는 지울 수 없음")
 	for name in ["사격 2", "무기 교체", "가방"]:
@@ -269,6 +271,9 @@ func test_controls_editor() -> void:
 	check(e._overlaps() == ["사격 2", "가방"] and e._hint.text.begins_with("⚠"), "편집기: 겹침 경고: %s" % [e._overlaps()])
 	_drag(e, e._keys.bag.at, Vector2(300, 260))
 	check(e._overlaps().is_empty(), "편집기: 겹친 키는 고른 것부터 끌린다: %s" % [e._overlaps()])
+
+	# 키를 모두 추가해도 빈자리를 찾아 놓인다: 옮겨 둔 키가 있어도, 왼손 모드여도, 가장 크게 해도
+	_test_add_all_keys_050(g)
 
 	# 저장한 배치가 레이드 HUD에 그대로 나온다
 	var g2 := GameState.new()
@@ -336,6 +341,116 @@ func test_controls_editor() -> void:
 	for n in [g, g2, g3]:
 		n.free()
 	GameState.delete_slot(path)
+
+
+func _test_add_all_keys_050(g: Node) -> void:
+	var before: Dictionary = g.settings.duplicate(true)
+	for left in [false, true]:
+		for scale in GameState.BUTTON_SCALES:
+			for controls in [{}, {"heal": [0.1, 0.5, 1.5], "roll": [0.2, 0.4, 1.0]}]:
+				g.set_option("left_hand", left)
+				g.set_option("button_scale", scale)
+				g.set_option("controls", controls)
+				var e := ControlsEditor.new()
+				root.add_child(e)
+				e.bind(g)
+				var clash: Array = e._overlaps()
+				var added: Array = e._hidden()
+				for id in added:
+					e._add(id)
+				var middle := added.filter(func(id): return absf(e._keys[id].at.x - 640.0) < 220.0 + e._keys[id].r - 1.0)
+				var side: bool = (e._keys.run.at.x > 640.0) == left and (e._keys.primary.at.x > 640.0) == left  # 이동 스틱 쪽
+				check(added.size() == 11 and e._hidden().is_empty() and e._overlaps() == clash and middle.is_empty() and side,
+						"모두 추가 (왼손 %s, %d%%, 옮긴 키 %d): 겹침 %s, 가운데 %s" % [left, scale * 100, controls.size(), e._overlaps(), middle])
+				e.free()
+	for k in ["left_hand", "button_scale", "controls"]:
+		g.set_option(k, before[k])
+
+
+## 추가한 키의 일: 무기 바로 들기, 전력질주·걷기 켜고 끄기, 층 올리고 내리기, 일시정지
+func _test_extra_keys_050() -> void:
+	var controls := {}
+	var spot := 0
+	for id in TouchControls.KEYS:
+		if TouchControls.KEYS[id].has("extra"):
+			controls[id] = [0.06 + 0.08 * (spot % 4), 0.3 + 0.12 * (spot / 4), 1.0]
+			spot += 1
+	var lo := _raid_loadout()
+	lo.equipment.melee = Inventory.new_stack(db.items, "melee_pipe", 1)
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", lo, null, 1, {"controls": controls}, RangeLayout.build(db.range))
+	raid.set_process(false)
+	raid.set_physics_process(false)
+	var sim = raid.sim
+	var con = raid.hud.controls
+	var at := func(id: String) -> Vector2: return con.pads[id].get_global_rect().get_center()
+	var tap := func(id: String) -> void:
+		_touch(raid.hud, 5, at.call(id), true)
+		_touch(raid.hud, 5, at.call(id), false)
+	var step := func(n: int) -> void:
+		for i in n:
+			sim.tick(1.0 / 60.0, con.read())
+			con.show_state(sim.hud(), false)
+	step.call(1)
+
+	check(con.pads.primary.lit and con.pads.melee.enabled and not con.pads.melee.lit and not con.pads.secondary.enabled, "무기 키: 든 것은 밝게, 없는 것은 흐리게")
+	tap.call("melee")
+	step.call(1)
+	check(sim.player.slot == "melee" and con.pads.melee.lit and not con.pads.primary.lit, "근접무기를 바로 듦")
+	step.call(1)
+	tap.call("melee")
+	step.call(1)
+	check(sim.player.slot == "melee" and not sim.events.any(func(e): return e.type == "swap"), "든 무기를 다시 누르면 그대로")
+	sim.tick(1.0 / 60.0, {"weapon": "secondary"})
+	check(sim.player.slot == "melee", "없는 무기는 들지 않음")
+	tap.call("primary")
+	step.call(1)
+	check(sim.player.slot == "primary", "주무기를 바로 듦")
+
+	# 스틱을 반쯤만 밀어도 전력질주, 끝까지 밀어도 걷기
+	var push := func(k: float) -> void:
+		_touch(raid.hud, 0, con.stick.home, true)
+		con.stick.drag(con.stick.home + Vector2(0, -TouchControls.STICK_RADIUS * k))
+	push.call(0.7)
+	step.call(2)
+	check(not sim.player.sprinting and not sim.player.walking, "그냥 달리기")
+	tap.call("run")
+	step.call(2)
+	check(sim.player.sprinting and con.pads.run.lit, "전력질주 켜기")
+	con.stick.drag(con.stick.home + Vector2(0, -TouchControls.STICK_RADIUS * 0.1))
+	step.call(2)
+	check(not sim.player.moving, "스틱을 놓다시피 하면 켜져 있어도 섬")
+	con.stick.drag(con.stick.home + Vector2(0, -TouchControls.STICK_RADIUS))
+	tap.call("walk")
+	step.call(2)
+	check(sim.player.walking and con.pads.walk.lit and not con.pads.run.lit, "걷기를 켜면 전력질주는 꺼지고 끝까지 밀어도 걸음")
+	con.pads.walk.visible = false
+	check(con.read().move.length() > 0.99, "드론을 조종하는 동안은 걷기가 드론을 늦추지 않음")
+	tap.call("run")
+	step.call(1)
+	tap.call("run")
+	step.call(2)
+	check(not con.pads.run.lit and not con.pads.walk.lit and sim.player.sprinting, "다시 누르면 꺼짐: 끝까지 민 스틱은 원래대로 전력질주")
+	_touch(raid.hud, 0, con.stick.home, false)
+
+	# 층: 조준하는 동안 누를 때마다 한 층씩, 끝 층에서 흐려진다
+	_touch(raid.hud, 1, con.aim_stick.home, true)
+	con.aim_stick.drag(con.aim_stick.home + Vector2(0, TouchControls.STICK_RADIUS))
+	step.call(2)
+	check(con.pads.raise.enabled and not con.pads.lower.enabled, "1층을 겨눌 때는 위층 조준만 켜짐")
+	for i in 3:
+		tap.call("raise")
+		step.call(1)
+	check(sim.player.story_pick == 2 and not con.pads.raise.enabled and con.pads.lower.enabled, "위층 조준으로 3층까지")
+	tap.call("lower")
+	step.call(1)
+	check(sim.player.story_pick == 1, "아래층 조준으로 2층")
+	_touch(raid.hud, 1, con.aim_stick.home, false)
+
+	tap.call("pause")
+	check(raid.hud.menu.is_open, "일시정지")
+	raid.free()
 
 
 func _drag(e: Control, from: Vector2, to: Vector2) -> void:

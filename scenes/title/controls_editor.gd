@@ -11,6 +11,9 @@ const GameState = preload("res://systems/game_state.gd")
 
 const DRAG_START := 8.0  # 고르려고 눌렀을 때 손 떨림으로 옮겨지지 않게
 const SIZE_STEP := 0.1
+const GRID := 10       # 추가한 키가 놓일 빈자리를 찾는 간격
+const GAP := 6.0       # 추가한 키와 옆 키 사이
+const MIDDLE := 220.0  # 화면 가운데에서 이만큼은 추가한 키를 놓지 않는다
 
 var game: Node
 var selected := ""
@@ -167,11 +170,24 @@ func _resize(step: float) -> void:
 
 
 func _add(id: String) -> void:
-	var view := get_viewport_rect().size
-	var at := TouchControls.home(id, view, _margins, _settings()) / view
-	_controls[id] = [at.x, at.y, 1.0]
 	selected = id
+	_put(_free_spot(id), 1.0)
 	_save()
+
+
+## 추가한 키를 놓을 자리: 기본 자리에서 가장 가까운 빈 곳. 가운데(캐릭터·진행 막대)는 비워 두고, 빈 곳이 없으면 기본 자리
+func _free_spot(id: String) -> Vector2:
+	var view := get_viewport_rect().size
+	var r: float = TouchControls.KEYS[id].r * game.settings.button_scale
+	var home := TouchControls.home(id, view, _margins, _settings())
+	if game.settings.left_hand:
+		home.x = view.x - home.x
+	var spots := [home]
+	for x in range(ceili(_margins.left + r), int(view.x - _margins.right - r) + 1, GRID):
+		for y in range(ceili(_margins.top + TouchControls.TOP + r), int(view.y - _margins.bottom - r) + 1, GRID):
+			spots.append(Vector2(x, y))
+	spots = spots.filter(func(p): return absf(p.x - view.x / 2.0) >= MIDDLE + r and _keys.values().all(func(k): return p.distance_to(k.at) >= k.r + r + GAP))
+	return spots.reduce(func(a, b): return a if a.distance_to(home) <= b.distance_to(home) else b, home if spots.is_empty() else spots[0])
 
 
 func _reset() -> void:
@@ -253,7 +269,7 @@ func _ask(title: String, items: Array) -> void:
 	panel.add_child(box)
 	box.add_child(Style.label(title, 22))
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 3 if items.size() > 4 else 2
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	box.add_child(grid)

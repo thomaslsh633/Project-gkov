@@ -9,8 +9,10 @@
 extends Control
 
 signal bag_requested
+signal pause_requested
 
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
+const Bag = preload("res://core/bag.gd")
 const Pad = TouchControls.Pad
 const Stick = TouchControls.Stick
 
@@ -33,12 +35,14 @@ var _raise := 0          # 아직 읽어 가지 않은 층 바꾸기
 var _raise_y := 0.0      # 사격 버튼을 누른 자리, 또는 마지막으로 층이 바뀐 자리
 var _was_armed := false
 var _was_pick := -1
+var _dead := 0.0         # 이동 스틱이 이보다 조금 밀리면 서 있는 것
 
 
 ## keys: TouchControls.layout의 결과. 트리에 넣고 화면에 꽉 채운 뒤에 부른다
 func setup(keys: Dictionary, rules: Dictionary, gear_panel: Control) -> void:
 	_quick_slots = int(rules.quick_slots)
 	_gear_panel = gear_panel
+	_dead = float(rules.controls.move_dead)
 	stick = _add_stick(keys.move.at, float(rules.controls.walk_zone))
 	aim_stick = _add_stick(keys.aim.at, 0.0)  # 조준 스틱은 방향만: 안쪽 구간 없음
 	for id in TouchControls.KEYS:
@@ -71,6 +75,8 @@ func touch(event: InputEvent) -> void:
 						_throw_aim = Vector2.ZERO
 					elif target == "bag":
 						bag_requested.emit()
+					elif target == "pause":
+						pause_requested.emit()
 					elif target in ["fire", "fire2"]:
 						_raise_y = event.position.y
 		elif _fingers.has(event.index):
@@ -154,6 +160,19 @@ func read() -> Dictionary:
 	var arrows := Vector2(
 		float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_UP))).limit_length(1.0)
+	var move := stick.value() if stick.active else keys
+	for id in ["run", "walk"]:
+		if pads[id].take_edge():
+			pads[id].lit = not pads[id].lit
+			pads["walk" if id == "run" else "run"].lit = false
+	if pads.run.lit and pads.run.visible and move.length() > _dead:  # 드론을 조종하는 동안은 버튼이 숨고, 드론의 빠르기는 그대로다
+		move = move.normalized()
+	elif pads.walk.lit and pads.walk.visible:
+		move = move.limit_length(stick.zone * 0.9)
+	var weapon := ""
+	for slot in Bag.WEAPON_SLOTS:
+		if pads[slot].take_edge():
+			weapon = slot
 	var aim := aim_stick.value() if aim_stick.active else arrows
 	var quick := -1
 	var lob: bool = pads["throw"].take_drop()
@@ -168,12 +187,13 @@ func read() -> Dictionary:
 	if aiming_throw and _throw_aim.length() > THROW_AIM:
 		aim = _throw_aim
 	var input := {
-		"move": stick.value() if stick.active else keys,
+		"move": move,
 		"aim": aim,
 		"fire": pads.fire.held or pads.fire2.held or Input.is_physical_key_pressed(KEY_SPACE),
-		"raise": _raise + int(_key_edge(KEY_PAGEUP)) - int(_key_edge(KEY_PAGEDOWN)),
+		"raise": _raise + int(pads.raise.take_edge() or _key_edge(KEY_PAGEUP)) - int(pads.lower.take_edge() or _key_edge(KEY_PAGEDOWN)),
 		"interact": pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or pads.swap.take_edge() or _key_edge(KEY_TAB),
+		"weapon": weapon,
 		"reload": pads.reload.take_edge() or _key_edge(KEY_R),
 		"heal": pads.heal.take_edge() or _key_edge(KEY_H),
 		"throw": lob or _key_edge(KEY_G),
@@ -213,6 +233,11 @@ func show_state(s: Dictionary, covered: bool) -> void:
 	if s.top_story > 0 and not s.melee:
 		pads.fire.notes = {-0.62: "▲" if s.aim_story < s.top_story else "", 0.45: "%d층" % (s.aim_story + 1), 0.76: "▼" if s.aim_story > 0 else ""}
 	pads.fire2.notes = pads.fire.notes
+	pads.raise.enabled = s.aim_story < s.top_story and not s.melee
+	pads.lower.enabled = s.aim_story > 0 and not s.melee
+	for slot in Bag.WEAPON_SLOTS:
+		pads[slot].enabled = slot in s.weapons
+		pads[slot].lit = slot == s.slot
 	if s.story_pick != _was_pick and s.story_pick >= 0 and s.top_story > 0 and vibration:
 		Input.vibrate_handheld(30)  # 층이 바뀌었다: 손가락에 가려 버튼은 보이지 않는다
 	_was_pick = s.story_pick

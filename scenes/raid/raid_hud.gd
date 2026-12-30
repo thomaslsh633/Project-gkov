@@ -136,6 +136,7 @@ func _ready() -> void:
 	controls.vibration = vibration
 	controls.setup(keys, db.rules, gear.get_parent())  # 무기 정보를 누르면 무기 교체
 	controls.bag_requested.connect(bag_requested.emit)
+	controls.pause_requested.connect(_open_menu)
 	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 140.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 310.0), keys)
 	stage = Rect2(fx.exit_area.position.x, m.top + 150.0, fx.exit_area.size.x, view.y - m.top - m.bottom - 194.0)  # 맨 아래에 서면 진행 막대보다 아래고, 발밑에 뒤쪽 적 화살표가 들어갈 자리가 남는다
 

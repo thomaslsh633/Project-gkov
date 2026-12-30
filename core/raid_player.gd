@@ -51,9 +51,12 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	elif p.moving:
 		p.focus = maxf(0.0, p.focus - 2.0 * dt / float(sim.ctl.focus_sec))
 
+	var pick: String = input.get("weapon", "")
 	if input.get("swap", false) and p.mag.size() > 1:
 		var held := Bag.WEAPON_SLOTS.filter(func(s): return p.mag.has(s))  # 장착한 무기 칸만
-		p.slot = held[(held.find(p.slot) + 1) % held.size()]
+		pick = held[(held.find(p.slot) + 1) % held.size()]
+	if pick != p.slot and p.mag.has(pick):
+		p.slot = pick
 		p.reload_left = 0.0
 		p.burst_left = 0
 		sim.events.append({"type": "swap"})
