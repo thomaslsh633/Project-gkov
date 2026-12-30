@@ -20,8 +20,8 @@ static func build(range_def: Dictionary) -> Dictionary:
 					out.spawn = cell
 				"E":
 					out.extracts.append(cell)
-				"T":
-					out.enemies.append({"id": range_def.target, "cell": cell})
+				"T", "2", "3":  # 숫자는 그 층 높이의 받침에 선 표적
+					out.enemies.append({"id": range_def.target, "cell": cell, "perch": maxi(int(ch) - 1, 0)})
 	return out
 
 

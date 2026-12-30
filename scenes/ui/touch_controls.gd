@@ -8,19 +8,20 @@ const TOP := 124.0         # 위쪽에서 조작키를 둘 수 없는 높이: �
 
 ## 레이드 조작키. 순서 = 겹쳤을 때 먼저 눌리는 순서
 ## from + at = 기본 자리: 기준점(home 참고)에서 떨어진 거리, 오른손 기준
-## locked = 없으면 게임을 할 수 없어 지울 수 없음, extra = 처음에는 꺼져 있고 설정에서 추가
+## size = 처음 크기 (없으면 1), locked = 없으면 게임을 할 수 없어 지울 수 없음, extra = 처음에는 꺼져 있고 설정에서 추가
+## 세 손가락 배치: 왼손 엄지는 이동, 오른손 엄지는 조준 스틱을 계속 잡고, 오른손 검지가 오른쪽 위의 사격과 그 둘레를 누른다
 const KEYS := {
-	"reload": {"name": "재장전", "r": 40.0, "from": "aim", "at": Vector2(-175, 40)},
-	"roll": {"name": "구르기", "r": 40.0, "from": "aim", "at": Vector2(-150, -95)},
-	"heal": {"name": "치료", "r": 40.0, "from": "aim", "at": Vector2(-30, -175)},
-	"throw": {"name": "투척", "r": 40.0, "from": "aim", "at": Vector2(-118, -177)},  # 던질 것이 있을 때만 보인다
-	# 퀵슬롯(약·투척물): 치료와 투척 위로 쌓는다. 물건을 지정한 것만 보인다
-	"quick1": {"name": "퀵 1", "r": 40.0, "from": "aim", "at": Vector2(-75, -246)},
-	"quick2": {"name": "퀵 2", "r": 40.0, "from": "aim", "at": Vector2(-162, -246)},
-	"quick3": {"name": "퀵 3", "r": 40.0, "from": "aim", "at": Vector2(-118, -315)},
-	"interact": {"name": "상호작용", "r": 44.0, "from": "aim", "at": Vector2(70, -175), "locked": true},  # 치료 오른쪽 옆
-	"fire": {"name": "사격", "r": 52.0, "from": "aim", "at": Vector2(70, -285), "locked": true},  # 상호작용 바로 위: 누르는 동안 사격
-	"drone": {"name": "드론", "r": 40.0, "from": "aim", "at": Vector2(-30, -325)},  # 드론이 있을 때만 보인다. 조종하는 동안은 이것과 스틱만 남는다
+	"reload": {"name": "재장전", "r": 40.0, "from": "top", "at": Vector2(-115, 149)},
+	"roll": {"name": "구르기", "r": 40.0, "from": "top", "at": Vector2(116, 52)},
+	"heal": {"name": "치료", "r": 40.0, "from": "top", "at": Vector2(126, 140)},
+	"throw": {"name": "투척", "r": 40.0, "from": "top", "at": Vector2(4, 198)},  # 던질 것이 있을 때만 보인다
+	# 퀵슬롯(약·투척물): 치료 아래로 쌓는다. 물건을 지정한 것만 보인다
+	"quick1": {"name": "퀵 1", "r": 40.0, "from": "top", "at": Vector2(134, 227)},
+	"quick2": {"name": "퀵 2", "r": 40.0, "from": "top", "at": Vector2(134, 313)},
+	"quick3": {"name": "퀵 3", "r": 40.0, "from": "top", "at": Vector2(134, 399)},
+	"interact": {"name": "상호작용", "r": 44.0, "from": "top", "at": Vector2(-119, 56), "locked": true},
+	"fire": {"name": "사격", "r": 52.0, "size": 1.3, "from": "top", "at": Vector2(0, 80), "locked": true},  # 누르는 동안 사격, 위아래로 끌면 겨누는 층
+	"drone": {"name": "드론", "r": 40.0, "from": "top", "at": Vector2(-86, 232)},  # 드론이 있을 때만 보인다. 조종하는 동안은 이것과 스틱만 남는다
 	"cancel": {"name": "취소", "r": 40.0, "from": "bar", "at": Vector2(0, -124)},  # 크게 하면 재장전과 닿지 않게 위로. 취소할 것이 있을 때만 보인다
 	"fire2": {"name": "사격 2", "r": 52.0, "from": "move", "at": Vector2(-40, -180), "extra": true},
 	"swap": {"name": "무기 교체", "r": 40.0, "from": "move", "at": Vector2(75, -165), "extra": true},
@@ -34,12 +35,15 @@ const KEYS := {
 static func home(id: String, view: Vector2, m: Dictionary, settings: Dictionary) -> Vector2:
 	var left: bool = settings.get("left_hand", false)  # 뒤집힌 뒤에 닿는 쪽의 노치 여백을 쓴다
 	var y: float = view.y - m.bottom
+	var s: float = settings.get("button_scale", 1.0)
+	var fire := maxf(view.x * 0.782, view.x / 2.0 + 220.0 + 163.0 * s)  # 사격 버튼의 가로 자리: 좁은 화면에서도 가운데(캐릭터 자리)를 비워 둔다
 	var from := {
 		"move": Vector2((m.right if left else m.left) + 130.0, y - 130.0),
-		"aim": Vector2(view.x - (m.left if left else m.right) - 150.0, y - 130.0),
+		"top": Vector2(fire, m.top + TOP),
+		"aim": Vector2(fire - 30.0, y - 184.0),
 		"bar": Vector2(view.x / 2.0 + 184.0, y),  # 진행 막대 오른쪽
 	}
-	return from[KEYS[id].from] + KEYS[id].at * float(settings.get("button_scale", 1.0))
+	return from[KEYS[id].from] + KEYS[id].at * s
 
 
 ## 화면에 놓을 조작키: {id: {at: 중심의 화면 좌표, r: 반지름, size: 키별 크기}}. 꺼진 키는 빠진다.
@@ -54,7 +58,7 @@ static func layout(view: Vector2, m: Dictionary, settings: Dictionary) -> Dictio
 		if c.is_empty() and not k.has("locked") and (custom.has(id) or k.has("extra")):
 			continue
 		var at := home(id, view, m, settings) if c.is_empty() else Vector2(c[0], c[1]) * view
-		var size := 1.0 if c.is_empty() else clampf(c[2], SIZES[0], SIZES[1])
+		var size: float = k.get("size", 1.0) if c.is_empty() else clampf(c[2], SIZES[0], SIZES[1])
 		var r: float = k.r if k.has("stick") else k.r * size * settings.get("button_scale", 1.0)
 		if settings.get("left_hand", false):
 			at.x = view.x - at.x
@@ -74,6 +78,7 @@ class Pad extends Control:
 	var radius := 40.0
 	var held := false
 	var enabled := true
+	var notes := {}  # 이름 위아래에 작게 적는 것 {세로 자리(반지름에 대한 비율): 글자}
 	var _edge := false
 	var _drop := false
 
@@ -118,6 +123,8 @@ class Pad extends Control:
 			fs = int(fs * radius * 1.8 / w)
 			w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x
 		draw_string(font, size / 2.0 + Vector2(-w / 2.0, fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.9 * a))
+		for dy in notes:
+			draw_string(font, Vector2(0, size.y / 2.0 + radius * dy + 5.0), notes[dy], HORIZONTAL_ALIGNMENT_CENTER, size.x, 15, Color(1, 1, 1, 0.8 * a))
 
 
 ## 떠 있는 조이스틱: 왼쪽 영역 아무 곳이나 누른 자리가 중심이 된다

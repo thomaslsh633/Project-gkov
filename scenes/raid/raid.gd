@@ -90,21 +90,29 @@ var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, l
 ## 방금 전까지의 부채들을 옅게 겹쳐 더한 평균이라, 시야가 바뀐 곳은 BLEND_SEC에 걸쳐 부드럽게 밝아지고 어두워진다
 class FogFan extends Node2D:
 	const BLEND_SEC := 0.12
-	var _fans := []  # [지난 시간, 점들(맨 앞이 가운데)]
+	var _fans := []  # [지난 시간, 점들(맨 앞이 가운데), 창턱 너머로 다시 보이는 띠의 점들(안쪽·바깥쪽 번갈아)]
 	var _order := PackedInt32Array()
+	var _strip := PackedInt32Array()
 
 	func _init() -> void:
 		material = CanvasItemMaterial.new()
 		material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 
-	func push(dt: float, center: Vector2, pts: PackedVector2Array) -> void:
+	## dark: 창턱에 가린 띠 (Senses.below_sill)
+	func push(dt: float, center: Vector2, pts: PackedVector2Array, dark := []) -> void:
 		for f in _fans:
 			f[0] += dt
 		_fans = _fans.filter(func(f): return f[0] < BLEND_SEC)
 		var fan := PackedVector2Array([center])
-		fan.append_array(pts)
-		fan.append(pts[0])
-		_fans.append([0.0, fan])
+		fan.append_array(pts if dark.is_empty() else dark[0])
+		fan.append(fan[1])
+		var beyond := PackedVector2Array()
+		if not dark.is_empty():
+			for i in pts.size() + 1:
+				beyond.append_array([dark[1][i % pts.size()], pts[i % pts.size()]])
+			for i in range(_strip.size() / 6, pts.size()):
+				_strip.append_array([2 * i, 2 * i + 1, 2 * i + 3, 2 * i, 2 * i + 3, 2 * i + 2])
+		_fans.append([0.0, fan, beyond])
 		for i in range(_order.size() / 3 + 1, fan.size() - 1):
 			_order.append_array([0, i, i + 1])
 		queue_redraw()
@@ -113,6 +121,8 @@ class FogFan extends Node2D:
 		var one := PackedColorArray([Color(Color.WHITE / _fans.size(), 1.0)])
 		for f in _fans:
 			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _order.slice(0, (f[1].size() - 2) * 3), f[1], one)
+			if not f[2].is_empty():
+				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _strip.slice(0, (f[2].size() / 2 - 1) * 6), f[2], one)
 
 
 ## settings: 전역 설정 사전 (GameState.SETTINGS_DEFAULT). 빠진 키는 기본값
@@ -180,7 +190,7 @@ func _physics_process(dt: float) -> void:
 			"talk":
 				_talk(e.index)
 			"enemy_hit":
-				hud.fx.hit(_screen(e.at), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
+				hud.fx.hit(_screen(e.at, sim.enemies[e.index].perch), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
 				_enemies[e.index].flash()
 			"enemy_died":
 				_fallen[e.index] = BAR_LINGER
@@ -221,7 +231,7 @@ func _process(dt: float) -> void:
 			_place(_enemies[i], e, e.state == "attack")
 		else:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
-			_enemies[i].position = _at(e.pos, 0.2)
+			_enemies[i].position = _at(e.pos, e.perch * RaidBlocks.STORY + 0.2)
 	while _crates.size() < sim.crates.size():  # 새로 생긴 시체(쓰러진 캐릭터가 대신 보임)나 버린 물건 더미
 		var c: Dictionary = sim.crates[_crates.size()]
 		_crates.append(null if c.body else _add_mesh(_pile_mesh, _mat(Color(0.7, 0.7, 0.7)), _at(c.pos, 0.1)))
@@ -264,7 +274,7 @@ func _process(dt: float) -> void:
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
 	_blocks.update(dt, here, story, eye.far, show, _ride)
-	_update_fog(dt, story, eye.pos)
+	_update_fog(dt, story, eye)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
 	_lead = _lead.lerp(Vector2.ZERO if _flying else _on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
@@ -280,12 +290,14 @@ func _process(dt: float) -> void:
 	if _shake_t > 0.0:
 		_shake_t -= dt
 		_cam.position += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * SHAKE_M * _shake_t / SHAKE_SEC
+	sim.lens = _cam.position
 	hud.fx.set_origin(_screen(sim.player.pos))
 	if aim.is_empty() or not (aim.aiming or sim.player.trigger):
 		hud.show_aim({})
 	else:
 		hud.show_aim({
 			"origin": _screen(sim.player.pos), "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
+			"foot": _cam.unproject_position(_at(aim.pos)), "story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story > 0 or (sim.top_story > 0 and sim.player.story_pick == 0) else "",
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
 	var held: String = hud.controls.throwing()
@@ -358,10 +370,11 @@ func _process(dt: float) -> void:
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
-func _update_fog(dt: float, story: int, at: Vector2) -> void:
-	_fog_fan.position = (sim.flat(at) - at) * MASK_PX
+func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
+	_fog_fan.position = (sim.flat(eye.pos) - eye.pos) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
-	_fog_fan.push(dt, at, Senses.vision_polygon(sim))
+	var seen := Senses.vision_polygon(sim)
+	_fog_fan.push(dt, eye.pos, seen, Senses.below_sill(sim, eye, seen))
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
@@ -387,14 +400,14 @@ func _on_view(p: Vector2) -> bool:
 	return sim.floor_of(p) <= _story and not sim.apart(p, sim.player.pos)
 
 
-func _screen(p: Vector2) -> Vector2:
-	return _cam.unproject_position(_at(p, AIM_HEIGHT))
+func _screen(p: Vector2, perch := 0) -> Vector2:
+	return _cam.unproject_position(_at(p, perch * RaidBlocks.STORY + AIM_HEIGHT))
 
 
-## 사격각의 점: 닿은 곳이 계단이어도 위아래로 꺾이지 않게 내 총 높이의 평면에 놓는다
+## 사격각의 점: 닿은 곳이 계단이어도 위아래로 꺾이지 않게 내 총구에서 총의 기울기대로 뻗은 자리에 놓는다
 func _gun_level(p: Vector2) -> Vector2:
 	var off: Vector2 = p - sim.player.pos
-	return _cam.unproject_position(_at(sim.player.pos, AIM_HEIGHT) + Vector3(off.x, 0, off.y))
+	return _cam.unproject_position(_at(sim.player.pos, AIM_HEIGHT) + Vector3(off.x, sim.player.slope * off.length(), off.y))
 
 
 ## 보이지 않는 적의 소리: 캐릭터 둘레에 그 방향을 띄운다. 가까울수록, 큰 소리일수록 선명하다
@@ -466,7 +479,7 @@ func _after_transfer(r: Dictionary) -> void:
 
 func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
 	var was := node.position
-	node.position = _at(actor.pos)
+	node.position = _at(actor.pos, actor.get("perch", 0) * RaidBlocks.STORY)
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
 	_phase[node] = _phase.get(node, 0.0) + Vector2(node.position.x - was.x, node.position.z - was.z).length() * STEP_TURN
 	node.pose(_phase[node], 0.7 * (minf(1.0, actor.vel.length() / 1.5) if actor.has("vel") else float(actor.moving)), 1.0 if aim else 0.0)
@@ -571,6 +584,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 		if not skins.has(skin):
 			skins[skin] = load(DataRegistry.SKIN_PATH % skin)
 		_enemies.append(_character(db.rig, skins[skin]))
+		if e.perch > 0:
+			_stand(e.pos, e.perch)
 	for n in sim.npcs:
 		_npcs.append(_character(db.rig, load(DataRegistry.SKIN_PATH % db.npcs[n.id].skin)))
 
@@ -605,6 +620,16 @@ func _grass() -> void:
 				at.append(Transform3D(Basis.from_scale(Vector3(0.18, tall, 0.18)), Vector3(p.x, tall / 2.0, p.y)))
 	_many(beds, RaidFx.GRASS.darkened(0.45))
 	_many(at, RaidFx.GRASS)
+
+
+## 높은 표적의 받침: 다리 넷과 발판. 밑으로 지나다닐 수 있고 총알도 막지 않는다
+func _stand(p: Vector2, perch: int) -> void:
+	var top := perch * RaidBlocks.STORY
+	var parts := [Transform3D(Basis.from_scale(Vector3(1.0, 0.1, 1.0)), Vector3(p.x, top - 0.05, p.y))]
+	for x in [-0.45, 0.45]:
+		for z in [-0.45, 0.45]:
+			parts.append(Transform3D(Basis.from_scale(Vector3(0.08, top - 0.1, 0.08)), Vector3(p.x + x, top / 2.0 - 0.05, p.y + z)))
+	_many(parts, RaidBlocks.WALL)
 
 
 ## 벽과 같은 재질이라 시야 밖에서는 함께 어두워진다

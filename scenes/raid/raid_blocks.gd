@@ -17,7 +17,7 @@ const DOOR_HEIGHT := 2.0     # 문·창·출입구의 윗선. 그 위는 벽이 
 const DOOR_THICK := 0.1
 const SWING_SEC := 0.2       # 문짝이 다 열리는 시간
 const SLIDE_SEC := 0.5       # 엘리베이터 문이 다 열리는 시간 (rules.lift.door_sec보다 짧게)
-const SILL_HEIGHT := 0.9     # 창턱
+const SILL_HEIGHT := Grid.SILL_HEIGHT
 const CEILING := -0.15       # 지하 벽의 꼭대기: 땅(두께 0.12m) 위로 비치지 않게 그 밑에서 끝낸다
 
 const WALL := Color(0.6, 0.6, 0.6)

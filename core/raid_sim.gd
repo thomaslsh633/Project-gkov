@@ -3,13 +3,14 @@
 ##
 ## input: { move: Vector2(길이 0~1. 걷기 구간이면 조용히 걷는다), aim: Vector2(길이 0~1. 조준 방향만 돌린다),
 ##          fire: bool(사격 버튼을 누르고 있음), interact, reload, heal, swap, roll, throw, cancel: bool (이번 프레임에 눌림),
+##          raise: int(이번 프레임에 겨누는 층을 올린 수. 음수는 내린 수),
 ##          drone: bool(드론 버튼), climb: -1 하강 ~ 1 상승 (드론을 조종하는 동안 move와 climb은 드론의 것) }
 ## 연사(weapon.trigger = "auto")는 누르는 동안 계속, 단발("semi")은 누를 때마다 한 발, 점사("burst")는 누르는 동안 몇 발씩 끊어서.
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
 ##   throw|explosion|beep|locked|unlocked|glass|lift, ...}
-##   연출용 필드: shot{from, dir, by} / impact{at, dir, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
+##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage, head(머리에 맞음)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
@@ -73,7 +74,9 @@ var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 �
 var sky: Array = []      # 층 높이마다의 하늘 지도: 드론이 날고 보고, 위층의 내가 창밖을 본다 (Drone.open_sky)
 var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가운데 값이 높이), speed, left, w, map} (Gunplay.shoot_drone)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
-var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적)}
+var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이)}
+var top_story := 0       # 겨눌 수 있는 가장 높은 층 (enemies의 perch). 0이면 높이 조준이 없다. shortcut: 받침에 선 표적뿐이다, 건물 위층은 docs/height-plan.md의 1단계
+var lens := Vector3.ZERO # 카메라의 자리 (화면이 채운다. 비어 있으면 높은 곳의 적도 제자리로 보고 방향을 잰다)
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
 var defs := {}           # 무기 칸 -> 부착물을 반영한 아이템 정의 (Bag.fit_gun)
 
@@ -103,6 +106,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"pos": center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "sprinting": false, "tired": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0, "assist": 0.0,
+		"slope": 0.0, "aim_story": 0, "story_pick": -1,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동)
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "extract_t": 0.0,
 	}
@@ -123,10 +127,11 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"aerial": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")),
+			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "perch": e.get("perch", 0),  # perch: 딛고 선 받침의 층 (0 = 바닥)
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
+		top_story = maxi(top_story, enemies[-1].perch)
 	for c in layout.crates:
 		crates.append({"pos": center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
 	for n in layout.get("npcs", []):
@@ -227,6 +232,7 @@ func hud() -> Dictionary:
 		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
+		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": top_story,
 		"bleeding": player.bleeding,
 		"status": _status(),
 		"heal": Supplies.quick_state(self, Supplies.pick_heal(self)),

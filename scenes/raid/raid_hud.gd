@@ -263,7 +263,7 @@ func show_aim(a: Dictionary) -> void:
 	_aim_view.visible = not a.is_empty() and not _covered()
 	if not _aim_view.visible:
 		return
-	for k in ["origin", "fan", "end", "on_enemy", "laser"]:
+	for k in ["origin", "fan", "end", "foot", "story", "on_enemy", "laser"]:
 		_aim_view.set(k, a[k])
 	_aim_view.queue_redraw()
 

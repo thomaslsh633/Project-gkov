@@ -40,6 +40,8 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	if p.aiming:
 		p.facing = aim_in / r
 	p.trigger = input.get("fire", false)
+	if input.get("raise", 0) != 0 and (p.aiming or p.trigger):
+		p.story_pick = clampi(p.aim_story + input.raise, 0, sim.top_story)
 	if not p.trigger:
 		p.semi_done = false
 	var semi: bool = w != null and w.weapon.get("trigger", "auto") == "semi"
@@ -215,7 +217,7 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 					p.fire_cd = float(ws.burst_gap)
 			var gun: Dictionary = sim.loadout.equipment[p.slot]
 			gun.dur = maxf(0.0, float(gun.dur) - float(sim.rules.weapon_wear_per_shot))  # 쏠수록 닳아 퍼짐이 커진다
-			Gunplay.shoot(sim, p.pos, p.facing, Gunplay.loaded(sim, p.slot), Gunplay.spread_mult(sim), -1)
+			Gunplay.shoot(sim, p.pos, p.facing, Gunplay.loaded(sim, p.slot), Gunplay.spread_mult(sim), -1, 1.0, p.slope)
 			p.focus = maxf(0.0, p.focus - float(sim.ctl.recoil_focus))  # 반동: 탄퍼짐이 다시 벌어진다
 			p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
 			EnemyAI.hear_shot(sim, p.pos, float(ws.get("noise", INF)), p.pos)  # 소음기면 들리는 거리가 짧다

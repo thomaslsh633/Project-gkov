@@ -14,6 +14,8 @@ class AimView extends Control:
 	var fan := PackedVector2Array()  # 바깥 테두리. 벽을 따라 꺾인다
 	var end := Vector2.ZERO
 	var on_enemy := false
+	var foot := Vector2.ZERO  # end의 바로 아래 바닥
+	var story := ""     # 겨누는 층의 이름. 비어 있으면 높이를 그리지 않는다
 	var laser := false  # 레이저 부착물: 가운데 사격선을 늘 그린다
 
 	func _draw() -> void:
@@ -38,6 +40,13 @@ class AimView extends Control:
 			var d := origin.direction_to(at)
 			var far := minf(TICK_PX, origin.distance_to(at))
 			draw_line(origin + d * maxf(0.0, far - TICK), origin + d * far, Color(1, 1, 1, 0.45), 2.5, true)
+		if story != "":
+			var at := origin + (end - origin).limit_length(INF if on_enemy else TICK_PX)
+			if on_enemy:  # 맞는 곳에서 바닥까지: 화면만 보고 얼마나 높은지 알 수 있게
+				draw_line(end, foot, Color(1, 1, 1, 0.6), 1.5, true)
+				draw_line(foot - Vector2(7, 0), foot + Vector2(7, 0), Color(1, 1, 1, 0.6), 1.5, true)
+			draw_string_outline(get_theme_default_font(), at + Vector2(22, 6), story, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color(0, 0, 0, 0.7))
+			draw_string(get_theme_default_font(), at + Vector2(22, 6), story, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 
 
 ## 상호작용 표시: 대상 한가운데 작은 흰 원. 수색이 진행되면 차오르고 끝나면 꽉 찬 원

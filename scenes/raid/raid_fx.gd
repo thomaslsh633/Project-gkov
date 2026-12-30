@@ -50,7 +50,7 @@ var in_view := func(_at: Vector3) -> bool: return true  # 화면에 보이는 �
 var low := false           # 효과 낮게: 입자 절반, 라이트 끔, 자국 16개
 var _rng := RandomNumberGenerator.new()
 var _tracers: MultiMeshInstance3D
-var _trails: Array = []    # 총알이 멈춘 뒤 마저 빨려 들어가는 궤적 {at, dir, len, speed, mine}
+var _trails: Array = []    # 총알이 멈춘 뒤 마저 빨려 들어가는 궤적 {at, dir, alt, slope, len, speed, mine}
 var _flashes: Array[MeshInstance3D] = []
 var _flash_t: Array[float] = []
 var _light: OmniLight3D
@@ -346,14 +346,15 @@ func consume(events: Array, sim) -> void:
 					_flash(e.from, e.dir, e.by == -1)
 			"impact":
 				if e.by == -1 or Senses.can_see(sim, e.at):
-					_trails.append({"at": e.at, "dir": e.dir, "len": _trail_len(e.speed, e.flown, e.by == -1), "speed": e.speed, "mine": e.by == -1})
-				if Senses.can_see(sim, e.at):
-					_burst(e.at, e.dir, e.surface)
+					_trails.append({"at": e.at, "dir": e.dir, "alt": e.alt, "slope": e.slope, "len": _trail_len(e.speed, e.flown, e.by == -1), "speed": e.speed, "mine": e.by == -1})
+				if Senses.can_see(sim, e.at) and (e.surface != "ground" or e.alt < HEIGHT * 2.0):  # 위로 쏜 총알은 바닥에 떨어지지 않는다
+					_burst(e.at, e.dir, e.surface).position.y += e.alt - HEIGHT
 			"glass":
 				if Senses.can_see(sim, e.at):
 					_burst(e.at, Vector2(e.dir), "glass")
 			"enemy_hit":
-				_splat(e.at, Vector2.ZERO, 0.45)
+				if sim.enemies[e.index].perch == 0:
+					_splat(e.at, Vector2.ZERO, 0.45)
 			"enemy_died":
 				_splat(sim.enemies[e.index].pos, Vector2.ZERO, 0.9)
 			"player_hit":
@@ -389,12 +390,12 @@ func draw_bullets(bullets: Array, can_see: Callable, flak := []) -> void:
 	for b in bullets:
 		var mine: bool = b.by == -1
 		if mine or can_see.call(b.pos):
-			lines.append({"at": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
+			lines.append({"at": b.pos, "dir": b.dir, "alt": b.alt, "slope": b.slope, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
 	var mm := _tracers.multimesh
 	mm.visible_instance_count = mini(lines.size(), MAX_BULLETS)
 	for i in mm.visible_instance_count:
 		var t: Dictionary = lines[i]
-		mm.set_instance_transform(i, _line(t.from, t.dir, t.len) if t.has("from") else _line(place.call(t.at, HEIGHT), Vector3(t.dir.x, 0, t.dir.y), t.len))
+		mm.set_instance_transform(i, _line(t.from, t.dir, t.len) if t.has("from") else _line(place.call(t.at, t.alt), Vector3(t.dir.x, t.slope, t.dir.y), t.len))
 		mm.set_instance_color(i, TRACER if t.mine else TRACER_ENEMY)
 
 

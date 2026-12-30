@@ -1,11 +1,11 @@
 ## 레이드 조작부: 멀티터치 스틱·버튼과 데스크톱 키를 받아 시뮬레이션 입력(read)으로 바꾼다. 시뮬레이션은 모른다.
 ## 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
-## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(상호작용 바로 위, 누르는 동안),
+## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(오른쪽 위, 누르는 동안. 위아래로 끌면 겨누는 층이 바뀐다),
 ## 버튼 상호작용·재장전·구르기·퀵 1~3. 퀵 버튼에 지정한 약은 누르면 쓰고, 투척물은 누른 채 끌어 방향을 정하고 떼면 던진다.
 ## 취소는 치료·재장전 중에만. 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다.
 ## 드론을 조종하는 동안은 왼쪽 스틱이 이동, 오른쪽 스틱의 위아래가 상승·하강이고, 버튼은 드론(회수) 하나만 남는다.
 ## 조작키의 종류·자리·크기는 설정의 조작키 편집을 따른다 (touch_controls.gd의 layout). 왼손 모드는 조작부 전체를 좌우로 뒤집는다.
-## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, F 드론.
+## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, PgUp·PgDn 겨누는 층, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, F 드론.
 extends Control
 
 signal bag_requested
@@ -15,6 +15,7 @@ const Pad = TouchControls.Pad
 const Stick = TouchControls.Stick
 
 const LOB_PADS := ["throw", "quick1", "quick2", "quick3"]  # 투척물이 들어갈 수 있는 버튼
+const RAISE_PX := 55.0   # 사격 버튼을 이만큼 위아래로 끌 때마다 겨누는 층이 하나씩 바뀐다
 const THROW_AIM := 0.4   # 투척물 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 
 var vibration := true    # 설정: 진동
@@ -28,7 +29,10 @@ var _keys_prev := {}
 var _lobs := {}          # 투척물이 든 버튼 -> 투척물 id
 var _throw_aim := Vector2.ZERO  # 투척물 버튼에서 끈 방향 (길이 1 = 스틱 반지름)
 var _swap_edge := false
+var _raise := 0          # 아직 읽어 가지 않은 층 바꾸기
+var _raise_y := 0.0      # 사격 버튼을 누른 자리, 또는 마지막으로 층이 바뀐 자리
 var _was_armed := false
+var _was_pick := -1
 
 
 ## keys: TouchControls.layout의 결과. 트리에 넣고 화면에 꽉 채운 뒤에 부른다
@@ -67,6 +71,8 @@ func touch(event: InputEvent) -> void:
 						_throw_aim = Vector2.ZERO
 					elif target == "bag":
 						bag_requested.emit()
+					elif target in ["fire", "fire2"]:
+						_raise_y = event.position.y
 		elif _fingers.has(event.index):
 			var target: String = _fingers[event.index]
 			_fingers.erase(event.index)
@@ -88,6 +94,10 @@ func touch(event: InputEvent) -> void:
 				stick.drag(event.position)
 			"aim":
 				aim_stick.drag(event.position)
+			"fire", "fire2":
+				var steps := int((_raise_y - event.position.y) / RAISE_PX)
+				_raise += steps
+				_raise_y -= steps * RAISE_PX
 			"throw", "quick1", "quick2", "quick3":
 				_throw_aim = ((event.position - pads[target].get_global_rect().get_center()) / TouchControls.STICK_RADIUS).limit_length(1.0)
 
@@ -124,6 +134,7 @@ func target_at(p: Vector2) -> String:
 
 func release_all() -> void:
 	_fingers.clear()
+	_raise = 0
 	stick.release()
 	aim_stick.release()
 	for p in pads.values():
@@ -160,6 +171,7 @@ func read() -> Dictionary:
 		"move": stick.value() if stick.active else keys,
 		"aim": aim,
 		"fire": pads.fire.held or pads.fire2.held or Input.is_physical_key_pressed(KEY_SPACE),
+		"raise": _raise + int(_key_edge(KEY_PAGEUP)) - int(_key_edge(KEY_PAGEDOWN)),
 		"interact": pads.interact.take_edge() or Input.is_physical_key_pressed(KEY_E),
 		"swap": _swap_edge or pads.swap.take_edge() or _key_edge(KEY_TAB),
 		"reload": pads.reload.take_edge() or _key_edge(KEY_R),
@@ -173,6 +185,7 @@ func read() -> Dictionary:
 		"climb": -aim.y,
 	}
 	_swap_edge = false
+	_raise = 0
 	return input
 
 
@@ -196,6 +209,13 @@ func show_state(s: Dictionary, covered: bool) -> void:
 	pads.drone.text = {"fly": "회수", "home": "조종"}.get(s.drone.get("state"), "드론")
 	pads.fire.text = "공격" if s.melee else "사격"
 	pads.fire2.text = pads.fire.text
+	pads.fire.notes = {}
+	if s.top_story > 0 and not s.melee:
+		pads.fire.notes = {-0.62: "▲" if s.aim_story < s.top_story else "", 0.45: "%d층" % (s.aim_story + 1), 0.76: "▼" if s.aim_story > 0 else ""}
+	pads.fire2.notes = pads.fire.notes
+	if s.story_pick != _was_pick and s.story_pick >= 0 and s.top_story > 0 and vibration:
+		Input.vibrate_handheld(30)  # 층이 바뀌었다: 손가락에 가려 버튼은 보이지 않는다
+	_was_pick = s.story_pick
 	pads.interact.enabled = s.can_interact
 	pads.interact.text = "상호작용" if s.interact_label == "" else s.interact_label
 	pads.roll.enabled = s.can_roll
