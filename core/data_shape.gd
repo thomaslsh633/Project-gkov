@@ -116,7 +116,8 @@ const SHAPE := {
 			"notice_sec": "range", "forget_sec": "num>0", "view_mult": ["num>0", 2], "turn_deg": "num>0", "guess_range": "num>0", "guess_deg": "num>=0",  # 알아보는 시간·시야각 배율은 [코앞, 시야 끝]
 			"loose_mult": "num>0", "loose_sec": "num>0", "warn_gap": "num>0", "warn_sec": "num>=0",  # 첫 탄퍼짐, 못 본 적의 첫 발이 비켜 가는 거리와 그 뒤 쉬는 시간
 			"cover_steps": "int>0", "cover_near": "num>=0", "hide_sec": "range", "peek_sec": "num>0",
-			"turn_sec": "num>0", "relay_sec": "num>=0", "flank_sec": "num>0", "flank_near": "num>=0", "flank_steps": "int>0"},  # 쏘는 순번, 동료에게 전해지기까지, 옆으로 돌기까지
+			"turn_sec": "num>0", "relay_sec": "num>=0", "flank_sec": "num>0", "flank_near": "num>=0", "flank_steps": "int>0",
+			"accel_sec": "num>0", "gaze_sec": "range"},  # 쏘는 순번, 동료에게 전해지기까지, 옆으로 돌기까지
 		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
 		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
 	},

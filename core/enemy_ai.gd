@@ -21,6 +21,12 @@ const AIMED := 0.12      # 겨눈 방향이 이 각도(라디안) 안에 들어�
 const DASH := 1.25       # 숨으러 달릴 때와
 const SIDESTEP := 0.7    # 나와서 쏠 때의 빠르기 배율
 const DASH_SEC := 4.0    # 이 안에 숨을 자리에 못 닿으면 그만둔다
+const SLIM := 0.4        # 모서리를 질러갈 때 몸의 반폭. 문턱에 몸 끝이 걸리는 것은 Grid.move_box가 비켜 준다
+const CUT_SEC := 0.12    # 질러갈 수 없으면 이만큼 뒤에 다시 본다
+const ARRIVE := 6.0      # 멈추거나 크게 꺾을 자리의 앞에서 느려지는 정도: 1m 남았을 때의 빠르기(m/s)
+const JAM_SEC := 0.5     # 이만큼 제자리걸음을 하면 길을 다시 찾고, 세 배가 되면 그만둔다
+const POST := 3.0        # 순찰할 자리에서 이 안에 상자나 문, 창이 있으면 그 앞으로 간다
+const GAZE := 0.3        # 두리번거릴 때 몸을 돌리는 빠르기의 배율
 const AHEAD := 6.0       # 마지막 자리에 없으면 내가 가던 쪽으로 이만큼(m) 더 찾아 본다
 const BESIDE := 3        # 순찰할 때 앞장선 동료에게서 이 칸 안을 따라다닌다
 const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면 이만큼은 트인 곳에서 싸운다
@@ -28,6 +34,15 @@ const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다). 겨눈 것이 내가 아니라 드론이면 e.aerial
 static func update(sim, e: Dictionary, dt: float) -> bool:
+	e.moving = false
+	var fire := _act(sim, e, dt)
+	if not e.moving and e.vel != Vector2.ZERO:  # 걷기를 그쳤다: 몇 걸음에 걸쳐 멈춘다
+		_walk(sim, e, Vector2.ZERO, dt)
+	e.moving = e.vel.length() > 0.2
+	return fire
+
+
+static func _act(sim, e: Dictionary, dt: float) -> bool:
 	var def: Dictionary = sim.db.enemies[e.id]
 	if def.behavior == "dummy":  # 사격장 표적: 움직이지도 쏘지도 않고, 맞아도 경계하지 않으며 쏘는 사람을 바라본다
 		e.state = "patrol"
@@ -40,7 +55,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	e.say_t -= dt
 	e.noise_t -= dt
 	e.repath_t -= dt
-	e.moving = false
+	e.hold_t -= dt
 	e.act_t -= dt
 	e.off = 0.0
 	e.loose = 1.0
@@ -74,20 +89,16 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 	match e.state:
 		"patrol":
 			if e.path.is_empty():
+				_look_around(sim, e, dt)
 				e.wait_t -= dt
 				if e.wait_t <= 0.0:
-					var head := Squad.leader(sim, e)
-					var lead: bool = is_same(head, e) or sim.floor_of(head.pos) != sim.floor_of(e.pos)
-					var wide := 8 if lead else BESIDE
-					for k in 8:  # 걸을 수 있는 칸이 나올 때까지 몇 번 고른다. 순찰은 있던 층 안에서만
-						var goal: Vector2 = (e.pos if lead else head.pos) + Vector2(sim.rng.randi_range(-wide, wide), sim.rng.randi_range(-wide, wide))
-						if sim.floor_of(goal) == sim.floor_of(e.pos) and path_to(sim, e, goal):
-							break
+					_stroll(sim, e)
 					e.wait_t = sim.rng.randf_range(float(ai.patrol_wait[0]), float(ai.patrol_wait[1]))
 			else:
 				follow(sim, e, speed * float(ai.patrol_speed_mult), dt)
 		"search":
 			if e.path.is_empty():
+				_look_around(sim, e, dt)
 				e.wait_t -= dt
 				if e.wait_t <= 0.0 and e.drift != Vector2.ZERO:  # 없으면 가던 쪽을 한 번 더
 					_investigate(sim, e, _guess(sim, e.last_known, e.last_known + e.drift.normalized() * AHEAD))
@@ -122,12 +133,50 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 					path_to(sim, e, target)
 				follow(sim, e, speed, dt, false)
 			elif def.behavior == "ranged" and not aerial and dist < keep * 0.5:  # 숨을 데가 없으면 물러나며 쏜다
-				var was: Vector2 = e.pos
 				e.path = []
-				sim.step(e, -to.normalized() * speed * 0.5 * dt, RADIUS)
-				e.moving = was.distance_to(e.pos) > speed * 0.1 * dt  # 등이 벽에 닿으면 선다
+				_walk(sim, e, -to.normalized() * speed * 0.5, dt)
 			return _fire(sim, e, w, to)
 	return false
+
+
+## 다음 순찰 자리로. 앞장은 상자나 문, 창 앞을 고르되 최근에 간 곳은 피하고, 나머지는 앞장이 가는 곳 둘레로 따라나선다. 있던 층 안에서만
+static func _stroll(sim, e: Dictionary) -> void:
+	var head := Squad.leader(sim, e)
+	var lead: bool = is_same(head, e) or sim.floor_of(head.pos) != sim.floor_of(e.pos)
+	var wide := 8 if lead else BESIDE
+	for k in 8:  # 걸을 수 있는 칸이 나올 때까지 몇 번 고른다
+		var goal: Vector2 = (e.pos if lead else head.pos if head.path.is_empty() else head.path[-1]) + Vector2(sim.rng.randi_range(-wide, wide), sim.rng.randi_range(-wide, wide))
+		if lead:
+			var near: Array = sim.posts.filter(func(p): return p.distance_to(goal) < POST)
+			if not near.is_empty():
+				goal = near[sim.rng.randi() % near.size()]
+			if e.been.any(func(p): return p.distance_to(goal) < POST):
+				continue
+		if sim.floor_of(goal) != sim.floor_of(e.pos) or not path_to(sim, e, goal):
+			continue
+		if lead:
+			e.been = e.been.slice(-2) + [goal]
+			for o in sim.enemies:  # 동료도 조금 뒤에 함께 나선다
+				if o.squad == e.squad and e.squad >= 0 and o.state == "patrol" and not is_same(o, e):
+					o.path = []
+					o.wait_t = sim.rng.randf_range(0.2, 1.0)
+		return
+
+
+## 서 있는 동안 두리번거린다: 트인 쪽을 골라 천천히 돌아보고, 잠시 뒤 다른 쪽을 본다
+static func _look_around(sim, e: Dictionary, dt: float) -> void:
+	e.gaze_t -= dt
+	if e.gaze_t <= 0.0:
+		var ai: Dictionary = sim.rules.enemy_ai
+		e.gaze_t = sim.rng.randf_range(float(ai.gaze_sec[0]), float(ai.gaze_sec[1]))
+		var best := -1.0
+		for k in 5:
+			var dir := Vector2.from_angle(sim.rng.randf() * TAU)
+			var open := Grid.ray(sim.layout.walls, sim.layout.size, e.pos, dir, 10.0)
+			if open > best:
+				best = open
+				e.gaze = dir
+	_turn(sim, e, e.gaze, dt * GAZE)
 
 
 ## 의심 게이지: 내가 보이는 동안 차고(가까울수록 빨리) 안 보이면 빠진다. 다 차야 공격한다. 차는 동안은 멈춰서 나를 돌아본다 (true)
@@ -351,14 +400,38 @@ static func route(sim, from: Vector2, to: Vector2) -> Array:
 			.map(func(id): return sim.center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
 
 
-## e.path를 따라 걷는다. look: 가는 쪽을 볼지 (아니면 보는 방향은 부른 쪽이 정한다)
+## 속도를 want로 accel_sec에 걸쳐 바꾸며 한 걸음 옮기고 옮긴 거리를 돌려준다. 막히면 속도도 그만큼 준다
+static func _walk(sim, e: Dictionary, want: Vector2, dt: float) -> float:
+	var was: Vector2 = sim.flat(e.pos)
+	e.vel = e.vel.move_toward(want, float(sim.db.enemies[e.id].move_speed) / float(sim.rules.enemy_ai.accel_sec) * dt)
+	sim.step(e, e.vel * dt, RADIUS)
+	e.vel = (sim.flat(e.pos) - was) / dt
+	e.moving = true
+	var gone: float = e.vel.length() * dt
+	e.stride += gone
+	if e.stride >= STRIDE:
+		e.stride = 0.0
+		Senses.noise(sim, e, "walk" if e.state == "patrol" else "step")  # 순찰은 걷고, 찾거나 쫓을 때는 뛴다
+	return gone
+
+
+## e.path를 따라 걷는다. 곧게 갈 수 있으면 모서리를 질러가고, 크게 꺾거나 멈출 자리 앞에서 느려진다.
+## look: 가는 쪽을 볼지 (아니면 보는 방향은 부른 쪽이 정한다)
 static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) -> void:
-	if e.path.is_empty():
+	if e.path.is_empty() or e.hold_t > 0.0:  # hold_t: 동료를 먼저 보내는 중 (Squad)
 		return
+	e.cut_t -= dt
+	if e.cut_t <= 0.0 and e.path.size() > 1:
+		if Grid.fits(sim.layout.walls, sim.layout.size, e.pos, e.path[1], SLIM):
+			e.path.pop_front()
+		else:
+			e.cut_t = CUT_SEC
 	var to: Vector2 = sim.flat(e.path[0]) - sim.flat(e.pos)  # 계단 한가운데에서는 다음 점이 다른 층이다
-	if to.length() < 0.1:
+	while to.length() < (0.1 if e.path.size() == 1 else maxf(0.1, speed * dt)):
 		e.path.pop_front()
-		return
+		if e.path.is_empty():
+			return
+		to = sim.flat(e.path[0]) - sim.flat(e.pos)
 	var here := Grid.cell_of(e.pos)
 	var way := Grid.cell_of(e.path[0]) - here
 	if way.length_squared() == 1 and Grid.side(sim.layout.walls, sim.layout.size, here, way) == Grid.DOOR:
@@ -366,22 +439,28 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 		if door.is_empty():  # 닫힌 엘리베이터 문은 열지 못한다
 			e.path = []
 			return
-		e.facing = Vector2(way)
+		_turn(sim, e, Vector2(way), dt)
 		e.door_t += dt
 		if e.door_t >= float(sim.rules.enemy_ai.door_sec):
 			e.door_t = 0.0
 			Interact.set_door(sim, door, true)
 			Senses.noise(sim, e, "door")
 		return
-	var was: Vector2 = sim.flat(e.pos)
-	sim.step(e, to.limit_length(speed * dt), RADIUS)
-	e.stride += was.distance_to(sim.flat(e.pos))
-	if e.stride >= STRIDE:
-		e.stride = 0.0
-		Senses.noise(sim, e, "walk" if e.state == "patrol" else "step")  # 순찰은 걷고, 찾거나 쫓을 때는 뛴다
+	var pace := speed
+	if e.path.size() == 1:
+		pace = minf(speed, to.length() * ARRIVE)
+	elif absf(to.angle_to(sim.flat(e.path[1]) - sim.flat(e.path[0]))) > PI / 3.0:
+		pace = clampf(to.length() * ARRIVE, speed * 0.7, speed)
+	var gone := _walk(sim, e, to.normalized() * pace, dt)
 	if look:
 		_turn(sim, e, to, dt)
-	e.moving = true
+	var jam: float = e.jam
+	e.jam = 0.0 if gone > pace * dt * 0.2 else jam + dt
+	if jam < JAM_SEC and e.jam >= JAM_SEC:  # 걸렸다: 지금 칸의 한가운데부터 다시
+		e.path = [sim.center(here)] + route(sim, e.pos, e.path[-1])
+	elif e.jam >= JAM_SEC * 3.0:
+		e.path = []
+		e.jam = 0.0
 
 
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 땅은 소리를 막는다. 총소리는 loud = INF

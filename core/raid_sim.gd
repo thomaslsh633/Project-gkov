@@ -59,6 +59,8 @@ var enemies: Array = []
 var squads := {}         # 나를 찾거나 싸우는 무리의 기억: 무리 번호 -> {known(전해 들은 내 자리), base, still(한곳에 있은 시간)} (Squad)
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
+var posts: Array = []    # 적이 순찰하며 들르는 자리: 상자, 문과 창의 앞
+var gates := {}          # 문 앞뒤 칸 -> 그 문의 한가운데. 적끼리 길을 양보한다
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
@@ -120,6 +122,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"aerial": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
+			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [],
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
@@ -131,6 +134,15 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		doors.append({"cell": d.cell, "dir": d.dir, "pos": Interact.door_pos(self, d), "key": d.key, "open": d.get("open", false)})
 		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
 			astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
+			posts.append(center(d.cell))
+		gates[d.cell] = doors[-1].pos
+		gates[d.cell + d.dir] = doors[-1].pos
+	posts.append_array(crates.map(func(c): return c.pos))
+	for i in layout.walls.size():
+		for look in [[5, Vector2i.LEFT], [2, Vector2i.UP]]:  # 칸의 왼쪽과 위쪽 경계
+			if layout.walls[i] >> look[0] & 7 == Grid.WINDOW:
+				var c := Vector2i(i % layout.size.x, i / layout.size.x)
+				posts.append_array([c, c + look[1]].filter(func(p): return astar.has_point(point_id(p))).map(center))
 	if loadout.equipment.get(Drone.SLOT) != null:
 		Drone.open_sky(self)  # 띄우는 순간 끊기지 않게 로딩 중에
 

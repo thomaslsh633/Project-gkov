@@ -201,6 +201,35 @@ static func line_of_sight(walls: PackedByteArray, size: Vector2i, a: Vector2, b:
 	return d < 0.001 or ray(walls, size, a, (b - a) / d, d, cover_from) >= d - 0.01
 
 
+## 반폭 r인 네모난 몸이 a에서 b까지 곧게 걸어갈 수 있는지: 스치는 칸이 모두 비어 있고 그 칸들 사이에 벽·문·창·계단이 없다 (한 층 안에서만)
+static func fits(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2, r: float) -> bool:
+	var top := floori(minf(a.y, b.y) - r)
+	var end := floori(maxf(a.y, b.y) + r)
+	if top < 0 or end >= size.y or minf(a.x, b.x) - r < 0.0 or maxf(a.x, b.x) + r >= size.x:
+		return false
+	var up0 := 1  # 바로 윗줄에서 스친 칸의 범위
+	var up1 := 0
+	for y in range(top, end + 1):
+		var t0 := 0.0
+		var t1 := 1.0
+		if absf(a.y - b.y) > 0.001:  # 몸이 이 줄에 걸쳐 있는 구간
+			var p := (y - r - a.y) / (b.y - a.y)
+			var q := (y + 1 + r - a.y) / (b.y - a.y)
+			t0 = clampf(minf(p, q), 0.0, 1.0)
+			t1 = clampf(maxf(p, q), 0.0, 1.0)
+		var from := lerpf(a.x, b.x, t0)
+		var to := lerpf(a.x, b.x, t1)
+		var x0 := floori(minf(from, to) - r)
+		var x1 := floori(maxf(from, to) + r)
+		for x in range(x0, x1 + 1):
+			var w := walls[y * size.x + x]
+			if w & 3 in [WALL, COVER] or (x > x0 and w >> 5 & 7 != OPEN) or (x >= up0 and x <= up1 and w >> 2 & 7 != OPEN):
+				return false
+		up0 = x0
+		up1 = x1
+	return true
+
+
 ## 선분 a→b가 넘는 창들(유리가 있든 없든)의 경계 [[칸, LEFT나 UP]]. 벽은 따지지 않는다
 static func windows(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2) -> Array:
 	var out := []

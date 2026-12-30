@@ -101,6 +101,7 @@ func _initialize() -> void:
 		_test_ai_cover_043()
 		_test_body_loot_043()
 		_test_squad_044()
+		_test_walk_045()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -1467,7 +1468,8 @@ func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 	return {"id": "scrapper", "squad": -1, "turn": false, "turn_t": 0.0, "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
 		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false,
-		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0}
+		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
+		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": []}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -2865,7 +2867,7 @@ func _test_lift_026() -> void:
 	sim.diff = sim.diff.duplicate()
 	sim.diff.enemy_damage = 0.0
 	Lift.go(sim, l, 0)
-	sim.player.pos = Vector2(23.0, 7.5)
+	sim.player.pos = Vector2(23.0, 8.0)
 	sim.enemies = [_idle_enemy(Vector2(23.0, 11.5), Vector2.UP)]
 	_run(sim, 1.5)
 	Lift.go(sim, l, 2)
@@ -4666,6 +4668,148 @@ func _test_squad_044() -> void:
 			grouped += teams[id].size() if teams[id].size() > 1 else 0
 			check(teams[id].size() <= int(db.maps.factory.squad.size[1]) and teams[id].all(func(c): return c.distance_to(teams[id][0]) <= float(db.maps.factory.squad.radius)), "시드 %d: 무리 %d는 3명까지, 4걸음 안" % [seed, id])
 	check(grouped >= total / 2, "절반 이상이 무리 (%d/%d)" % [grouped, total])
+
+
+## 0.45 자연스러운 움직임: 속도를 서서히 바꾸고, 모서리를 질러가고, 문 앞에서 양보하고, 걸리면 길을 다시 찾고, 서서 두리번거린다
+func _test_walk_045() -> void:
+	var dt := 1.0 / 30.0
+	var L := _room_layout(40, 24)
+	for c in [Vector2i(3, 1), Vector2i(3, 2), Vector2i(3, 3), Vector2i(1, 3), Vector2i(2, 3)]:  # 나는 막힌 구석에 있다
+		_set_cell(L, c.x, c.y, Grid.WALL)
+	var make := func(layout: Dictionary, at: Array):
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), 3, layout)
+		sim.player.pos = Vector2(1.5, 1.5)
+		sim.enemies = at.map(func(p): return _idle_enemy(p, Vector2.RIGHT))
+		return sim
+
+	# 곧게 갈 수 있는지: 벽 끝에서 몸 반폭만큼 떨어져야 하고, 문·창·계단·낮은 엄폐물은 지나지 않는다
+	var g := _room_layout(12, 12)
+	var fits := func(a: Vector2, b: Vector2) -> bool: return Grid.fits(g.walls, g.size, a, b, 0.4) and Grid.fits(g.walls, g.size, b, a, 0.4)
+	check(fits.call(Vector2(2.5, 2.5), Vector2(9.5, 7.5)), "빈 방은 비스듬히 질러감")
+	Grid.put_side(g.walls, g.size, Vector2i(6, 5), Vector2i.LEFT, Grid.WALL)
+	check(not fits.call(Vector2(2.5, 5.5), Vector2(9.5, 5.5)) and not fits.call(Vector2(2.5, 6.3), Vector2(9.5, 6.3)) and fits.call(Vector2(2.5, 6.5), Vector2(9.5, 6.5)), "얇은 벽과 그 끝에 몸이 걸리면 안 됨")
+	for kind in [Grid.DOOR, Grid.STEP, Grid.WINDOW, Grid.SILL]:
+		Grid.put_side(g.walls, g.size, Vector2i(6, 5), Vector2i.LEFT, kind)
+		check(not fits.call(Vector2(2.5, 5.5), Vector2(9.5, 5.5)), "경계 %d는 질러가지 않음" % kind)
+	Grid.put_side(g.walls, g.size, Vector2i(6, 5), Vector2i.LEFT, Grid.OPEN)
+	Grid.put_side(g.walls, g.size, Vector2i(6, 6), Vector2i.UP, Grid.WALL)  # 가는 쪽과 나란한 벽이 몸 한가운데로
+	check(not fits.call(Vector2(2.5, 6.0), Vector2(9.5, 6.0)) and fits.call(Vector2(2.5, 6.0), Vector2(5.4, 6.0)), "나란한 벽의 끝도 막음")
+	Grid.put(g.walls, g.size, Vector2i(4, 8), Grid.COVER)
+	check(not fits.call(Vector2(2.5, 8.5), Vector2(9.5, 8.5)) and not Grid.fits(g.walls, g.size, Vector2(0.2, 5.5), Vector2(5.5, 5.5), 0.4), "낮은 엄폐물과 지도 끝도 막음")
+
+	# 멈칫거리지 않고 곧게 간다: 한 tick에 바뀌는 속도에 한계가 있고, 칸마다 꺾지 않는다
+	var sim = make.call(L, [Vector2(6.5, 6.5)])
+	var e: Dictionary = sim.enemies[0]
+	EnemyAI.path_to(sim, e, Vector2(33.5, 17.5))
+	var top := float(db.enemies.scrapper.move_speed)
+	var was: Vector2 = e.pos
+	var last := Vector2.ZERO
+	var most := 0.0
+	var way := 0.0
+	var peak := 0.0
+	for i in 30 * 30:
+		sim.tick(dt, {})
+		var v: Vector2 = (e.pos - was) / dt
+		way += was.distance_to(e.pos)
+		most = maxf(most, v.distance_to(last))
+		peak = maxf(peak, v.length())
+		was = e.pos
+		last = v
+	check(e.pos.distance_to(Vector2(33.5, 17.5)) < 0.3 and e.vel == Vector2.ZERO and not e.moving, "도착해 멈춤 %s" % e.pos)
+	check(most <= top / float(db.rules.enemy_ai.accel_sec) * dt + 0.01 and absf(peak - top * 0.5) < 0.05, "속도는 서서히 바뀜 (한 tick에 %.2f, 최고 %.2f m/s)" % [most, peak])
+	check(way < Vector2(6.5, 6.5).distance_to(Vector2(33.5, 17.5)) + 0.5, "곧게 질러감 (%.1fm)" % way)
+
+	# 문 앞 양보: 마주 오면 문에 가까운 쪽이 먼저 지나가고, 둘 다 건너간다
+	var hall := L.duplicate(true)
+	for y in range(1, 23):
+		if y != 12:
+			_set_cell(hall, 20, y, Grid.WALL)
+	hall.doors = [{"cell": Vector2i(20, 12), "dir": Vector2i.RIGHT, "key": "", "open": true}]
+	sim = make.call(hall, [Vector2(17.5, 12.5), Vector2(24.5, 12.5)])
+	EnemyAI.path_to(sim, sim.enemies[0], Vector2(27.5, 12.5))
+	EnemyAI.path_to(sim, sim.enemies[1], Vector2(13.5, 12.5))
+	var held := [0, 0]
+	var crossed := []
+	for i in 30 * 14:
+		sim.tick(dt, {})
+		for k in 2:
+			held[k] += int(sim.enemies[k].hold_t > 0.0)
+			if not k in crossed and (sim.enemies[k].pos.x > 21.5 if k == 0 else sim.enemies[k].pos.x < 19.5):
+				crossed.append(k)
+	check(crossed == [0, 1] and held[1] > 3 and held[0] == 0, "문 앞에서 먼 쪽이 기다렸다가 건넘 %s, 기다린 tick %s" % [crossed, held])
+
+	# 빠른 쪽이 느린 동료를 따라잡으면 바싹 붙기 전에 늦춘다
+	sim = make.call(L, [Vector2(8.5, 12.5), Vector2(6.5, 12.5)])
+	sim.enemies[0].id = "heavy_guard"
+	for o in sim.enemies:
+		o.path = [Vector2(30.5, 12.5)]
+	var near := INF
+	for i in 30 * 9:
+		sim.tick(dt, {})
+		near = minf(near, sim.enemies[0].pos.distance_to(sim.enemies[1].pos))
+	check(near > 0.8 and near < 1.0 and sim.enemies[1].pos.x > 15.0, "뒤따르는 쪽이 늦춰 사이를 둠 (가장 가까울 때 %.2fm)" % near)
+
+	# 걸리면 길을 다시 찾고, 그래도 못 가면 그만둔다
+	sim = make.call(L, [Vector2(6.5, 6.5)])
+	e = sim.enemies[0]
+	e.path = [Vector2(1.5, 1.5)]  # 막힌 구석: 갈 수 없는 자리
+	_run(sim, 8.0)
+	check(e.path.is_empty() and not e.moving, "갈 수 없으면 가까운 데서 그만둠 %s" % e.pos)
+	var post := L.duplicate(true)
+	_set_cell(post, 10, 6, Grid.WALL)
+	sim = make.call(post, [Vector2(8.5, 6.5)])
+	e = sim.enemies[0]
+	e.path = [Vector2(13.5, 6.5)]  # 기둥을 뚫고 가려는 길 (문이 닫히는 등 지도가 바뀐 경우)
+	_run(sim, 6.0)
+	check(e.pos.distance_to(Vector2(13.5, 6.5)) < 0.5, "걸리면 돌아가는 길을 다시 찾음 %s" % e.pos)
+
+	# 둘이 같은 자리로 가면 하나는 그 옆에서 멈춘다
+	sim = make.call(L, [Vector2(10.5, 6.5), Vector2(10.5, 12.5)])
+	for o in sim.enemies:
+		EnemyAI.path_to(sim, o, Vector2(16.5, 9.5))
+	_run(sim, 6.0)
+	check(sim.enemies.all(func(o): return o.path.is_empty() and not o.moving and o.pos.distance_to(Vector2(16.5, 9.5)) < 1.2), "같은 자리로 가도 밀치지 않고 나란히 섬")
+
+	# 두리번거리기: 순찰하다 서면 여러 쪽을 천천히 본다. 싸울 때보다 느리다
+	sim = make.call(L, [Vector2(38.4, 12.5)])
+	e = sim.enemies[0]
+	e.gaze_t = 0.0
+	var seen := {}
+	var fast := 0.0
+	var shut := 0
+	for i in 30 * 40:
+		var to: Vector2 = e.facing
+		sim.tick(dt, {})
+		fast = maxf(fast, absf(to.angle_to(e.facing)) / dt)
+		seen[roundi(e.facing.angle() / (PI / 4.0))] = true
+		shut += int(e.gaze != Vector2.ZERO and Grid.ray(sim.layout.walls, sim.layout.size, e.pos, e.gaze, 2.0) < 1.0)
+	check(seen.size() >= 3 and rad_to_deg(fast) < float(db.rules.enemy_ai.turn_deg) * 0.5, "여러 쪽을 천천히 봄 (%d쪽, 초당 최대 %.0f도)" % [seen.size(), rad_to_deg(fast)])
+	check(shut == 0, "벽 쪽은 고르지 않음 (%d)" % shut)
+
+	var house := _room_layout(12, 12)
+	Grid.put_side(house.walls, house.size, Vector2i(6, 5), Vector2i.LEFT, Grid.WINDOW)
+	Grid.put_side(house.walls, house.size, Vector2i(9, 3), Vector2i.UP, Grid.WINDOW)
+	house.doors = [{"cell": Vector2i(4, 8), "dir": Vector2i.DOWN, "key": ""}, {"cell": Vector2i(8, 8), "dir": Vector2i.DOWN, "key": "key_office"}]
+	var spots: Array = make.call(house, [Vector2(3.5, 3.5)]).posts
+	check(spots.size() == 5 and [Vector2(4.5, 8.5), Vector2(6.5, 5.5), Vector2(5.5, 5.5), Vector2(9.5, 3.5), Vector2(9.5, 2.5)].all(func(p): return p in spots), "창의 안팎과 열 수 있는 문 앞이 순찰 자리 %s" % [spots])
+
+	# 순찰 자리: 상자나 문 앞을 돌아가며 들르고, 앞장이 나서면 동료도 따라나선다
+	var yard := L.duplicate(true)
+	yard.crates = range(18).map(func(i): return {"cell": Vector2i(6 + i % 6 * 6, 5 + i / 6 * 6), "table": "crate_common"})
+	sim = make.call(yard, [Vector2(12.5, 9.5), Vector2(13.5, 9.5)])
+	for o in sim.enemies:
+		o.merge({"squad": 1, "wait_t": 0.0}, true)
+	var visits := []
+	var together := 0
+	for i in 30 * 90:
+		sim.tick(dt, {})
+		for p in sim.posts:
+			if sim.enemies[0].path.is_empty() and sim.enemies[0].pos.distance_to(p) < 0.5 and (visits.is_empty() or visits[-1] != p):
+				visits.append(p)
+		together += int(sim.enemies[0].pos.distance_to(sim.enemies[1].pos) < 6.0)
+	var again := range(visits.size() - 1).filter(func(i): return visits[i + 1] == visits[i] or (i > 0 and visits[i + 1] == visits[i - 1])).size()
+	check(visits.size() >= 4 and again == 0, "상자를 돌아가며 들르고 방금 간 곳은 피함 (%d번)" % visits.size())
+	check(together > 30 * 90 * 0.8, "동료도 함께 다님 (%d%%)" % (together / 27))
 
 
 ## 0.43 쓰러진 적의 소지품: 들고 싸우던 총, 남은 탄, 입고 있던 방어구

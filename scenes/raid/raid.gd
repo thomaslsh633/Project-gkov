@@ -42,6 +42,7 @@ const STORY_SEC := 0.7    # 스토리 연출: 카메라가 얼굴 앞까지 다�
 const STORY_FOV := 34.0
 const STORY_AT := Vector3(0, 1.5, 2.1)  # 말하는 사람의 앞(+Z)에서 본 카메라 자리
 const STORY_TURN := deg_to_rad(38.0)    # 비스듬히: 마주 선 내 등에 가리지 않게
+const STEP_TURN := 2.5    # 1m를 옮길 때 걸음 위상이 도는 각도(라디안). 실제로 옮긴 거리에 맞춰 발이 미끄러지지 않는다
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
 const SKY := Color(0.05, 0.05, 0.05)
 const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
@@ -214,11 +215,11 @@ func _process(dt: float) -> void:
 		_film(dt)
 		return
 	_ride = Lift.riding(sim)
-	_place(_player, sim.player, dt, sim.player.aiming or sim.player.trigger)
+	_place(_player, sim.player, sim.player.aiming or sim.player.trigger)
 	for i in _enemies.size():
 		var e: Dictionary = sim.enemies[i]
 		if e.hp > 0.0:
-			_place(_enemies[i], e, dt, e.state == "attack")
+			_place(_enemies[i], e, e.state == "attack")
 		else:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
 			_enemies[i].position = _at(e.pos, 0.2)
@@ -259,7 +260,7 @@ func _process(dt: float) -> void:
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(sim.flat(c.pos)):
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
 	for i in _npcs.size():
-		_place(_npcs[i], sim.npcs[i], dt, false)
+		_place(_npcs[i], sim.npcs[i], false)
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
@@ -432,8 +433,8 @@ func _on_stage(lead: Vector2) -> Vector2:
 ## 스토리 연출을 연다: 레이드를 멈추고 카메라가 말하는 사람의 얼굴 앞으로 다가간다
 func _talk(i: int) -> void:
 	var npc: Dictionary = sim.db.npcs[sim.npcs[i].id]
-	_place(_player, sim.player, 0.0, false)
-	_place(_npcs[i], sim.npcs[i], 0.0, false)
+	_place(_player, sim.player, false)
+	_place(_npcs[i], sim.npcs[i], false)
 	var face: Vector3 = _npcs[i].position + Vector3(0, STORY_AT.y, 0)
 	var eye: Vector3 = _npcs[i].position + STORY_AT.rotated(Vector3.UP, _npcs[i].rotation.y + STORY_TURN)
 	_shot = {"from": _cam.position, "look": _cam.position - _cam.basis.z * _cam.position.distance_to(face), "eye": eye, "face": face, "k": 0.0}
@@ -472,11 +473,12 @@ func _after_transfer(r: Dictionary) -> void:
 	_show_window(r.get("reason", ""))
 
 
-func _place(node: Node3D, actor: Dictionary, dt: float, aim: bool) -> void:
+func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
+	var was := node.position
 	node.position = _at(actor.pos)
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
-	_phase[node] = _phase.get(node, 0.0) + (dt * (15.0 if actor.get("sprinting", false) else 10.0) if actor.moving else 0.0)
-	node.pose(_phase[node], 0.7 if actor.moving else 0.0, 1.0 if aim else 0.0)
+	_phase[node] = _phase.get(node, 0.0) + Vector2(node.position.x - was.x, node.position.z - was.z).length() * STEP_TURN
+	node.pose(_phase[node], 0.7 * (minf(1.0, actor.vel.length() / 1.5) if actor.has("vel") else float(actor.moving)), 1.0 if aim else 0.0)
 	node.rotation.x = 0.6 if actor.get("roll_left", 0.0) > 0.0 else 0.0  # 구르기: 앞으로 숙인 자세
 
 

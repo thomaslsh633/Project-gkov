@@ -50,7 +50,8 @@
                 "notice_sec": [0.15, 0.6], "forget_sec": 2.0, "view_mult": [1.4, 0.8], "turn_deg": 290, "guess_range": 8.0, "guess_deg": 17,
                 "loose_mult": 2.5, "loose_sec": 1.5, "warn_gap": 0.8, "warn_sec": 0.7,
                 "cover_steps": 7, "cover_near": 4.0, "hide_sec": [0.7, 1.4], "peek_sec": 2.2,
-                "turn_sec": 3.0, "relay_sec": 0.6, "flank_sec": 4.0, "flank_near": 5.0, "flank_steps": 45 },
+                "turn_sec": 3.0, "relay_sec": 0.6, "flank_sec": 4.0, "flank_near": 5.0, "flank_steps": 45,
+                "accel_sec": 0.25, "gaze_sec": [0.8, 1.8] },
   "noise": { "walk": 8, "step": 14, "talk": 14, "door": 16, "shot": 45 },
 
   "lift": { "floor_sec": 1.5, "door_sec": 0.6 }
