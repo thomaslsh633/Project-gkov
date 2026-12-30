@@ -38,6 +38,7 @@ const Facilities = preload("res://core/facilities.gd")
 const RangeLayout = preload("res://core/range_layout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
+const Squad = preload("res://core/squad.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
 const Bag = preload("res://core/bag.gd")
@@ -99,6 +100,7 @@ func _initialize() -> void:
 		_test_ai_fair_043()
 		_test_ai_cover_043()
 		_test_body_loot_043()
+		_test_squad_044()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -660,8 +662,8 @@ func test_map_gen() -> void:
 		var apart := true
 		for i in m.enemies.size():
 			for j in range(i + 1, m.enemies.size()):
-				apart = apart and m.enemies[i].cell.distance_to(m.enemies[j].cell) >= float(map.enemy_spacing)
-		check(apart, "시드 %d: 적끼리 떨어져 있음" % seed)
+				apart = apart and (m.enemies[i].squad == m.enemies[j].squad or m.enemies[i].cell.distance_to(m.enemies[j].cell) >= float(map.enemy_spacing))
+		check(apart, "시드 %d: 무리끼리 떨어져 있음" % seed)
 		check(m.enemies.all(func(e): return Vector2i(e.cell.x, e.cell.y % m.rows).distance_to(m.spawn) >= float(map.spawn_safe_radius)), "시드 %d: 적은 출발점에서 멀리" % seed)
 	var a := RandomNumberGenerator.new()
 	var b := RandomNumberGenerator.new()
@@ -1462,7 +1464,7 @@ func _test_combat_014b() -> void:
 
 ## 가만히 서 있는 약탈자 (facing 쪽만 봄)
 func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
-	return {"id": "scrapper", "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
+	return {"id": "scrapper", "squad": -1, "turn": false, "turn_t": 0.0, "pos": pos, "hp": 80.0, "hp_max": 80.0, "bleeding": false, "state": "patrol", "last_known": Vector2.ZERO,
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
 		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false,
 		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0}
@@ -4473,6 +4475,197 @@ func _test_ai_cover_043() -> void:
 	check(sim.enemies[0].act != "hide", "옆으로 돌아 들어가면 숨은 자리를 버림")
 	for id in db.enemies:
 		check(db.enemies[id].behavior != "ranged" or db.enemies[id].callouts.has_all(["cover", "nowhere"]), "%s: 엄폐 외침" % id)
+
+
+## 0.44 무리: 외침으로 전달, 정확히 쏘는 순번, 옆으로 돌기, 밀어내기 (docs/ai-plan.md 6장의 규칙 1, 4, 6, 7)
+func _test_squad_044() -> void:
+	var dt := 1.0 / 30.0
+	var make := func(layout: Dictionary, foes: Array, level := "normal"):  # foes: [종류, 자리, 무리]
+		var sim = RaidSim.new(db, "factory", _raid_loadout(), 3, layout, db.difficulty[level])
+		sim.player.pos = Vector2(10.5, 12.5)
+		sim.player.facing = Vector2.RIGHT
+		sim.enemies = foes.map(func(f):
+			var e := _idle_enemy(f[1], f[1].direction_to(sim.player.pos))
+			e.merge({"id": f[0], "squad": f[2], "mag": 30, "hp": 500.0}, true)
+			return e)
+		return sim
+	var go := func(sim, sec: float, each := Callable()):
+		for i in roundi(sec / dt):
+			sim.player.hp = 200.0
+			sim.tick(dt, {})
+			if each.is_valid():
+				each.call(i * dt)
+
+	# 전달: 벽 너머의 동료는 0.6초 뒤에 내 자리를 듣는다. 다른 무리는 듣지 못한다. 그 전에 쓰러뜨리면 전해지지 않는다
+	var wall := _room_layout(40, 24)
+	for x in range(1, 30):
+		_set_cell(wall, x, 15, Grid.WALL)
+	var foes := [["scrapper", Vector2(17.5, 12.5), 1], ["rifleman", Vector2(17.5, 18.5), 1], ["rifleman", Vector2(14.5, 18.5), 2]]
+	var sim = make.call(wall, foes)
+	var saw := [-1.0, -1.0]
+	go.call(sim, 3.0, func(t: float):
+		if saw[0] < 0.0 and sim.enemies[0].aim_t > 0.0:
+			saw[0] = t
+		if saw[1] < 0.0 and sim.enemies[1].state != "patrol":
+			saw[1] = t
+			check(sim.enemies[1].say == "told" and sim.enemies[1].last_known.distance_to(sim.player.pos) < 0.1, "규칙 7: 전해 들으면 대답하고 그 자리로 감"))
+	check(saw[0] >= 0.0 and absf(saw[1] - saw[0] - float(db.rules.enemy_ai.relay_sec)) < 0.1, "본 지 0.6초 뒤에 전해짐 %s" % [saw])
+	check(sim.enemies[2].state == "patrol", "다른 무리에는 전해지지 않음")
+	sim = make.call(wall, foes)
+	go.call(sim, 3.0, func(_t: float):
+		if sim.enemies[0].aim_t > 0.4:
+			sim.enemies[0].hp = 0.0)
+	check(sim.enemies[0].hp <= 0.0 and sim.enemies[1].state == "patrol", "전하기 전에 쓰러뜨리면 동료는 모름")
+
+	# 규칙 1: 아무도 나를 못 보는 동안 내가 옮겨도 무리의 기억은 그대로다
+	sim = make.call(wall, foes)
+	go.call(sim, 1.5)
+	sim.player.pos = Vector2(5.5, 20.5)  # 벽 너머, 모두의 시야각 밖
+	for e in sim.enemies:
+		e.facing = Vector2.RIGHT
+		e.pos = Vector2(35.5, 3.5 + 1.5 * sim.enemies.find(e))
+	sim.tick(dt, {})
+	var known: Vector2 = sim.squads[1].known
+	var kept := [true]
+	go.call(sim, 0.8, func(_t: float):
+		sim.player.pos += Vector2(0, 0.02)
+		kept[0] = kept[0] and (not sim.squads.has(1) or sim.squads[1].known == known) and sim.enemies.all(func(e): return e.last_known.distance_to(sim.player.pos) > 2.0))
+	check(kept[0], "규칙 1: 안 보이는 동안 옮겨도 모름")
+
+	# 규칙 4: 정확히 쏘는 적은 난이도의 인원까지. 나머지의 총알은 가만히 있는 나를 맞히지 않는다
+	for level in ["easy", "normal", "hard"]:
+		sim = make.call(_room_layout(40, 24), range(5).map(func(i): return ["rifleman", Vector2(21.5, 6.5 + 3 * i), i / 3]), level)
+		var most := [0]
+		var held := {}
+		var wide := [0, 0.0, 99.0]  # 견제한 총알 수, -, 나를 비켜 간 가장 가까운 거리
+		var begun := {}
+		var swift := [0]
+		go.call(sim, 14.0, func(t: float):
+			most[0] = maxi(most[0], sim.enemies.filter(func(e): return e.turn).size())
+			for i in 5:
+				var e: Dictionary = sim.enemies[i]
+				if e.turn and not begun.has(i):
+					begun[i] = t
+					held[i] = true
+				elif not e.turn and begun.has(i):
+					if e.act in ["", "peek"] and e.reload_left <= 0.0 and e.aim_t > 0.0 and t - begun[i] < 1.0:
+						swift[0] += 1
+					begun.erase(i)
+			for ev in sim.events:
+				if ev.type == "shot" and ev.by >= 0 and not sim.enemies[ev.by].turn and sim.enemies[ev.by].reload_left <= 0.0:
+					wide[0] += 1
+					wide[2] = minf(wide[2], Geometry2D.get_closest_point_to_segment(sim.player.pos, ev.from, ev.from + ev.dir * 40.0).distance_to(sim.player.pos)))
+		check(most[0] == int(db.difficulty[level].enemy_shooters), "규칙 4: %s은 %d명까지만 정확히 쏨 (최대 %d명)" % [level, db.difficulty[level].enemy_shooters, most[0]])
+		check(held.size() >= 4, "%s: 순번이 돌아감 (%d명)" % [level, held.size()])
+		check(swift[0] == 0, "규칙 6: %s에서 순번을 1초 안에 뺏지 않음" % level)
+		check(wide[0] > 5 and wide[2] > float(db.rules.player.radius) + 0.3, "%s: 견제 사격 %d발은 %.1fm 비켜 감" % [level, wide[0], wide[2]])
+
+	# 옆으로 돌기: 내가 한곳에 있으면 한 명만, 동료와 나 사이를 가로지르지 않고 옆 60도 이상으로
+	var yard := _room_layout(40, 30)
+	for x in range(14, 19):
+		_set_cell(yard, x, 8, Grid.WALL)
+	foes = [["heavy_guard", Vector2(20.5, 12.5), 1], ["rifleman", Vector2(21.5, 10.5), 1], ["rifleman", Vector2(21.5, 14.5), 1]]
+	sim = make.call(yard, foes)
+	var ring := {"at": -1.0, "who": -1, "near": 99.0, "cross": false, "angle": 0.0, "pair": 0, "say": ""}
+	go.call(sim, 14.0, func(t: float):
+		var ways: Array = range(3).filter(func(i): return sim.enemies[i].act == "flank")
+		ring.pair = maxi(ring.pair, ways.size())
+		if ring.at < 0.0 and not ways.is_empty():
+			ring.merge({"at": t, "who": ways[0], "say": sim.enemies[ways[0]].say}, true)
+		if ring.who >= 0 and ring.angle == 0.0:
+			var e: Dictionary = sim.enemies[ring.who]
+			var to_pin: Vector2 = sim.enemies[0].pos - sim.player.pos
+			var off: Vector2 = e.pos - sim.player.pos
+			ring.near = minf(ring.near, off.length())
+			ring.cross = ring.cross or (absf(off.angle_to(to_pin)) < 0.05 and off.length() < to_pin.length() - 1.0)
+			if e.act != "flank":
+				ring.angle = rad_to_deg(absf(off.angle_to(to_pin))))
+	check(ring.at >= float(db.rules.enemy_ai.flank_sec) and ring.at < 9.0 and ring.say == "flank" and ring.pair == 1, "한곳에 4초 넘게 있으면 한 명이 외치고 돎 %s" % ring)
+	check(ring.angle >= 60.0 and not ring.cross and ring.near >= float(db.rules.enemy_ai.flank_near) - 0.5, "정면을 지나지 않고 옆 60도 이상으로 %s" % ring)
+	var moved := [0, 0]
+	for step in [0.0, 8.0]:  # 늘 보이는 트인 방에서 가만히 있을 때와 2초마다 8m씩 옮길 때
+		sim = make.call(_room_layout(40, 30), foes)
+		go.call(sim, 12.0, func(t: float):
+			sim.player.pos = Vector2(10.5, 9.5 + step * (int(t / 2.0) % 2))
+			moved[int(step > 0.0)] += int(sim.enemies.any(func(e): return e.act == "flank")))
+	check(moved[0] > 0 and moved[1] == 0, "계속 자리를 옮기면 돌지 않음 %s" % [moved])
+	moved = [0, 0]
+	sim = make.call(yard, [foes[1]])
+	go.call(sim, 9.0, func(_t: float): moved[1] += sim.enemies.filter(func(e): return e.act == "flank").size())
+	check(moved[1] == 0, "혼자서는 돌지 않음")
+	# 남쪽이 막힌 마당: 북쪽에 선 적은 북쪽으로 돌지만, 남쪽에 선 적은 나와 동료 사이를 가로질러야 하므로 돌지 않는다
+	var half := _room_layout(40, 32)
+	for x in range(1, 39):
+		_set_cell(half, x, 19, Grid.WALL)
+	var pin := Vector2(23.5, 15.5)
+	sim = make.call(half, [["rifleman", Vector2(18.5, 13.5), 1], ["rifleman", Vector2(18.5, 17.5), 1]])
+	sim.player.pos = Vector2(10.5, 15.5)
+	var way := Squad.way_round(sim, sim.enemies[0], sim.player.pos, pin)
+	check(not way.is_empty() and way.all(func(p): return p.y < 15.5 and p.distance_to(sim.player.pos) >= float(db.rules.enemy_ai.flank_near)), "나에게 붙지 않고 제 쪽으로 돎 %s" % [way.slice(-2)])
+	check(Squad.way_round(sim, sim.enemies[1], sim.player.pos, pin).is_empty(), "나와 동료 사이를 가로질러야 하면 돌지 않음")
+
+	# 놓치면 마지막 자리, 가던 쪽 순서로 찾는다
+	sim = make.call(_room_layout(40, 24), [["scrapper", Vector2(20.5, 12.5), -1]])
+	sim.enemies[0].merge({"state": "search", "last_known": Vector2(20.5, 12.5), "drift": Vector2(0, 0.1), "wait_t": 0.1, "facing": Vector2.RIGHT}, true)
+	sim.player.pos = Vector2(2.5, 2.5)
+	go.call(sim, 0.5)
+	var next: Vector2 = sim.enemies[0].last_known
+	check(sim.enemies[0].state == "search" and next.y > 16.0 and absf(next.x - 20.5) < 2.5, "마지막 자리에 없으면 가던 쪽을 찾음 %s" % next)
+	go.call(sim, 9.0)
+	check(sim.enemies[0].state == "patrol", "거기에도 없으면 순찰로 돌아감")
+
+	# 겹쳐 서지 않고, 순찰은 함께 다닌다
+	var closet := _room_layout(40, 24)  # 나는 막힌 구석에 있다
+	for c in [Vector2i(3, 1), Vector2i(3, 2), Vector2i(3, 3), Vector2i(1, 3), Vector2i(2, 3)]:
+		_set_cell(closet, c.x, c.y, Grid.WALL)
+	sim = make.call(closet, [["scrapper", Vector2(38.5, 12.5), 1], ["scrapper", Vector2(38.5, 12.5), 1], ["rifleman", Vector2(38.5, 12.5), 1]])
+	sim.player.pos = Vector2(2.5, 2.5)
+	for e in sim.enemies:
+		e.facing = Vector2.RIGHT
+	go.call(sim, 1.5)
+	var gap: float = minf(sim.enemies[0].pos.distance_to(sim.enemies[1].pos), minf(sim.enemies[1].pos.distance_to(sim.enemies[2].pos), sim.enemies[0].pos.distance_to(sim.enemies[2].pos)))
+	check(gap > 0.6 and sim.enemies.all(func(e): return e.pos.x < 38.7), "겹치면 벽을 넘지 않고 벌어짐 (%.2fm)" % gap)
+	# 폭 1m 통로의 모퉁이에 선 동료가 걷는 적의 길을 막지 않는다
+	var bend := closet.duplicate(true)
+	for x in range(28, 36):
+		_set_cell(bend, x, 2, Grid.WALL)
+	for y in range(1, 6):
+		_set_cell(bend, 26, y, Grid.WALL)
+	var strait = make.call(bend, [["rifleman", Vector2(27.4, 1.5), 1], ["rifleman", Vector2(31.5, 1.5), 1]])
+	strait.player.pos = Vector2(2.5, 2.5)
+	for e in strait.enemies:
+		e.facing = Vector2.RIGHT
+	strait.enemies[1].path = [Vector2(29.5, 1.5), Vector2(27.5, 1.5), Vector2(27.5, 3.5), Vector2(27.5, 5.5)]
+	go.call(strait, 7.0)
+	check(strait.enemies[1].pos.y > 5.0, "서 있는 동료를 지나감 %s" % strait.enemies[1].pos)
+	for e in sim.enemies:
+		e.wait_t = 0.0
+	var far := []
+	go.call(sim, 60.0, func(t: float):
+		if t > 5.0:
+			far.append(maxf(sim.enemies[1].pos.distance_to(sim.enemies[0].pos), sim.enemies[2].pos.distance_to(sim.enemies[0].pos))))
+	far.sort()
+	check(far[far.size() / 2] < 7.0 and far[-1] < 16.0, "순찰은 함께 다님 (중앙 %.1fm, 최대 %.1fm)" % [far[far.size() / 2], far[-1]])
+
+	for id in db.enemies:
+		var d: Dictionary = db.enemies[id]
+		check(d.behavior == "dummy" or d.callouts.has("told"), "%s: 전해 들은 외침" % id)
+		check(not d.get("flanks", false) or d.callouts.has("flank"), "%s: 옆으로 도는 외침" % id)
+
+	# 배치: 전체 수는 그대로, 절반 이상이 2~3명씩 같은 방이나 마당에 모인다
+	var grouped := 0
+	var total := 0
+	for seed in range(1, 13):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var teams := {}
+		for e in MapGen.generate(db.maps.factory, rng).enemies:
+			teams.get_or_add(e.squad, []).append(e.cell)
+			total += 1
+		for id in teams:
+			grouped += teams[id].size() if teams[id].size() > 1 else 0
+			check(teams[id].size() <= int(db.maps.factory.squad.size[1]) and teams[id].all(func(c): return c.distance_to(teams[id][0]) <= float(db.maps.factory.squad.radius)), "시드 %d: 무리 %d는 3명까지, 4걸음 안" % [seed, id])
+	check(grouped >= total / 2, "절반 이상이 무리 (%d/%d)" % [grouped, total])
 
 
 ## 0.43 쓰러진 적의 소지품: 들고 싸우던 총, 남은 탄, 입고 있던 방어구

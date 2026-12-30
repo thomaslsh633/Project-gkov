@@ -129,23 +129,18 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 		if not crates.any(func(o): return o.cell == c):
 			crates.append({"cell": c, "table": map.crate_tables[rng.randi_range(0, map.crate_tables.size() - 1)]})
 
-	# 적: 넓이에 비례한 수만큼, 출발점에서 멀고 서로 enemy_spacing 이상 떨어진 빈 칸. 건물의 위층마다 한 명까지 먼저 둔다
-	# (몰려 있으면 한 번 교전에 총소리를 듣고 줄줄이 몰려온다)
+	# 적: 넓이에 비례한 수만큼, 출발점에서 먼 빈 칸. 건물의 위층마다 한 명까지 먼저 둔다
 	var enemies := []
 	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1])) * enemy_mult
 	var count := maxi(1, roundi(ground.x * ground.y * density / 1000.0))
-	for i in count * 30:
-		if enemies.size() >= count:
-			break
-		var c := Vector2i(rng.randi_range(1, ground.x - 2), rng.randi_range(1, ground.y - 2))
-		if i < floors.size():
-			var up: Array = floors[i % floors.size()]
-			c = up[rng.randi_range(0, up.size() - 1)]
-		if Grid.is_wall(walls, size, c) or buildings.any(func(b): return (b.kind == "vault" and b.rect.has_point(c)) or in_well(b, Vector2i(c.x, c.y % ground.y))) \
-				or Vector2i(c.x, c.y % ground.y).distance_to(spawn) < float(map.spawn_safe_radius) \
-				or enemies.any(func(o): return o.cell.distance_to(c) < float(map.enemy_spacing)):
-			continue
-		enemies.append({"cell": c, "id": map.enemies[rng.randi_range(0, map.enemies.size() - 1)]})
+	var anywhere := func(i: int) -> Vector2i:
+		if i >= floors.size():
+			return Vector2i(rng.randi_range(1, ground.x - 2), rng.randi_range(1, ground.y - 2))
+		return floors[i][rng.randi_range(0, floors[i].size() - 1)]
+	var bad := func(c: Vector2i) -> bool:
+		return Vector2i(c.x, c.y % ground.y).distance_to(spawn) < float(map.spawn_safe_radius) \
+				or buildings.any(func(b): return (b.kind == "vault" and b.rect.has_point(c)) or in_well(b, Vector2i(c.x, c.y % ground.y)))
+	_post(map, walls, size, count, floors.size(), anywhere, bad, enemies, rng)
 	if not under.is_empty():
 		_stock_under(map, walls, size, under, doorway, crates, enemies, spawn, enemy_mult, rng)
 
@@ -394,16 +389,52 @@ static func _stock_under(map: Dictionary, walls: PackedByteArray, size: Vector2i
 		if not doorway.has(c) and not crates.any(func(k): return k.cell == c):
 			crates.append({"cell": c, "table": map.under.crate_tables[rng.randi_range(0, map.under.crate_tables.size() - 1)]})
 	var areas: Array = under.rooms + under.halls
-	var want := enemies.size() + maxi(1, roundi(rng.randi_range(int(map.under.enemies[0]), int(map.under.enemies[1])) * enemy_mult))
-	for i in want * 30:
-		if enemies.size() >= want:
-			break
+	var inside := func(_i: int) -> Vector2i:
 		var a: Rect2i = areas[rng.randi_range(0, areas.size() - 1)]
-		var c := a.position + Vector2i(rng.randi_range(0, a.size.x - 1), rng.randi_range(0, a.size.y - 1))
-		if Grid.is_wall(walls, size, c + o) or c.distance_to(spawn) < float(map.spawn_safe_radius) or under.stairs.any(func(p): return Rect2i(p, WELL).grow(6).has_point(c)) \
-				or enemies.any(func(e): return e.cell.distance_to(c + o) < float(map.enemy_spacing)):
+		return o + a.position + Vector2i(rng.randi_range(0, a.size.x - 1), rng.randi_range(0, a.size.y - 1))
+	var bad := func(c: Vector2i) -> bool:
+		return (c - o).distance_to(spawn) < float(map.spawn_safe_radius) or under.stairs.any(func(p): return Rect2i(p, WELL).grow(6).has_point(c - o))
+	_post(map, walls, size, maxi(1, roundi(rng.randi_range(int(map.under.enemies[0]), int(map.under.enemies[1])) * enemy_mult)), 0, inside, bad, enemies, rng)
+
+
+## 적 count명을 둔다. squad.share까지는 2~3명씩 한 무리로, 나머지는 혼자. 처음 alone번은 늘 혼자다. 무리끼리는 enemy_spacing 이상 떨어진다
+## (가까우면 한 번 교전에 총소리를 듣고 줄줄이 몰려온다). spot(i): i번째로 시도할 칸, bad(c): 두면 안 되는 칸
+static func _post(map: Dictionary, walls: PackedByteArray, size: Vector2i, count: int, alone: int, spot: Callable, bad: Callable, enemies: Array, rng: RandomNumberGenerator) -> void:
+	var left := count
+	var grouped := 0
+	for i in count * 30:
+		if left <= 0:
+			break
+		var c: Vector2i = spot.call(i)
+		var taken := func(at: Vector2i) -> bool:
+			return bad.call(at) or enemies.any(func(e): return e.cell.distance_to(at) < float(map.enemy_spacing))
+		if Grid.is_wall(walls, size, c) or taken.call(c):
 			continue
-		enemies.append({"cell": c + o, "id": map.enemies[rng.randi_range(0, map.enemies.size() - 1)]})
+		var cells: Array[Vector2i] = [c]
+		if i >= alone and grouped < count * float(map.squad.share):
+			var beside := _beside(walls, size, c, int(map.squad.radius)).filter(func(at): return not taken.call(at))
+			for k in mini(rng.randi_range(int(map.squad.size[0]), int(map.squad.size[1])), left) - 1:
+				if not beside.is_empty():
+					cells.append(beside.pop_at(rng.randi_range(0, beside.size() - 1)))
+			grouped += cells.size() if cells.size() > 1 else 0
+		var id: int = enemies[-1].squad + 1 if not enemies.is_empty() else 0
+		for at in cells:
+			enemies.append({"cell": at, "id": map.enemies[rng.randi_range(0, map.enemies.size() - 1)], "squad": id})
+		left -= cells.size()
+
+
+## c에서 벽이나 문, 계단을 지나지 않고 steps걸음 안에 닿는 칸들 (c는 뺀다)
+static func _beside(walls: PackedByteArray, size: Vector2i, c: Vector2i, steps: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = [c]
+	var from := 0
+	for s in steps:
+		var till := out.size()
+		for i in range(from, till):
+			for dir in SIDES:
+				if Grid.side(walls, size, out[i], dir) == Grid.OPEN and not Grid.is_wall(walls, size, out[i] + dir) and not out[i] + dir in out:
+					out.append(out[i] + dir)
+		from = till
+	return out.slice(1)
 
 
 ## 바깥벽을 두르고 안을 비운다

@@ -1,0 +1,145 @@
+## 적의 무리: 함께 쓰는 기억, 정확히 쏘는 순번, 옆으로 돌기, 겹치지 않게 벌리기. 적 한 명의 움직임은 enemy_ai.gd가 맡는다. sim = RaidSim.
+## 무리는 구성원이 보고 외친 것만 안다: 안 보이는 동안 내가 움직여도 s.known은 그대로다 (docs/ai-plan.md 6장의 규칙)
+extends RefCounted
+
+const Grid = preload("res://core/grid.gd")
+const Cover = preload("res://core/cover.gd")
+const EnemyAI = preload("res://core/enemy_ai.gd")
+
+const STILL := 4.0     # 아는 자리가 이만큼(m) 안에서만 바뀌면 한곳에 있는 것으로 본다
+const BODY := 0.7      # 적끼리 이보다 가까우면 서로 밀어낸다
+const SPREAD := 1.0    # 밀어내는 빠르기 (m/s). 순찰 걸음보다 느려야 서 있는 동료가 길을 막지 않는다
+const SIDE_DEG := 60.0 # 나를 붙잡아 둔 동료와 이만큼 벌어지면 옆이다
+const WAYS := [70.0, -70.0, 100.0, -100.0, 130.0, -130.0]  # 옆으로 돌아갈 자리 후보: 붙잡아 둔 동료에게서 벌어진 각도
+const EXPOSED := 1.0   # 돌아가는 길에서 내 총알이 닿는 칸은 이만큼 더 먼 것으로 친다
+
+
+static func update(sim, dt: float) -> void:
+	_turns(sim, dt)
+	var teams := {}
+	for e in sim.enemies:
+		if e.hp > 0.0 and e.squad >= 0:
+			teams.get_or_add(e.squad, []).append(e)
+	for id in teams:
+		if teams[id].size() > 1:
+			_share(sim, id, teams[id], dt)
+	_spread(sim, dt)
+
+
+## 무리의 앞장: 순찰할 때 나머지가 따라다닌다. 혼자거나 자신이 앞장이면 자신
+static func leader(sim, e: Dictionary) -> Dictionary:
+	for o in sim.enemies:
+		if o.hp > 0.0 and o.squad == e.squad and e.squad >= 0:
+			return o
+	return e
+
+
+## 정확히 쏘는 순번(e.turn)은 난이도의 enemy_shooters명까지. 무리가 달라도 함께 센다. 나머지는 빗나가게 견제만 한다.
+## turn_sec이 지나면 기다리던 적에게 넘기고, 화면에 보이는 적이 먼저 맡는다
+static func _turns(sim, dt: float) -> void:
+	var room := int(sim.diff.enemy_shooters)
+	var waiting := []
+	var holding := []
+	for e in sim.enemies:
+		e.turn_t += dt  # 맡은 시간, 또는 기다린 시간
+		if e.hp <= 0.0 or e.aim_t <= 0.0 or e.aerial or e.reload_left > 0.0 or not e.act in ["", "peek"]:
+			e.turn = false
+			e.turn_t = 0.0
+		elif e.turn:
+			holding.append(e)
+		else:
+			waiting.append(e)
+	waiting.sort_custom(func(a, b): return a.turn_t > b.turn_t if a.seen == b.seen else a.seen)
+	for e in waiting:
+		if holding.size() >= room:
+			var over := holding.find_custom(func(o): return o.turn_t >= float(sim.rules.enemy_ai.turn_sec))
+			if over < 0:
+				return
+			holding[over].turn = false
+			holding[over].turn_t = 0.0
+			holding.remove_at(over)
+		e.turn = true
+		e.turn_t = 0.0
+		holding.append(e)
+
+
+## 나를 relay_sec 동안 보고 있는 구성원이 외쳐서 들리는 동료에게 내 자리를 알린다. 그 전에 쓰러뜨리면 전해지지 않는다
+static func _share(sim, id: int, team: Array, dt: float) -> void:
+	if team.all(func(e): return e.state == "patrol"):
+		sim.squads.erase(id)
+		return
+	var slow := float(sim.diff.enemy_reaction)
+	if sim.squads.has(id):
+		sim.squads[id].still += dt
+	var at := team.find_custom(func(e): return e.aim_t >= float(sim.rules.enemy_ai.relay_sec) * slow and not e.aerial)
+	if at < 0:
+		return
+	var eyes: Dictionary = team[at]
+	var s: Dictionary = sim.squads.get_or_add(id, {"known": eyes.last_known, "base": eyes.last_known, "still": 0.0})
+	s.known = eyes.last_known
+	if s.base.distance_to(s.known) > STILL:
+		s.base = s.known
+		s.still = 0.0
+	for e in team:
+		if e.aim_t <= 0.0 and EnemyAI.hears(sim, e, eyes.pos):
+			EnemyAI.tell(sim, e, s.known, eyes.drift)
+	if s.still >= float(sim.rules.enemy_ai.flank_sec) * slow and sim.thinks > 0 and not team.any(func(e): return e.act == "flank"):
+		_flank(sim, s, team)
+
+
+## 내가 한곳에 오래 있으면 한 명이 옆으로 돈다. 다른 동료가 나를 보고 있을 때만
+static func _flank(sim, s: Dictionary, team: Array) -> void:
+	for e in team:
+		if not sim.db.enemies[e.id].get("flanks", false) or e.state == "patrol" or e.aerial or e.reload_left > 0.0 or sim.floor_of(e.pos) != sim.floor_of(s.known):
+			continue
+		var pin := team.find_custom(func(o): return not is_same(o, e) and o.aim_t > 0.0 and not o.aerial)
+		if pin < 0 or absf((e.pos - s.known).angle_to(team[pin].pos - s.known)) >= deg_to_rad(SIDE_DEG):
+			continue
+		sim.thinks -= 1
+		s.still = 0.0  # 길이 없어도 한동안은 다시 찾지 않는다
+		var way := way_round(sim, e, s.known, team[pin].pos)
+		if not way.is_empty():
+			EnemyAI.flank(sim, e, s.known, way)
+		return
+
+
+## e가 known의 옆이나 뒤로 돌아갈 길. 붙잡아 둔 동료(pin)와 나 사이는 가로지르지 않고 flank_near 안으로 들어오지 않는다. 없으면 []
+static func way_round(sim, e: Dictionary, known: Vector2, pin: Vector2) -> Array:
+	var ai: Dictionary = sim.rules.enemy_ai
+	var out: float = float(sim.db.items[sim.db.enemies[e.id].weapon].weapon.range) * Cover.FIGHT
+	var best := []
+	var best_cost := INF
+	for deg in WAYS:
+		var dir := known.direction_to(pin).rotated(deg_to_rad(deg))
+		var goal: Vector2 = sim.center(Grid.cell_of(known + dir * maxf(0.0, Grid.ray(sim.layout.walls, sim.layout.size, known, dir, out) - 1.0)))
+		if goal.distance_to(known) < float(ai.flank_near) or not Cover.duel(sim, goal, known):
+			continue
+		var way := EnemyAI.route(sim, e.pos, goal)
+		if way.is_empty() or way[-1] != goal or way.size() > int(ai.flank_steps):
+			continue
+		var cost := 0.0
+		var was: Vector2 = e.pos
+		for p in way:
+			if p.distance_to(known) < float(ai.flank_near) or Geometry2D.segment_intersects_segment(was, p, known, pin) != null:
+				cost = INF
+				break
+			cost += 1.0 + (EXPOSED if Cover.hits(sim, known, p) else 0.0)
+			was = p
+		if cost < best_cost:
+			best_cost = cost
+			best = way
+	return best
+
+
+## 겹쳐 선 적끼리 밀어낸다 (벽은 넘지 않는다)
+static func _spread(sim, dt: float) -> void:
+	for i in sim.enemies.size():
+		var a: Dictionary = sim.enemies[i]
+		if a.hp <= 0.0:
+			continue
+		for j in range(i + 1, sim.enemies.size()):
+			var b: Dictionary = sim.enemies[j]
+			if b.hp > 0.0 and a.pos.distance_squared_to(b.pos) < BODY * BODY:
+				var way: Vector2 = a.pos.direction_to(b.pos) if a.pos != b.pos else Vector2.RIGHT
+				sim.step(b, way * SPREAD * dt, EnemyAI.RADIUS)
+				sim.step(a, -way * SPREAD * dt, EnemyAI.RADIUS)

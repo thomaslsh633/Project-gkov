@@ -19,7 +19,7 @@
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) cover(적이 숨을 자리) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론)
+##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
@@ -28,6 +28,7 @@ const Combat = preload("res://core/combat.gd")
 const Loadout = preload("res://core/loadout.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Squad = preload("res://core/squad.gd")
 const Throwables = preload("res://core/throwables.gd")
 const Lift = preload("res://core/lift.gd")
 const Senses = preload("res://core/senses.gd")
@@ -55,10 +56,11 @@ var events: Array = []
 
 var player := {}
 var enemies: Array = []
+var squads := {}         # 나를 찾거나 싸우는 무리의 기억: 무리 번호 -> {known(전해 들은 내 자리), base, still(한곳에 있은 시간)} (Squad)
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
-var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
+var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
 var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격자점 (Senses.corners)
@@ -113,7 +115,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	for e in layout.enemies:
 		var def: Dictionary = db.enemies[e.id]
 		enemies.append({
-			"id": e.id, "pos": center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
+			"id": e.id, "squad": e.get("squad", -1), "turn": false, "turn_t": 0.0, "pos": center(e.cell), "facing": Vector2.RIGHT.rotated(rng.randf() * TAU), "moving": false,
 			"hp": float(def.hp) * float(diff.enemy_hp), "hp_max": float(def.hp) * float(diff.enemy_hp), "seen": false, "state": "patrol", "last_known": Vector2.ZERO, "path": [], "repath_t": 0.0,
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
@@ -144,6 +146,7 @@ func tick(dt: float, input: Dictionary) -> void:
 	Lift.update(self, dt)
 	RaidPlayer.update(self, dt, {} if Drone.piloting(self) else input)  # 드론을 조종하는 동안 몸은 그 자리에 서 있다
 	thinks = 1
+	Squad.update(self, dt)
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
 		if e.hp > 0.0 and e.bleeding:

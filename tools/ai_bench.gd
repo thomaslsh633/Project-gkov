@@ -28,6 +28,8 @@ func _initialize() -> void:
 	var unaware := 0
 	var overlap := 0
 	var alert := 0
+	var silent := []     # 둘 이상과 싸우는 동안 내가 자리를 뜨지 않았는데 아무도 쏘지 않은 시간들
+	var round_ := {"시작": 0, "도착": 0}  # 옆으로 돌기
 	var ticks := []
 	var raids := 0
 	var t0 := Time.get_ticks_msec()
@@ -43,6 +45,8 @@ func _initialize() -> void:
 		var react := 0.0
 		var quiet := QUIET
 		var damage := 0.0
+		var hush := 0.0
+		var hush_at: Vector2 = sim.player.pos
 		for i in 30 * 150:
 			sim.player.hp = float(db.rules.player.hp)
 			sim.player.bleeding = false
@@ -50,7 +54,7 @@ func _initialize() -> void:
 			sim.time_left = 500.0
 			var foe = _target(sim)
 			react = react + DT if foe != null else 0.0
-			var was: Array = sim.enemies.map(func(e): return [e.hp, e.seen])
+			var was: Array = sim.enemies.map(func(e): return [e.hp, e.seen, e.get("act", "")])
 			var before: Array = sim.bullets.duplicate()
 			var t := Time.get_ticks_usec()
 			sim.tick(DT, _input(sim, me, foe if react > 0.35 else null, rng, i))
@@ -65,6 +69,9 @@ func _initialize() -> void:
 						lived.get_or_add(e.id, []).append(i * DT - began[k])
 					began.erase(k)
 					continue
+				if e.get("act") != was[k][2]:
+					round_["시작"] += 1 if e.act == "flank" else 0
+					round_["도착"] += 1 if was[k][2] == "flank" and e.act == "peek" else 0
 				if e.state == "attack" and not began.has(k):
 					began[k] = i * DT
 				elif e.state == "patrol":
@@ -92,6 +99,13 @@ func _initialize() -> void:
 						and Geometry2D.get_closest_point_to_segment(sim.player.pos, b.pos, b.pos + b.dir * b.speed * DT).distance_to(sim.player.pos) <= float(db.rules.player.radius)).size()
 			blind = blind.filter(func(b): return sim.bullets.any(func(o): return is_same(o, b)))
 			at_once[seeing] = at_once.get(seeing, 0) + 1
+			hush += DT
+			if sim.player.pos.distance_to(hush_at) > 4.0 or sim.enemies.filter(func(e): return e.hp > 0.0 and e.state == "attack").size() < 2:
+				hush = 0.0
+				hush_at = sim.player.pos
+			elif sim.events.any(func(ev): return ev.type == "shot" and ev.by >= 0):
+				silent.append(hush)
+				hush = 0.0
 			quiet = 0.0 if seeing > 0 else quiet + DT
 			if quiet > QUIET and damage > 0.0:
 				hurt.append(damage)
@@ -110,6 +124,7 @@ func _initialize() -> void:
 	print("  나를 본 뒤 버틴 시간: 모두 %s초 (%d명) %s | 나를 알아보기 전에 죽음 %d%%" % [_mid(all), all.size(), lived.keys().map(func(id): return "%s %s" % [id, _mid(lived[id])]), 100 * unaware / maxi(1, unaware + all.size())])
 	print("  교전당 피해: 중앙 %s, 큰 10%%의 경계 %s (%d번) | 둘 이상이 동시에 봄 %d%%" % [_mid(hurt), _mid(hurt, 0.9), hurt.size(), 100 * pair / maxi(1, busy)])
 	print("  적마다 첫 발 %s | 나는 못 맞히는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, unfair, 100.0 * overlap / maxi(1, alert)])
+	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
 	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])
 	quit()
 

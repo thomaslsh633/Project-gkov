@@ -1,6 +1,6 @@
 ## 적 AI: 순찰 -> (소리를 듣거나 맞으면) 수색 -> (알아보면) 공격. 적 한 명의 상태 사전(e)만 바꾸고, 쏠지 여부만 돌려준다.
 ## 지도·길찾기·난수·플레이어 위치는 RaidSim(sim)에서 읽기만 한다. 총알을 만들고 맞히는 건 gunplay.gd가 한다.
-## 공정함: 적은 보거나 듣거나 맞은 것만 안다. 보이지 않을 때는 sim.player.pos가 아니라 e.last_known을 쓴다 (docs/ai-plan.md 6장의 규칙)
+## 공정함: 적은 보거나 듣거나 맞거나 동료에게 전해 들은 것만 안다. 보이지 않을 때는 sim.player.pos가 아니라 e.last_known을 쓴다 (docs/ai-plan.md 6장의 규칙)
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -9,6 +9,7 @@ const Interact = preload("res://core/interact.gd")
 const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
 const Cover = preload("res://core/cover.gd")
+const Squad = preload("res://core/squad.gd")
 
 ## 밸런스 수치(알아채는 거리, 수색·순찰 시간, 다가서는 거리 등)는 rules.json의 enemy_ai에 있다. 여기는 동작 방식에 딸린 값만 둔다
 const BEHAVIORS := ["rush", "ranged", "dummy"]  # 바짝 붙는다 / 거리를 두고 쏜다 / 사격장 표적
@@ -20,6 +21,8 @@ const AIMED := 0.12      # 겨눈 방향이 이 각도(라디안) 안에 들어�
 const DASH := 1.25       # 숨으러 달릴 때와
 const SIDESTEP := 0.7    # 나와서 쏠 때의 빠르기 배율
 const DASH_SEC := 4.0    # 이 안에 숨을 자리에 못 닿으면 그만둔다
+const AHEAD := 6.0       # 마지막 자리에 없으면 내가 가던 쪽으로 이만큼(m) 더 찾아 본다
+const BESIDE := 3        # 순찰할 때 앞장선 동료에게서 이 칸 안을 따라다닌다
 const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면 이만큼은 트인 곳에서 싸운다
 
 
@@ -73,8 +76,11 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 			if e.path.is_empty():
 				e.wait_t -= dt
 				if e.wait_t <= 0.0:
+					var head := Squad.leader(sim, e)
+					var lead: bool = is_same(head, e) or sim.floor_of(head.pos) != sim.floor_of(e.pos)
+					var wide := 8 if lead else BESIDE
 					for k in 8:  # 걸을 수 있는 칸이 나올 때까지 몇 번 고른다. 순찰은 있던 층 안에서만
-						var goal: Vector2 = e.pos + Vector2(sim.rng.randi_range(-8, 8), sim.rng.randi_range(-8, 8))
+						var goal: Vector2 = (e.pos if lead else head.pos) + Vector2(sim.rng.randi_range(-wide, wide), sim.rng.randi_range(-wide, wide))
 						if sim.floor_of(goal) == sim.floor_of(e.pos) and path_to(sim, e, goal):
 							break
 					e.wait_t = sim.rng.randf_range(float(ai.patrol_wait[0]), float(ai.patrol_wait[1]))
@@ -83,7 +89,9 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 		"search":
 			if e.path.is_empty():
 				e.wait_t -= dt
-				if e.wait_t <= 0.0:
+				if e.wait_t <= 0.0 and e.drift != Vector2.ZERO:  # 없으면 가던 쪽을 한 번 더
+					_investigate(sim, e, _guess(sim, e.last_known, e.last_known + e.drift.normalized() * AHEAD))
+				elif e.wait_t <= 0.0:
 					e.state = "patrol"
 			else:
 				follow(sim, e, speed, dt)
@@ -103,7 +111,7 @@ static func update(sim, e: Dictionary, dt: float) -> bool:
 				return _from_cover(sim, e, w, speed, me, dt)
 			if not seen:
 				_say(sim, e, "lost")
-				_investigate(sim, e, e.last_known)
+				_investigate(sim, e, e.last_known, e.drift)
 				return false
 			_turn(sim, e, to, dt)
 			var keep := float(ai.rush_keep) if def.behavior == "rush" and not aerial else float(w.range) * float(ai.ranged_keep_mult)
@@ -140,12 +148,19 @@ static func _noticing(sim, e: Dictionary, me: bool, dt: float) -> bool:
 	return false
 
 
-## 숨을 자리로 달려가(go) 숨었다가(hide, 재장전은 여기서) 한 걸음 나와 쏘고(peek) 다시 숨는다. 쏘아야 하면 true.
+## 숨을 자리로 달려가(go) 숨었다가(hide, 재장전은 여기서) 한 걸음 나와 쏘고(peek) 다시 숨는다. 옆으로 돌 때(flank)는 다 가서 peek부터. 쏘아야 하면 true.
 ## e.act를 비우면 다음 tick부터 트인 곳에서 싸운다. e.act_t: 그 동작에 남은 시간 (비어 있을 때는 다시 숨을 자리를 찾기까지)
 static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: bool, dt: float) -> bool:
 	var ai: Dictionary = sim.rules.enemy_ai
 	var to: Vector2 = e.last_known - e.pos
 	match e.act:
+		"flank":
+			follow(sim, e, speed * DASH, dt)
+			if e.path.is_empty() or e.act_t <= 0.0:
+				e.act = "peek"
+				e.act_t = float(ai.peek_sec)
+				e.spot = [e.pos, e.pos]
+				e.path = []
 		"go":
 			follow(sim, e, speed * DASH, dt)
 			if e.path.is_empty() or e.act_t <= 0.0:
@@ -185,7 +200,7 @@ static func _dash(sim, e: Dictionary) -> void:
 
 
 ## 겨누기를 마쳤으면 한 발 (탄창과 쿨다운을 줄이고 true). 나도 맞힐 수 있는 자리에서만 쏘고, 오래 볼수록 정확해진다.
-## 내가 못 본 적의 첫 발은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다
+## 내가 못 본 적의 첫 발과 순번(Squad)이 아닌 적의 견제 사격은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다
 static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2) -> bool:
 	if e.reload_left > 0.0 or e.fire_cd > 0.0 or to.length() > float(w.range) or absf(e.facing.angle_to(to)) > AIMED \
 			or e.aim_t < float(sim.rules.enemy_reaction_sec) * float(sim.diff.enemy_reaction) \
@@ -195,7 +210,7 @@ static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2) -> bool:
 	e.fire_cd = Combat.fire_interval(w)
 	if not e.aerial:
 		e.loose = lerpf(float(ai.loose_mult), 1.0, minf(e.aim_t / float(ai.loose_sec), 1.0))
-		if not e.warned and not e.seen:
+		if not e.turn or not (e.warned or e.seen):
 			e.loose = 0.0
 			var side: float = e.drift.dot(to.orthogonal())
 			e.off = e.facing.angle_to(to) + atan2(float(sim.rules.player.radius) + float(ai.warn_gap), to.length()) * (signf(side) if absf(side) > 0.001 else [-1.0, 1.0][sim.rng.randi() % 2])
@@ -272,14 +287,39 @@ static func _guess(sim, at: Vector2, from: Vector2) -> Vector2:
 	return at + dir * maxf(0.0, Grid.ray(sim.layout.walls, sim.layout.size, at, dir, minf(to.length(), float(ai.guess_range))) - RADIUS)
 
 
-static func _investigate(sim, e: Dictionary, at: Vector2) -> void:
+## heading: 내가 가던 쪽 (알면)
+static func _investigate(sim, e: Dictionary, at: Vector2, heading := Vector2.ZERO, cry := "hear") -> void:
 	if e.state == "patrol":
-		_say(sim, e, "hear")
+		_say(sim, e, cry)
 	e.state = "search"
 	e.act = ""
 	e.last_known = at
+	e.drift = heading
 	e.wait_t = float(sim.rules.enemy_ai.search_sec)
 	path_to(sim, e, Interact.before_lift(sim, at))
+
+
+## 동료가 외쳐 내 자리(at)와 가던 쪽을 알려 줬다. 싸우는 중이면 겨눌 곳만 고치고, 아니면 그리로 간다
+static func tell(sim, e: Dictionary, at: Vector2, heading: Vector2) -> void:
+	var moved: bool = e.last_known.distance_to(at) > Squad.STILL
+	if e.act == "flank":  # 돌아가는 길은 처음 들은 자리에 맞춘 것이다
+		if e.last_known.distance_to(at) > Squad.STILL * 2.0:
+			_investigate(sim, e, at, heading)
+	elif e.state == "attack":
+		e.last_known = at
+	elif e.state == "patrol" or (moved and e.repath_t <= 0.0):
+		_investigate(sim, e, at, heading, "told")
+
+
+## 무리에서 뽑혀 way를 따라 known의 옆으로 돈다
+static func flank(sim, e: Dictionary, known: Vector2, way: Array) -> void:
+	e.state = "attack"
+	e.act = "flank"
+	e.act_t = way.size() / float(sim.db.enemies[e.id].move_speed) * 2.0  # 길이 막히면 그만둔다
+	e.path = way
+	e.spot = [way[-1], way[-1]]
+	e.last_known = known
+	_say(sim, e, "flank")
 
 
 ## 외침: 문구는 enemies.json의 callouts[kind]에서 화면이 고른다
@@ -299,12 +339,16 @@ static func _shout(sim, e: Dictionary, kind: String) -> void:
 static func path_to(sim, e: Dictionary, goal: Vector2) -> bool:
 	e.repath_t = REPATH_SEC
 	e.path = []
-	var to := Grid.cell_of(goal)
-	if Grid.is_wall(sim.layout.walls, sim.layout.size, to):
+	if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)):
 		return false
-	for id in sim.astar.get_id_path(sim.point_id(Grid.cell_of(e.pos)), sim.point_id(to), true).slice(1):
-		e.path.append(sim.center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
+	e.path = route(sim, e.pos, goal)
 	return true
+
+
+## 걸을 수 있는 칸 to까지 지나갈 칸들의 한가운데 (닿을 수 없으면 가장 가까운 데까지)
+static func route(sim, from: Vector2, to: Vector2) -> Array:
+	return Array(sim.astar.get_id_path(sim.point_id(Grid.cell_of(from)), sim.point_id(Grid.cell_of(to)), true).slice(1)) \
+			.map(func(id): return sim.center(Vector2i(id % sim.layout.size.x, id / sim.layout.size.x)))
 
 
 ## e.path를 따라 걷는다. look: 가는 쪽을 볼지 (아니면 보는 방향은 부른 쪽이 정한다)
@@ -343,5 +387,9 @@ static func follow(sim, e: Dictionary, speed: float, dt: float, look := true) ->
 ## 소리: 듣는 범위(와 소리 크기 loud) 안의 적이 소리 난 곳을 찾으러 온다. 땅은 소리를 막는다. 총소리는 loud = INF
 static func hear(sim, at: Vector2, loud := INF) -> void:
 	for e in sim.enemies:
-		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and not sim.apart(e.pos, at) and sim.flat(e.pos).distance_to(sim.flat(at)) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0))):
+		if e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and hears(sim, e, at, loud):
 			_investigate(sim, e, at)
+
+
+static func hears(sim, e: Dictionary, at: Vector2, loud := INF) -> bool:
+	return not sim.apart(e.pos, at) and sim.flat(e.pos).distance_to(sim.flat(at)) <= minf(loud, float(sim.db.enemies[e.id].hearing_range) * float(sim.diff.enemy_hearing) * float(sim.cond.get("enemy_hearing", 1.0)))

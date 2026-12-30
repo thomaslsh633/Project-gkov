@@ -45,15 +45,16 @@ const SHAPE := {
 	"enemies": {"*": {
 		"id": "text", "name": "text", "hp": "num>0", "xp?": "num>=0", "move_speed": "num>=0", "behavior": "text",
 		"weapon": "text", "armor?": "text", "helmet?": "text", "vision_range": "num>=0", "vision_deg": "num>=0", "hearing_range": "num>=0",
-		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"], "cover?": ["text"], "nowhere?": ["text"]},
+		"callouts?": {"spot?": ["text"], "reload?": ["text"], "lost?": ["text"], "hear?": ["text"], "cover?": ["text"], "nowhere?": ["text"], "told?": ["text"], "flank?": ["text"]},
 		"turn_deg?": "num>0",  # 몸을 돌리는 빠르기(초당 도). 없으면 rules.enemy_ai의 값
+		"flanks?": "flag",  # 무리에서 옆으로 도는 역할을 맡는지
 		"skin": "text", "drop_table": "text", "gear_dur?": "range", "spare_ammo?": "range",  # 쓰러지면 남기는 총·방어구의 내구도 비율과 예비 탄
 	}},
 	"npcs": {"*": {"id": "text", "name": "text", "skin": "text", "lines": ["text"]}},  # 레이드에서 말을 거는 사람
 	"maps": {"*": {
 		"id": "text", "name": "text", "danger": "int>0", "time_limit_sec": "num>0", "extract_hold_sec": "num>0",
 		"crate_search_sec": "num>0", "body_search_sec": "num>0", "spawn_safe_radius": "num>0", "enemy_spacing": "num>0",
-		"size": ["int>0", 2], "enemies": ["text"], "enemy_per_1000_cells": "range", "crate_tables": ["text"], "crate_count": "range",
+		"size": ["int>0", 2], "enemies": ["text"], "enemy_per_1000_cells": "range", "squad": {"share": "num>=0", "size": "range", "radius": "int>0"}, "crate_tables": ["text"], "crate_count": "range",
 		"buildings": "range", "two_story": "range", "large": {"count": "range", "floors": "int>0", "length": "range"},
 		"fences": "range", "cover": "range", "grass": "range",
 		"under?": {"stairs": "range", "crates": "range", "enemies": "range", "crate_tables": ["text"]},  # 지하 시설
@@ -65,7 +66,7 @@ const SHAPE := {
 	"difficulty": {"*": {
 		"id": "text", "name": "text",
 		"enemy_count": "num>0", "enemy_hp": "num>0", "enemy_damage": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0",
-		"enemy_reaction": "num>0", "enemy_spread": "num>0", "enemy_bullet_speed": "num>0",
+		"enemy_reaction": "num>0", "enemy_spread": "num>0", "enemy_bullet_speed": "num>0", "enemy_shooters": "int>0",  # 한꺼번에 정확히 쏘는 적의 수
 		"limits?": {  # 직접 설정에서 고를 수 있는 범위
 			"enemy_count?": "range>0", "enemy_hp?": "range>0", "enemy_damage?": "range>0", "enemy_vision?": "range>0", "enemy_hearing?": "range>0",
 			"enemy_reaction?": "range>0", "enemy_spread?": "range>0", "enemy_bullet_speed?": "range>0"},
@@ -114,7 +115,8 @@ const SHAPE := {
 			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0",
 			"notice_sec": "range", "forget_sec": "num>0", "view_mult": ["num>0", 2], "turn_deg": "num>0", "guess_range": "num>0", "guess_deg": "num>=0",  # 알아보는 시간·시야각 배율은 [코앞, 시야 끝]
 			"loose_mult": "num>0", "loose_sec": "num>0", "warn_gap": "num>0", "warn_sec": "num>=0",  # 첫 탄퍼짐, 못 본 적의 첫 발이 비켜 가는 거리와 그 뒤 쉬는 시간
-			"cover_steps": "int>0", "cover_near": "num>=0", "hide_sec": "range", "peek_sec": "num>0"},
+			"cover_steps": "int>0", "cover_near": "num>=0", "hide_sec": "range", "peek_sec": "num>0",
+			"turn_sec": "num>0", "relay_sec": "num>=0", "flank_sec": "num>0", "flank_near": "num>=0", "flank_steps": "int>0"},  # 쏘는 순번, 동료에게 전해지기까지, 옆으로 돌기까지
 		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
 		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
 	},
