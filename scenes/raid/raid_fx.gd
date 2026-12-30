@@ -389,7 +389,11 @@ func draw_bullets(bullets: Array, can_see: Callable, flak := []) -> void:
 		lines.append({"from": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - b.left, false), "mine": false})
 	for b in bullets:
 		var mine: bool = b.by == -1
-		if mine or can_see.call(b.pos):
+		if not (mine or can_see.call(b)):
+			continue
+		if b.lofty:  # 자리는 평면, 높이는 땅에서 잰 것
+			lines.append({"from": Vector3(b.pos.x, b.alt, b.pos.y), "dir": Vector3(b.dir.x, b.slope, b.dir.y).normalized(), "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
+		else:
 			lines.append({"at": b.pos, "dir": b.dir, "alt": b.alt, "slope": b.slope, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
 	var mm := _tracers.multimesh
 	mm.visible_instance_count = mini(lines.size(), MAX_BULLETS)

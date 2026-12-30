@@ -7,8 +7,8 @@ const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const SaveCodec = preload("res://core/save_codec.gd")
 const Inventory = preload("res://core/inventory.gd")
-const Grid = preload("res://core/grid.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
+const Cover = preload("res://core/cover.gd")
 
 const DT := 1.0 / 30.0
 const SCREEN := [20, 15, 13, 14, 20, 20, 26, 19, 16, 18, 26, 21]  # 지도의 0°, 30°, …에서 조준할 때 화면에 보이는 거리(m). shortcut: 16:9 화면에서 잰 값, 카메라를 바꾸면 다시 잰다
@@ -36,6 +36,7 @@ func _initialize() -> void:
 	var silent := []     # 둘 이상과 싸우는 동안 내가 자리를 뜨지 않았는데 아무도 쏘지 않은 시간들
 	var round_ := {"시작": 0, "도착": 0}  # 옆으로 돌기
 	var acts := {"견제": 0, "달아남": 0, "수류탄": 0, "동료가 맞음": 0}
+	var floors := {"내가 쓰러뜨림": 0, "위에서 쏨": 0, "아래에서 쏨": 0, "맞음": 0.0}  # 층이 다른 싸움
 	var blast := 0.0     # 수류탄에 맞은 피해 (봇은 피하지 않으므로 교전당 피해에서 뺀다)
 	var ticks := []
 	var raids := 0
@@ -73,7 +74,9 @@ func _initialize() -> void:
 			for k in sim.enemies.size():
 				var e: Dictionary = sim.enemies[k]
 				if e.hp <= 0.0 and was[k][0] > 0.0:
-					var band: String = ["10m 안", "10~18m", "18m 밖"][int(e.pos.distance_to(sim.player.pos) > 10.0) + int(e.pos.distance_to(sim.player.pos) > 18.0)]
+					var gap: float = sim.toward(sim.player.pos, e.pos).length()
+					var band: String = ["10m 안", "10~18m", "18m 밖"][int(gap > 10.0) + int(gap > 18.0)]
+					floors["내가 쓰러뜨림"] += int(sim.floor_of(e.pos) != sim.floor_of(sim.player.pos))
 					died.get_or_add(band, [0, 0])[0] += 1
 					died[band][1] += int(not fired.has(k))
 				if e.hp <= 0.0:
@@ -106,8 +109,11 @@ func _initialize() -> void:
 			for ev in sim.events:
 				if ev.type == "shot" and ev.by >= 0:
 					if sim.enemies[ev.by].get("act") != "pin":
-						fired_at.append(sim.enemies[ev.by].pos.distance_to(sim.player.pos))
-					if sim.enemies[ev.by].get("act") != "pin" and not _hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
+						fired_at.append(sim.toward(sim.enemies[ev.by].pos, sim.player.pos).length())
+						var over: int = sim.floor_of(sim.enemies[ev.by].pos) - sim.floor_of(sim.player.pos)
+						floors["위에서 쏨"] += int(over > 0)
+						floors["아래에서 쏨"] += int(over < 0)
+					if sim.enemies[ev.by].get("act") != "pin" and not Cover.hits(sim, sim.player.pos, sim.enemies[ev.by].pos):
 						shielded += 1
 					if not fired.has(ev.by):
 						fired[ev.by] = true
@@ -119,6 +125,8 @@ func _initialize() -> void:
 					blast += ev.damage
 				elif ev.type == "player_hit":
 					damage += ev.damage
+					if before.any(func(b): return b.lofty and b.slope != 0.0 and b.by >= 0 and b.dir.is_equal_approx(ev.dir)):
+						floors["맞음"] += ev.damage
 				elif ev.type == "enemy_hit" and near.call(ev.at):
 					acts["동료가 맞음"] += 1
 			if sim.events.any(func(ev): return ev.type == "player_hit"):  # 맞혀서 사라진 총알 가운데 못 본 적의 첫 발이 있는지
@@ -157,6 +165,7 @@ func _initialize() -> void:
 	print("  적마다 첫 발 %s | 내 총알은 반블록에 걸리는 자리에서 쏨 %d | 겹침 %.1f%%" % [first, shielded, 100.0 * overlap / maxi(1, alert)])
 	print("  둘 이상과 싸울 때 총소리가 끊긴 시간: 큰 1%%의 경계 %s초, 최대 %s초 | 옆으로 돌기 %s" % [_mid(silent, 0.99), _mid(silent, 1.0), round_])
 	print("  %s, 수류탄 피해 %d" % [acts, blast])
+	print("  층이 다른 싸움 %s (모두 쓰러뜨림 %d, 모두 맞음 %d)" % [floors, died.values().reduce(func(n, v): return n + v[0], 0), hurt.reduce(func(n, v): return n + v, 0.0)])
 	print("  한 tick: 보통 %s, 99%% %s, 최대 %s ms" % [_mid(ticks), _mid(ticks, 0.99), _mid(ticks, 1.0)])
 	quit()
 
@@ -171,28 +180,26 @@ func _raid(seed: int, gun: String):
 	return RaidSim.new(db, "factory", {"equipment": eq, "backpack": pack, "pouch": []}, seed)
 
 
-func _hits(sim, a: Vector2, b: Vector2) -> bool:
-	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
-
-
 func _shown(sim, e: Dictionary) -> bool:
-	var to: Vector2 = e.pos - sim.player.pos
+	var to: Vector2 = sim.toward(sim.player.pos, e.pos)
 	return to.length() < SCREEN[posmod(roundi(rad_to_deg(to.angle()) / 30.0), 12)]
 
 
 func _target(sim):
 	var best = null
+	var best_d := reach
 	for e in sim.enemies:
-		var d: float = e.pos.distance_to(sim.player.pos)
-		if e.hp > 0.0 and e.seen and d < reach and _shown(sim, e) and _hits(sim, sim.player.pos, e.pos) and (best == null or d < best.pos.distance_to(sim.player.pos)):
+		var d: float = sim.toward(sim.player.pos, e.pos).length()
+		if e.hp > 0.0 and e.seen and d < best_d and _shown(sim, e) and Cover.hits(sim, sim.player.pos, e.pos):
 			best = e
+			best_d = d
 	return best
 
 
 ## 보이는 적이 있으면 옆걸음 치며 쏘고, 없으면 상자를 찾아 걷는다
 func _input(sim, me: Dictionary, foe, rng: RandomNumberGenerator, i: int) -> Dictionary:
 	if foe != null:
-		var aim: Vector2 = sim.player.pos.direction_to(foe.pos).rotated(rng.randfn(0.0, 0.045))
+		var aim: Vector2 = sim.toward(sim.player.pos, foe.pos).normalized().rotated(rng.randfn(0.0, 0.045))
 		return {"aim": aim, "fire": i % 3 != 0, "move": aim.orthogonal() * (0.6 if (i / 40) % 2 else -0.6)}
 	me.pos = sim.player.pos
 	while not me.path.is_empty() and sim.flat(me.path[0]).distance_to(sim.flat(me.pos)) < 0.12:

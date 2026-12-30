@@ -112,7 +112,7 @@ const SHAPE := {
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"interact_range": "num>0", "extract_radius": "num>0",
 		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",
-		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0", "cover_block": "num>=0",
+		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0", "cover_block": "num>=0", "cover_block_above": "num>=0",  # 낮은 엄폐물에 막히는 총알의 비율. 위층에서 내려 쏘면 뒤의 값
 		"enemy_reaction_sec": "num>=0", "enemy_spread_mult": "num>=0",
 		"enemy_ai": {"near_sense": "num>=0", "search_sec": "num>=0", "patrol_speed_mult": "num>=0", "patrol_wait": "range",
 			"rush_keep": "num>=0", "ranged_keep_mult": "num>0", "door_sec": "num>=0",
@@ -123,7 +123,7 @@ const SHAPE := {
 			"accel_sec": "num>0", "gaze_sec": "range",
 			"push_keep": "num>0", "push_mult": "num>0", "pin_sec": "num>=0", "pin_gap": "num>=0", "frag_range": "range>0", "frag_warn_sec": "num>=0",
 			"near_miss": "num>=0",  # 내 총알이 이 안에 박히면 바로 알아챈다
-			"alert_sight": "num>0", "frag_react_sec": "num>=0", "frag_damage_mult": "num>0"},  # 교전 중 시야 거리의 배율, 내 수류탄을 보고 뛰기까지, 적이 던진 수류탄의 피해 배율
+			"alert_sight": "num>0", "window_shooters": "int>=0", "frag_react_sec": "num>=0", "frag_damage_mult": "num>0"},  # 교전 중 시야 거리의 배율, 한 건물의 위층 창에서 나를 쏘는 적의 수, 내 수류탄을 보고 뛰기까지, 적이 던진 수류탄의 피해 배율
 		"noise": {"walk": "num>0", "step": "num>0", "talk": "num>0", "door": "num>0", "shot": "num>0"},  # 적이 내는 소리가 들리는 거리
 		"lift": {"floor_sec": "num>0", "door_sec": "num>0"},
 	},

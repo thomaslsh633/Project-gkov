@@ -211,6 +211,8 @@ static func _move(sim, d: Dictionary, delta: Vector2, reach: float, enter: bool)
 		step[axis] = to[axis] - d.pos[axis]
 		var at := Grid.move_box(walls, size, d.pos, step, r).clamp(Vector2.ONE * r, Vector2(size) - Vector2.ONE * r)
 		var b := _house(sim, at, 0, _skin(sim))
+		if sim.lifts.any(func(l): return Rect2(l.rect).has_point(at)) and d.alt < over_roof(b.floors):
+			continue  # 엘리베이터에는 들어가지 않는다
 		if b.is_empty() or (enter and b.floors > level) or d.alt >= over_roof(b.floors):
 			d.pos = at
 	var over := Vector2i(Grid.cell_of(d.pos).x - Grid.cell_of(was).x, 0)
@@ -396,10 +398,9 @@ static func open_sky(sim) -> void:
 					for x in range(b.rect.position.x, b.rect.end.x + 1):
 						var v: int = sim.layout.walls[(y + f * sim.rows) * size.x + x]
 						walls[y * size.x + x] |= _aired(v if b.rect.has_point(Vector2i(x, y)) else v & ~3)  # 남쪽과 동쪽 바깥 칸은 벽이 선 경계만
-		for l in sim.lifts:
-			for door in l.doors.slice(f * 2, f * 2 + 2):
-				Grid.put_side(walls, size, door.cell - Vector2i(0, f * sim.rows), door.dir, Grid.DOOR)
 		sim.sky.append({"walls": walls, "corners": Senses.corners(walls, size, sim.rows)[0]})
+	sim.sky[0].fences = Grid.runs(sim.sky[0].walls, size, Rect2i(Vector2i.ZERO, size), Grid.WALL) \
+			.filter(func(r): return not houses.any(func(b): return Rect2(b.rect).grow(Grid.HALF * 2.0).has_point(r.get_center())))  # 야외의 담 (Senses.shadows)
 
 
 ## 칸 한 바이트에서 깨진 창을 튼다

@@ -43,6 +43,7 @@
   "worn_spread_max": 1.0,
   "blast_edge_mult": 0.3,
   "cover_block": 0.6,
+  "cover_block_above": 0.3,
 
   "enemy_reaction_sec": 0.5,
   "enemy_spread_mult": 2.0,
@@ -53,7 +54,7 @@
                 "cover_steps": 7, "cover_near": 4.0, "hide_sec": [0.7, 1.4], "peek_sec": 2.2,
                 "turn_sec": 3.0, "relay_sec": 0.6, "flank_sec": 4.0, "flank_near": 5.0, "flank_steps": 45,
                 "accel_sec": 0.25, "gaze_sec": [0.8, 1.8],
-                "push_keep": 5.0, "push_mult": 0.5, "pin_sec": 3.0, "pin_gap": 0.25, "frag_range": [6.0, 14.0], "frag_warn_sec": 1.0, "near_miss": 2.0, "alert_sight": 1.6, "frag_react_sec": 0.4, "frag_damage_mult": 0.55 },
+                "push_keep": 5.0, "push_mult": 0.5, "pin_sec": 3.0, "pin_gap": 0.25, "frag_range": [6.0, 14.0], "frag_warn_sec": 1.0, "near_miss": 2.0, "alert_sight": 1.6, "window_shooters": 1, "frag_react_sec": 0.4, "frag_damage_mult": 0.55 },
   "noise": { "walk": 8, "step": 14, "talk": 14, "door": 16, "shot": 45 },
 
   "lift": { "floor_sec": 1.5, "door_sec": 0.6 }

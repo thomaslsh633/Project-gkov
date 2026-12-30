@@ -107,8 +107,7 @@ static func set_door(sim, d: Dictionary, open: bool) -> void:
 	d.open = open
 	var kind := Grid.OPEN if open else Grid.DOOR
 	Grid.put_side(sim.layout.walls, sim.layout.size, d.cell, d.dir, kind)
-	if not d.has("slide"):  # 드론은 엘리베이터에 들어가지 않는다
-		_put_sky(sim, d.cell, d.dir, kind)
+	_put_sky(sim, d.cell, d.dir, kind)
 
 
 ## 드론의 지도(core/drone.gd)에서 같은 경계를 바꾼다

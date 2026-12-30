@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Heights = preload("res://core/heights.gd")
 
 const SIDES := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const TOWARD := 2.5    # 지금보다 이만큼(m) 넘게 나에게 다가가야 닿는 자리는 뺀다: 숨으려고 총구 앞으로 뛰어들지 않게
@@ -11,7 +12,7 @@ const FAR_COST := 0.4  # 좋은 거리에서 1m 벗어난 것은 이만큼 더 �
 
 ## a에서 쏜 총알이 막히지 않고 b에 닿는지: 낮은 엄폐물은 총알을 얼마쯤만 막지만(rules.cover_block) 여기서는 막는 것으로 친다. 쏘는 사람 바로 앞의 것은 넘긴다
 static func hits(sim, a: Vector2, b: Vector2) -> bool:
-	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, Grid.OVER_COVER)
+	return Heights.clear(sim, a, b, Grid.OVER_COVER)
 
 
 ## a에서 난 폭발이 b에 닿는지 (낮은 엄폐물도 막는다)
@@ -41,8 +42,9 @@ static func find(sim, e: Dictionary, w: Dictionary) -> Array:
 		if steps[c] >= best_cost:  # 가까운 칸부터 보므로 더 좋은 자리는 없다
 			break
 		var at: Vector2 = sim.center(c)
-		var cost: float = steps[c] + absf(at.distance_to(threat) - float(w.range) * FIGHT) * FAR_COST
-		if cost < best_cost and at.distance_to(threat) > float(ai.cover_near) and not c in taken and not hits(sim, threat, at):
+		var far: float = sim.toward(at, threat).length()
+		var cost: float = steps[c] + absf(far - float(w.range) * FIGHT) * FAR_COST
+		if cost < best_cost and far > float(ai.cover_near) and not c in taken and not hits(sim, threat, at):
 			for dir in SIDES:
 				var out := Grid.walk(sim.layout.walls, sim.layout.size, sim.rows, c, dir)
 				if out != c and hits(sim, threat, sim.center(out)):  # 내가 낮은 엄폐물 뒤에 있어도 나와서 쏜다. 나도 막힘없이 맞힐 수 있는 자리만
@@ -52,7 +54,7 @@ static func find(sim, e: Dictionary, w: Dictionary) -> Array:
 		if steps[c] < int(ai.cover_steps):
 			for dir in SIDES:
 				var n := Grid.walk(sim.layout.walls, sim.layout.size, sim.rows, c, dir, true)
-				if not steps.has(n) and sim.floor_of(sim.center(n)) == sim.floor_of(e.pos) and sim.center(n).distance_to(threat) > e.pos.distance_to(threat) - TOWARD:
+				if not steps.has(n) and sim.floor_of(sim.center(n)) == sim.floor_of(e.pos) and sim.toward(sim.center(n), threat).length() > sim.toward(e.pos, threat).length() - TOWARD:
 					steps[n] = steps[c] + 1
 					queue.append(n)
 	return best

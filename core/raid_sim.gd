@@ -35,6 +35,7 @@ const Throwables = preload("res://core/throwables.gd")
 const Lift = preload("res://core/lift.gd")
 const Senses = preload("res://core/senses.gd")
 const Gunplay = preload("res://core/gunplay.gd")
+const Heights = preload("res://core/heights.gd")
 const Interact = preload("res://core/interact.gd")
 const Bag = preload("res://core/bag.gd")
 const Supplies = preload("res://core/supplies.gd")
@@ -75,8 +76,9 @@ var drone := {}          # 떠 있는 드론 (Drone). 비어 있으면 장비 �
 var sky: Array = []      # 층 높이마다의 하늘 지도: 드론이 날고 보고, 위층의 내가 창밖을 본다 (Drone.open_sky)
 var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가운데 값이 높이), speed, left, w, map} (Gunplay.shoot_drone)
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
-var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이)}
-var top_story := 0       # 겨눌 수 있는 가장 높은 층 (enemies의 perch). 0이면 높이 조준이 없다. shortcut: 받침에 선 표적뿐이다, 건물 위층은 docs/height-plan.md의 1단계
+var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적), from(쏜 자리), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이),
+                         #  cover_from, lofty(높이로 나는 총알: pos는 평면 위치, alt는 땅에서 잰 높이)} (Gunplay.shoot)
+var top_story := 0       # 겨눌 수 있는 가장 높은 층 (건물의 맨 위층, 사격장 표적의 perch). 0이면 높이 조준이 없다
 var lens := Vector3.ZERO # 카메라의 자리 (화면이 채운다. 비어 있으면 높은 곳의 적도 제자리로 보고 방향을 잰다)
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
 var defs := {}           # 무기 칸 -> 부착물을 반영한 아이템 정의 (Bag.fit_gun)
@@ -128,7 +130,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"aerial": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "perch": e.get("perch", 0),  # perch: 딛고 선 받침의 층 (0 = 바닥)
+			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "window": false, "perch": e.get("perch", 0),  # window: 창가를 맡아 층이 다른 나를 쏜다 (Squad), perch: 딛고 선 받침의 층 (0 = 바닥)
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
@@ -150,8 +152,10 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			if layout.walls[i] >> look[0] & 7 == Grid.WINDOW:
 				var c := Vector2i(i % layout.size.x, i / layout.size.x)
 				posts.append_array([c, c + look[1]].filter(func(p): return astar.has_point(point_id(p))).map(center))
-	if loadout.equipment.get(Drone.SLOT) != null or layout.get("buildings", []).any(func(b): return b.floors > 1):
-		Drone.open_sky(self)  # 드론을 띄우거나 위층에 올라서는 순간 끊기지 않게 로딩 중에
+	for b in layout.get("buildings", []):
+		top_story = maxi(top_story, b.floors - 1)
+	if loadout.equipment.get(Drone.SLOT) != null or top_story > 0:
+		Drone.open_sky(self)  # 드론을 띄우거나 층 사이로 쏘는 순간 끊기지 않게 로딩 중에
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -182,7 +186,7 @@ func tick(dt: float, input: Dictionary) -> void:
 			if e.aerial:
 				Gunplay.shoot_drone(self, i, ew, spread * float(db.items[drone.stack.id].drone.spread_mult), float(diff.enemy_bullet_speed))
 			else:
-				Gunplay.shoot(self, e.pos, e.facing.rotated(e.off), ew, spread * e.loose, i, float(diff.enemy_bullet_speed))
+				Gunplay.shoot(self, e.pos, e.facing.rotated(e.off), ew, spread * e.loose, i, float(diff.enemy_bullet_speed), Heights.slope(self, e.pos, e.last_known))
 			Senses.noise(self, e, "shot")
 			EnemyAI.hear_shot(self, e.pos, INF, e.pos, false)  # 다른 적은 쏜 적이 있는 곳으로 온다. 내 자리는 모른다
 	Gunplay.update(self, dt)
@@ -233,7 +237,7 @@ func hud() -> Dictionary:
 		"interact_label": Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
-		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": top_story,
+		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": top_story if floor_of(player.pos) >= 0 else 0,
 		"bleeding": player.bleeding,
 		"status": _status(),
 		"heal": Supplies.quick_state(self, Supplies.pick_heal(self)),
@@ -296,6 +300,11 @@ func apart(a: Vector2, b: Vector2) -> bool:
 ## 층을 뺀 평면 위치. 층을 넘는 거리(소리, 탈출 지점)는 이것으로 잰다
 func flat(p: Vector2) -> Vector2:
 	return Vector2(p.x, fposmod(p.y, rows))
+
+
+## a에서 b로 가는 평면 방향과 거리. 층이 달라도 된다
+func toward(a: Vector2, b: Vector2) -> Vector2:
+	return flat(b) - flat(a)
 
 
 ## 몸을 delta만큼 움직인다. 층계참 한가운데(Grid.STEP)를 넘었으면 위아래층의 같은 자리로 옮기고 true

@@ -10,10 +10,10 @@ const Senses = preload("res://core/senses.gd")
 const Interact = preload("res://core/interact.gd")
 const Drone = preload("res://core/drone.gd")
 const MapGen = preload("res://core/map_gen.gd")
+const Heights = preload("res://core/heights.gd")
 
 const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
-const GUN_HEIGHT := 1.2  # 바닥에서 총구까지
-const BODY_HEIGHT := 1.9  # 발에서 머리 꼭대기까지: 높이가 있는 총알이 이 안을 지나야 맞는다
+const LEVEL := 0.002   # 총의 기울기가 이보다 작으면 수평이다 (20m 앞에서 4cm)
 
 
 ## 지금 쏘면 맞는 곳. 무기가 없으면 빈 사전.
@@ -29,10 +29,11 @@ static func aim(sim) -> Dictionary:
 		var arc := float(gun.arc_deg)
 		return {"pos": sim.player.pos + dir * rng_m, "enemy": auto_target(sim, rng_m, dir), "aiming": sim.player.aiming, "spread_deg": arc,
 			"fan": _fan(sim, dir, arc, func(_d): return rng_m)}
-	var t := trace(sim, sim.player.pos, dir, rng_m, -1, INF, GUN_HEIGHT, sim.player.slope)
+	var m := muzzle(sim, sim.player.pos, sim.player.slope)
+	var t := trace(sim, m, dir, rng_m, -1)
 	var spread := float(gun.spread_deg) * spread_mult(sim)
 	var far: float = t.dist if t.hit >= 0 else rng_m  # 적에게 닿으면 거기서 끝난다
-	var fan := _fan(sim, dir, spread, func(d): return Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, d, far))
+	var fan := _fan(sim, dir, spread, func(d): return _ray(sim, m, d, far))
 	return {"pos": sim.player.pos + dir * t.dist, "enemy": maxi(t.hit, -1),
 		"aiming": sim.player.aiming, "look": handling(sim, "look_ahead", 0.0), "laser": gun.get("laser", false),
 		"spread_deg": spread, "fan": fan}
@@ -63,44 +64,56 @@ static func assist(sim, dt: float, on: bool) -> void:
 	var far := reach(loaded(sim, p.slot))
 	var target := auto_target(sim, far, dir) if on else -1
 	var goal := 0.0
-	p.aim_story = maxi(p.story_pick, 0)
+	var mine: int = maxi(sim.floor_of(p.pos), 0)
+	p.aim_story = p.story_pick if p.story_pick >= 0 else mine
 	if target >= 0:
-		var to: Vector2 = sim.enemies[target].pos - p.pos
+		var to: Vector2 = sim.toward(p.pos, sim.enemies[target].pos)
 		goal = dir.angle_to(to)
 		far = to.length()
-		p.aim_story = sim.enemies[target].perch
+		p.aim_story = _story_of(sim, sim.enemies[target])
+	elif p.aim_story != mine:
+		far = Heights.toward_story(sim, p.pos, dir, p.aim_story, far)
 	var k := 1.0 - exp(-dt * float(sim.ctl.assist_rate))
 	p.assist = lerpf(p.assist, goal, k)
-	p.slope = lerpf(p.slope, p.aim_story * Grid.STORY / maxf(far, 0.5), k)
+	p.slope = lerpf(p.slope, (p.aim_story - mine) * Grid.STORY / maxf(far, 0.5), k)
+	if p.aim_story == mine and absf(p.slope) < LEVEL:
+		p.slope = 0.0
 	p.facing = dir.rotated(p.assist)
 
 
 ## 겨눈 방향 dir에서 자동 조준 폭(기본 rules.controls.assist_deg, 자동 사격통제 장치를 달면 그 값) 안에 보이는 가장 가까운 적.
-## 층을 직접 골랐으면 그 층의 적만. 한 층 높이에 닿지 않는 무기(칼)는 높은 곳을 겨누지 않는다
+## 층을 직접 골랐으면 그 층의 적만. 다른 층의 적은 지금 보일 때만(e.seen) 겨누고, 한 층 높이에 닿지 않는 무기(칼)는 겨누지 않는다
 static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 	var best := -1
 	var half := deg_to_rad(maxf(float(sim.ctl.assist_deg), handling(sim, "assist_deg", 0.0)))
 	var best_d := max_range
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
-		if e.hp <= 0.0 or (e.perch != sim.player.story_pick if sim.player.story_pick >= 0 else e.perch > 0 and max_range < Grid.STORY):
+		if e.hp <= 0.0 or (sim.player.story_pick >= 0 and _story_of(sim, e) != sim.player.story_pick):
 			continue
-		var d: float = e.pos.distance_to(sim.player.pos)
-		if d < best_d and absf(dir.angle_to(_on_screen(sim, e) - sim.player.pos)) <= half \
-				and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, e.pos) and not Senses.smoke_between(sim, sim.player.pos, e.pos):
+		var level: bool = e.perch == 0 and not Heights.split(sim, sim.player.pos, e.pos)
+		var d: float = sim.toward(sim.player.pos, e.pos).length()
+		if d < best_d and absf(dir.angle_to(_on_screen(sim, e) - sim.flat(sim.player.pos))) <= half \
+				and (Heights.sight(sim, sim.player.pos, e.pos) if level else e.seen and max_range >= Grid.STORY):
 			best = i
 			best_d = d
 	return best
 
 
-## 적이 화면에서 있는 것처럼 보이는 자리. 높은 곳의 적은 카메라(sim.lens)에서 먼 쪽으로 밀려 보이고, 스틱은 화면을 보고 미니 방향은 이것으로 잰다
+## 적이 몇 층 높이에 있는지 (0 = 1층)
+static func _story_of(sim, e: Dictionary) -> int:
+	return maxi(sim.floor_of(e.pos), 0) + e.perch
+
+
+## 적이 화면에서 있는 것처럼 보이는 평면 자리. 나보다 높은 적은 카메라(sim.lens)에서 먼 쪽으로, 낮은 적은 가까운 쪽으로 밀려 보이고, 스틱은 화면을 보고 미니 방향은 이것으로 잰다
 static func _on_screen(sim, e: Dictionary) -> Vector2:
-	var up: float = e.perch * Grid.STORY
-	var over: float = sim.lens.y - GUN_HEIGHT
-	if up == 0.0 or over <= up:
-		return e.pos
+	var at: Vector2 = sim.flat(e.pos)
+	var up: float = _story_of(sim, e) * Grid.STORY - Heights.feet(sim, sim.player.pos)
+	var over: float = sim.lens.y - Heights.feet(sim, sim.player.pos) - Heights.CHEST
+	if up == 0.0 or over <= maxf(up, 0.0):
+		return at
 	var eye := Vector2(sim.lens.x, sim.lens.z)
-	return eye + (e.pos - eye) * over / (over - up)
+	return eye + (at - eye) * over / (over - up)
 
 
 ## 탄퍼짐 배율: 움직이면 넓고, 멈춰서 겨누고 있으면 점점 좁아지며, 쏜 직후에는 잠깐 더 벌어진다
@@ -139,15 +152,21 @@ static func reach(ws: Dictionary) -> float:
 	return float(ws.range) + (EnemyAI.RADIUS if melee(ws) else 0.0)
 
 
-## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, 그 외 = 적 인덱스
-## slope: 1m 나아갈 때 오르는 높이. shortcut: 빠르기와 사거리는 수평 거리로 잰다(8m 앞 2층이면 4% 차이), 위층 사격을 지도에 넣을 때 빗변으로 바꾼다
-## 저마다 cover_block의 확률로 낮게 날아 낮은 엄폐물에 막히고, 나머지는 넘어간다 (나와 적에게 똑같이)
+## at에서 기울기 slope로 겨눈 총구 {pos, alt, slope, lofty} (sim.bullets와 같은 뜻). 층을 넘거나 위층에서 쏘면 높이로 난다
+static func muzzle(sim, at: Vector2, slope: float) -> Dictionary:
+	var lofty: bool = not sim.sky.is_empty() and (slope != 0.0 or sim.floor_of(at) > 0)
+	return {"pos": sim.flat(at) if lofty else at, "alt": Heights.CHEST + (Heights.feet(sim, at) if lofty else 0.0), "slope": slope, "lofty": lofty}
+
+
+## 총알을 하나 날린다. spread: 탄퍼짐 배율, shooter: -1 = 플레이어, 그 외 = 적 인덱스, slope: 1m 나아갈 때 오르는 높이
+## 저마다 cover_block의 확률로 낮게 날아 낮은 엄폐물(올려 쏘면 창턱)에 막히고, 나머지는 넘어간다. 내려 쏘면 덜 막힌다(cover_block_above). 나와 적에게 똑같이
 static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: float, shooter: int, speed_mult := 1.0, slope := 0.0) -> void:
 	var dir := facing
+	var low := float(sim.rules.cover_block_above if slope < 0.0 else sim.rules.cover_block)
 	for i in int(w.get("pellets", 1)):  # 산탄총은 한 번에 여러 알
 		dir = facing.rotated(deg_to_rad(float(w.spread_deg) * spread) * sim.rng.randf_range(-0.5, 0.5))
-		sim.bullets.append({"pos": from, "dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter, "alt": GUN_HEIGHT, "slope": slope,
-			"cover_from": Grid.OVER_COVER if sim.rng.randf() < float(sim.rules.cover_block) else INF})
+		sim.bullets.append(muzzle(sim, from, slope).merged({"dir": dir, "speed": float(w.bullet_speed) * speed_mult, "left": float(w.range), "w": w, "by": shooter, "from": from,
+			"cover_from": Grid.OVER_COVER if sim.rng.randf() < low else INF}))
 	sim.events.append({"type": "shot", "from": from, "dir": dir if int(w.get("pellets", 1)) == 1 else facing, "by": shooter})
 
 
@@ -155,7 +174,7 @@ static func shoot(sim, from: Vector2, facing: Vector2, w: Dictionary, spread: fl
 static func shoot_drone(sim, shooter: int, w: Dictionary, spread: float, speed_mult: float) -> void:
 	var e: Dictionary = sim.enemies[shooter]
 	var at: Vector2 = sim.flat(e.pos)
-	var from := Vector3(at.x, MapGen.height(sim.layout, sim.floor_of(e.pos), at) + GUN_HEIGHT, at.y)
+	var from := Vector3(at.x, MapGen.height(sim.layout, sim.floor_of(e.pos), at) + Heights.CHEST, at.y)
 	var dir := from.direction_to(Vector3(sim.drone.pos.x, sim.drone.alt, sim.drone.pos.y))
 	var up := Vector3(-e.facing.y, 0, e.facing.x).cross(dir).normalized()  # 탄퍼짐은 겨눈 선의 양옆으로
 	for i in int(w.get("pellets", 1)):
@@ -193,23 +212,25 @@ static func update_flak(sim, dt: float) -> void:
 static func update(sim, dt: float) -> void:
 	var flying := []
 	for b in sim.bullets:
-		var step := minf(float(b.speed) * dt, float(b.left))
-		var t := trace(sim, b.pos, b.dir, step, b.by, b.cover_from - (float(b.w.range) - float(b.left)), b.alt, b.slope)
-		var flown: float = float(b.w.range) - float(b.left) + t.dist
+		var run := 1.0 / sqrt(1.0 + b.slope * b.slope)  # 빠르기와 사거리는 빗변으로, 지도 위의 거리는 평면으로 잰다
+		var step := minf(float(b.speed) * dt, float(b.left)) * run
+		var t := trace(sim, b, b.dir, step, b.by, b.cover_from - (float(b.w.range) - float(b.left)) * run)
+		var flown: float = float(b.w.range) - float(b.left) + t.dist / run
 		if t.hit == -1:
 			hit_player(sim, b.w, b.dir, flown)
 		elif t.hit >= 0:
-			hit_enemy(sim, t.hit, b.w, b.pos - b.dir * (flown - t.dist), flown)
+			hit_enemy(sim, t.hit, b.w, b.from, flown)
 		var stop: Vector2 = b.pos + b.dir * t.dist
-		var through := Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
+		if b.lofty:
+			Heights.break_glass(sim, b.pos, b.alt, b.dir, b.slope, t.dist + 0.02, b.by == -1)
+		else:
+			Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
-			# 위층 창밖은 보여 주지 않는다(결정): 허공이라 총알은 창에서 사라진다
-			if t.hit != -2 or not through or sim.floor_of(b.pos) == 0:
-				_impact(sim, b, stop, "wall" if t.hit == -2 else "body")
+			_impact(sim, b, stop, "body" if t.hit != -2 else "ground" if b.alt + b.slope * t.dist < 0.05 else "wall")
 			continue
 		b.pos += b.dir * step
 		b.alt += b.slope * step
-		b.left -= step
+		b.left -= step / run
 		if b.left > 0.01:
 			flying.append(b)
 		else:  # 사거리 끝: 바닥에 떨어진다
@@ -219,11 +240,15 @@ static func update(sim, dt: float) -> void:
 
 ## 총알이 멈춘 자리. by·speed·flown(날아온 거리)은 화면이 남은 궤적을 마저 그리는 데 쓴다
 static func _impact(sim, b: Dictionary, at: Vector2, surface: String) -> void:
+	var gone: float = b.pos.distance_to(at)
+	var alt: float = b.alt + b.slope * gone
+	if b.lofty:
+		at = Heights.on_map(sim, at, alt)
+		alt -= Heights.feet(sim, at)
 	if b.by == -1 and surface != "body":  # 소음기를 달아도 곁에 박히면 알아챈다
-		EnemyAI.hear_shot(sim, at, float(sim.rules.enemy_ai.near_miss), at - b.dir * (float(b.w.range) - float(b.left) + b.pos.distance_to(at)))
-	sim.events.append({"type": "impact", "at": at, "dir": b.dir, "surface": surface, "by": b.by, "speed": b.speed,
-		"alt": b.alt + b.slope * b.pos.distance_to(at), "slope": b.slope,
-		"flown": float(b.w.range) - float(b.left) + b.pos.distance_to(at)})
+		EnemyAI.hear_shot(sim, at, float(sim.rules.enemy_ai.near_miss), b.from)
+	sim.events.append({"type": "impact", "at": at, "dir": b.dir, "surface": surface, "by": b.by, "speed": b.speed, "alt": alt, "slope": b.slope,
+		"flown": float(b.w.range) - float(b.left) + gone})
 
 
 ## 근접 공격: 바라보는 쪽 부채꼴(arc_deg) 안, 사거리 안의 보이는 적 모두에게 맞는다. 소리는 작다.
@@ -239,27 +264,49 @@ static func swing(sim, ws: Dictionary) -> void:
 	EnemyAI.hear(sim, sim.player.pos, float(sim.rules.player.step_noise_range))
 
 
-## 광선이 처음 닿는 곳까지의 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적
+## 광선이 처음 닿는 곳까지의 평면 거리와 맞은 대상. hit: -2 없음(벽·사거리 끝), -1 플레이어, 0+ 적. m: 총구나 날아가는 총알 (muzzle)
 ## cover_from: 여기서부터 낮은 엄폐물에 막힌다 (Grid.ray. 날아온 총알은 이미 날아온 거리를 뺀다)
-## alt·slope: from에서의 높이와 1m마다 오르는 높이 (내 총알만 높이를 따진다)
-static func trace(sim, from: Vector2, dir: Vector2, max_range: float, shooter: int, cover_from := INF, alt := GUN_HEIGHT, slope := 0.0) -> Dictionary:
-	var end := Grid.ray(sim.layout.walls, sim.layout.size, from, dir, max_range, cover_from)
+static func trace(sim, m: Dictionary, dir: Vector2, max_range: float, shooter: int, cover_from := INF) -> Dictionary:
+	var end := _ray(sim, m, dir, max_range, cover_from)
 	var hit := -2
 	if shooter == -1:
 		for i in sim.enemies.size():
-			if sim.enemies[i].hp <= 0.0:
-				continue
-			var t := Grid.ray_circle(from, dir, sim.enemies[i].pos, EnemyAI.RADIUS)
-			var up: float = alt + slope * t - sim.enemies[i].perch * Grid.STORY  # 그 적의 발에서 잰 높이
-			if t >= 0.0 and t < end and up >= 0.0 and up <= BODY_HEIGHT:
-				end = t
-				hit = i
+			if sim.enemies[i].hp > 0.0:
+				var t := _meets(sim, m, dir, sim.enemies[i].pos, EnemyAI.RADIUS, sim.enemies[i].perch * Grid.STORY)
+				if t >= 0.0 and t < end:
+					end = t
+					hit = i
 	elif sim.player.roll_left <= 0.0:  # 구르는 중에는 맞지 않는다
-		var t := Grid.ray_circle(from, dir, sim.player.pos, float(sim.rules.player.radius))
+		var t := _meets(sim, m, dir, sim.player.pos, float(sim.rules.player.radius), 0.0)
 		if t >= 0.0 and t < end:
 			end = t
 			hit = -1
 	return {"dist": end, "hit": hit}
+
+
+## 벽까지의 평면 거리
+static func _ray(sim, m: Dictionary, dir: Vector2, far: float, cover_from := INF) -> float:
+	return Heights.ray(sim, m.pos, m.alt, dir, m.slope, far, cover_from) if m.lofty else Grid.ray(sim.layout.walls, sim.layout.size, m.pos, dir, far, cover_from)
+
+
+## 광선이 at에 선 반지름 r의 몸에 닿는 평면 거리. 안 닿거나 머리 위나 발밑으로 지나가면 -1. up: 딛고 선 받침의 높이
+static func _meets(sim, m: Dictionary, dir: Vector2, at: Vector2, r: float, up: float) -> float:
+	if m.lofty:
+		if sim.floor_of(at) < 0:
+			return -1.0
+		up += Heights.feet(sim, at)
+		at = sim.flat(at)
+	var t := Grid.ray_circle(m.pos, dir, at, r)
+	var high: float = m.alt + m.slope * t - up
+	return t if high >= 0.0 and high <= Heights.BODY else -1.0
+
+
+## 레이저가 닿은 자리 (지도 좌표)
+static func laser_spot(sim) -> Vector2:
+	var m := muzzle(sim, sim.player.pos, sim.player.slope)
+	var gone: float = trace(sim, m, sim.player.facing, reach(loaded(sim, sim.player.slot)), -1).dist
+	var at: Vector2 = m.pos + sim.player.facing * gone
+	return Heights.on_map(sim, at, m.alt + m.slope * gone) if m.lofty else at
 
 
 ## 머리에 맞았는지. 총알만 머리 판정이 있고 근접·폭발은 몸통이다

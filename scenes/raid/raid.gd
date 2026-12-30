@@ -90,16 +90,21 @@ var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, l
 ## 방금 전까지의 부채들을 옅게 겹쳐 더한 평균이라, 시야가 바뀐 곳은 BLEND_SEC에 걸쳐 부드럽게 밝아지고 어두워진다
 class FogFan extends Node2D:
 	const BLEND_SEC := 0.12
-	var _fans := []  # [지난 시간, 점들(맨 앞이 가운데), 창턱 너머로 다시 보이는 띠의 점들(안쪽·바깥쪽 번갈아)]
+	var _fans := []  # [지난 시간, 점들(맨 앞이 가운데), 창턱 너머로 다시 보이는 띠의 점들(안쪽·바깥쪽 번갈아), 담 뒤의 그림자들]
+	var _shade := Node2D.new()  # 그림자는 부채 위에서 뺀다
 	var _order := PackedInt32Array()
 	var _strip := PackedInt32Array()
 
 	func _init() -> void:
 		material = CanvasItemMaterial.new()
 		material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		_shade.material = CanvasItemMaterial.new()
+		_shade.material.blend_mode = CanvasItemMaterial.BLEND_MODE_SUB
+		_shade.draw.connect(_draw_shade)
+		add_child(_shade)
 
-	## dark: 창턱에 가린 띠 (Senses.below_sill)
-	func push(dt: float, center: Vector2, pts: PackedVector2Array, dark := []) -> void:
+	## dark: 창턱에 가린 띠 (Senses.below_sill), shade: 담 뒤의 그림자 (Senses.shadows)
+	func push(dt: float, center: Vector2, pts: PackedVector2Array, dark := [], shade := []) -> void:
 		for f in _fans:
 			f[0] += dt
 		_fans = _fans.filter(func(f): return f[0] < BLEND_SEC)
@@ -112,10 +117,11 @@ class FogFan extends Node2D:
 				beyond.append_array([dark[1][i % pts.size()], pts[i % pts.size()]])
 			for i in range(_strip.size() / 6, pts.size()):
 				_strip.append_array([2 * i, 2 * i + 1, 2 * i + 3, 2 * i, 2 * i + 3, 2 * i + 2])
-		_fans.append([0.0, fan, beyond])
+		_fans.append([0.0, fan, beyond, shade])
 		for i in range(_order.size() / 3 + 1, fan.size() - 1):
 			_order.append_array([0, i, i + 1])
 		queue_redraw()
+		_shade.queue_redraw()
 
 	func _draw() -> void:
 		var one := PackedColorArray([Color(Color.WHITE / _fans.size(), 1.0)])
@@ -123,6 +129,14 @@ class FogFan extends Node2D:
 			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _order.slice(0, (f[1].size() - 2) * 3), f[1], one)
 			if not f[2].is_empty():
 				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _strip.slice(0, (f[2].size() / 2 - 1) * 6), f[2], one)
+
+	func _draw_shade() -> void:
+		var one := PackedColorArray([Color(Color.WHITE / _fans.size(), 1.0)])
+		for f in _fans:
+			for p in f[3]:
+				var order := Geometry2D.triangulate_polygon(p)
+				if not order.is_empty():
+					RenderingServer.canvas_item_add_triangle_array(_shade.get_canvas_item(), order, p, one)
 
 
 ## settings: 전역 설정 사전 (GameState.SETTINGS_DEFAULT). 빠진 키는 기본값
@@ -273,7 +287,8 @@ func _process(dt: float) -> void:
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
-	_blocks.update(dt, here, story, eye.far, show, _ride)
+	var upper: Array = sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > maxi(story, 0)).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
+	_blocks.update(dt, here, story, eye.far, show, _ride, upper)
 	_update_fog(dt, story, eye)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
@@ -297,7 +312,8 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_aim({
 			"origin": _screen(sim.player.pos), "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
-			"foot": _cam.unproject_position(_at(aim.pos)), "story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story > 0 or (sim.top_story > 0 and sim.player.story_pick == 0) else "",
+			"foot": _cam.unproject_position(Vector3(aim.pos.x, 0.0, sim.flat(aim.pos).y)),
+			"story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story != maxi(sim.floor_of(sim.player.pos), 0) or (sim.top_story > 0 and sim.player.story_pick >= 0) else "",
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
 	var held: String = hud.controls.throwing()
@@ -334,11 +350,13 @@ func _process(dt: float) -> void:
 			continue
 		var mark: String = "" if e.act == "flee" else "reload" if e.reload_left > 0.0 else "?" if e.glimpse else {"search": "?", "attack": "!"}.get(e.state, "")
 		var lines: Array = sim.db.enemies[e.id].get("callouts", {}).get(e.say, []) if e.say_t > 0.0 else []
-		if e.hp < e.hp_max or mark != "" or not lines.is_empty():
+		var aimed: bool = aim.get("enemy", -1) == k and (aim.aiming or sim.player.trigger)  # 겨누는 적은 사격각의 층 표시가 대신한다
+		var up: String = "▲%d층" % (sim.floor_of(e.pos) + 1) if sim.floor_of(e.pos) > maxi(story, 0) and not aimed else ""
+		if e.hp < e.hp_max or mark != "" or up != "" or not lines.is_empty():
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
-				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "fill": e.sus if e.glimpse else 1.0, "say": "" if lines.is_empty() else lines[k % lines.size()]})
+				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "story": up, "fill": e.sus if e.glimpse else 1.0, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
-	_fx.draw_bullets(sim.bullets, func(p: Vector2): return Senses.can_see(sim, p),
+	_fx.draw_bullets(sim.bullets, func(b): return Senses.can_see_bullet(sim, b),
 			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))))
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_blasts(sim.blasts.filter(func(b): return _on_view(b.pos)))
@@ -374,7 +392,7 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	_fog_fan.position = (sim.flat(eye.pos) - eye.pos) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
 	var seen := Senses.vision_polygon(sim)
-	_fog_fan.push(dt, eye.pos, seen, Senses.below_sill(sim, eye, seen))
+	_fog_fan.push(dt, eye.pos, seen, Senses.below_sill(sim, eye, seen), Senses.shadows(sim, eye))
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)

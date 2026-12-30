@@ -11,6 +11,7 @@ const COVER_HEIGHT := 1.0    # 낮은 엄폐물·난간: 총구 높이보다 낮
 const STORY := Grid.STORY
 const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
 const FADE_SEC := 0.25
+const VEIL := 0.55          # 보이는 적이 있는 위층은 이만큼 비친다
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
 const DOOR_HEIGHT := 2.0     # 문·창·출입구의 윗선. 그 위는 벽이 이어진다
@@ -116,7 +117,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 ## sight: 시야 거리(m). 이 안의 건물은 보이든 안 보이든 천장이 걷혀 구조가 드러난다. 안 보이는 곳은 시야 그림자가 덮는다
 ## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
 ## show: 벽에 가려지면 안 되는 것들. 이름 -> 발밑에서 1m 위의 위치와 구멍 반지름(w). shortcut: 앞에서부터 16개까지만, 한 화면에 더 많아지면 셰이더 배열을 늘린다
-func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1) -> void:
+func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1, above := []) -> void:
 	for i in _cars.size():
 		var l: Dictionary = _cars[i][0]
 		_cars[i][1].position.y = l.y * STORY
@@ -128,7 +129,8 @@ func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, 
 	for h in _houses:
 		h.open = story < 0 or h.rect.grow(sight).has_point(at)
 		for f in h.layers.size():
-			h.fades[f] = move_toward(h.fades[f], 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
+			var veil: bool = ride < 0 and above.any(func(p): return p.z == f and h.rect.has_point(Vector2(p.x, p.y)))
+			h.fades[f] = move_toward(h.fades[f], VEIL if veil else 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
 			h.layers[f].visible = h.fades[f] < 1.0
 			h.layers[f].set_instance_shader_parameter("fade", h.fades[f])
 		for f in h.signs.size():

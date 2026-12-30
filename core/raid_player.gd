@@ -40,7 +40,7 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	if p.aiming:
 		p.facing = aim_in / r
 	p.trigger = input.get("fire", false)
-	if input.get("raise", 0) != 0 and (p.aiming or p.trigger):
+	if input.get("raise", 0) != 0 and (p.aiming or p.trigger) and sim.floor_of(p.pos) >= 0:
 		p.story_pick = clampi(p.aim_story + input.raise, 0, sim.top_story)
 	if not p.trigger:
 		p.semi_done = false
@@ -225,7 +225,7 @@ static func _use_weapon(sim, dt: float, input: Dictionary, ws: Dictionary, firin
 			p.kick = 1.0  # 쏠 때마다 순간적으로 확 벌어졌다 빠르게 돌아온다
 			EnemyAI.hear_shot(sim, p.pos, float(ws.get("noise", INF)), p.pos)  # 소음기면 들리는 거리가 짧다
 	if p.aiming and ws.get("laser", false):  # 레이저가 닿은 자리를 본 적은 의심하고 찾아온다
-		EnemyAI.notice(sim, p.pos + p.facing * Gunplay.trace(sim, p.pos, p.facing, Gunplay.reach(Gunplay.loaded(sim, p.slot)), -1).dist)
+		EnemyAI.notice(sim, Gunplay.laser_spot(sim))
 
 
 ## 상호작용: 한 번 누르면 수색을 시작하고, 움직이거나 쏘면 끊긴다 (조준 방향 돌리기는 괜찮다). 이미 수색한 곳은 바로 연다. 문은 걸어가면서도 여닫는다

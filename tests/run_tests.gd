@@ -44,6 +44,7 @@ const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
 const Bag = preload("res://core/bag.gd")
 const Gunplay = preload("res://core/gunplay.gd")
+const Heights = preload("res://core/heights.gd")
 const Interact = preload("res://core/interact.gd")
 const Senses = preload("res://core/senses.gd")
 const Supplies = preload("res://core/supplies.gd")
@@ -108,6 +109,7 @@ func _initialize() -> void:
 		_test_reach_047()
 		_test_dodge_047()
 		_test_sill_049()
+		_test_heights_051()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -118,6 +120,7 @@ func _initialize() -> void:
 		_test_lift_screen_026()
 		await _test_mod_screen_027()
 		await _test_raid_window_027()
+		_test_heights_screen_051()
 		_test_combat_fx_029()
 		_test_camera_030()
 		_test_sound_dir_031()
@@ -1293,8 +1296,8 @@ func _test_fx() -> void:
 		fx.consume([{"type": "player_hit", "damage": 1.0, "dir": Vector2.RIGHT}, {"type": "shot", "from": Vector2(3, 3), "dir": Vector2.RIGHT, "by": -1}], fsim)
 	check(fx._splats.filter(func(s): return s.visible).size() == RaidFx.SPLATS_LOW, "바닥 자국은 링버퍼: 개수가 늘지 않음")
 	check(fsim.rng.state == rng_state, "연출은 시뮬레이션 난수를 쓰지 않음")
-	var bl := [{"pos": Vector2(3, 3), "dir": Vector2.RIGHT, "speed": 40.0, "left": 10.0, "w": w, "by": -1, "alt": 1.2, "slope": 0.0},
-		{"pos": Vector2(5, 5), "dir": Vector2.LEFT, "speed": 40.0, "left": 10.0, "w": w, "by": 0, "alt": 1.2, "slope": 0.0}]
+	var bl := [{"pos": Vector2(3, 3), "dir": Vector2.RIGHT, "speed": 40.0, "left": 10.0, "w": w, "by": -1, "alt": 1.2, "slope": 0.0, "lofty": false},
+		{"pos": Vector2(5, 5), "dir": Vector2.LEFT, "speed": 40.0, "left": 10.0, "w": w, "by": 0, "alt": 1.2, "slope": 0.0, "lofty": false}]
 	fx.draw_bullets(bl, func(_p): return false)
 	check(fx._tracers.multimesh.visible_instance_count == 1, "시야 밖 적 총알은 그리지 않음")
 	fx.draw_bullets(bl, func(_p): return true)
@@ -1590,7 +1593,7 @@ func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
 		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false,
 		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": 0, "perch": 0}
+		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": 0, "window": false, "perch": 0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -2614,19 +2617,20 @@ func _test_windows_023() -> void:
 	sim.tick(dt, {})
 	check(pane.call(sim) == Grid.WINDOW and sim.events.any(func(e): return e.type == "impact" and e.surface == "wall"), "옆 벽에 맞은 총알은 창을 안 깸")
 
-	# 위층: 창밖은 허공이라 총알은 유리만 깨고 사라진다
+	# 위층: 수평으로 쏜 총알은 유리를 깨고 창밖의 땅 위를 지나간다
 	var T := _tower_layout()
 	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
 	sim.player.pos = Vector2(12.5, 24 + 11.5)
+	sim.enemies = [_idle_enemy(Vector2(20.5, 11.5), Vector2.LEFT)]
 	Gunplay.shoot(sim, sim.player.pos, Vector2.RIGHT, Gunplay.loaded(sim, "primary"), 0.0, -1)
 	broke = 0
 	var sparks := 0
 	for i in 20:
 		sim.tick(dt, {})
 		broke += glass.call(sim)
-		sparks += sim.events.filter(func(e): return e.type == "impact").size()
-	check(broke == 1 and sparks == 0 and sim.bullets.is_empty(), "위층 창밖으로 쏜 총알은 유리만 깨고 사라짐")
+		sparks += sim.events.filter(func(e): return e.type == "enemy_hit").size()
+	check(broke == 1 and sparks == 0 and sim.enemies[0].hp == 80.0, "위층 창밖으로 수평으로 쏜 총알은 땅의 적 위로 지나감")
 
 	# 위층 창으로 바깥 땅이 보인다. 벽 너머, 아래층 안, 맨 땅에서 위층 안은 여전히 안 보인다
 	T = _tower_layout()
@@ -2636,13 +2640,13 @@ func _test_windows_023() -> void:
 	sim.player.facing = Vector2.RIGHT
 	var sees := func(x: float, y: float) -> bool: return Senses.can_see(sim, Vector2(x, y))
 	check(sees.call(20.5, 11.5) and not sees.call(16.5, 8.5) and not sees.call(8.5, 20.5), "2층 창으로 보이는 땅만 보임")
-	check(sees.call(12.5, 24 + 11.5) and not sees.call(12.5, 11.5) and not sees.call(12.5, 48 + 11.5) and not sees.call(20.5, 24 + 11.5), "건물 안은 같은 층만 보임")
+	check(sees.call(12.5, 24 + 11.5) and not sees.call(12.5, 11.5) and not sees.call(12.5, 48 + 11.5), "건물 안은 같은 층만 보임")
 	var lit: PackedVector2Array = Senses.vision_polygon(sim)
 	check(Geometry2D.is_point_in_polygon(Vector2(20.5, 11.5), lit) and not Geometry2D.is_point_in_polygon(Vector2(16.5, 8.5), lit), "밝아지는 자리도 같음")
 	sim.enemies = [_idle_enemy(Vector2(20.5, 11.5), Vector2.LEFT)]
 	sim.enemies[0].id = "target_dummy"
 	sim.tick(dt, {})
-	check(sim.enemies[0].seen and Gunplay.auto_target(sim, 30.0, Vector2.RIGHT) == -1, "창밖 땅의 적이 보임 (아직 겨누지는 못함)")
+	check(sim.enemies[0].seen and Gunplay.auto_target(sim, 30.0, Vector2.RIGHT) == 0, "창밖 땅의 적이 보이고 겨눠짐")
 	Interact.shatter(sim, Vector2i(14, 24 + 11), Vector2i.RIGHT, true)
 	check(sees.call(20.5, 11.5), "깨진 창으로도 보임")
 	sim.player.pos = Vector2(20.5, 11.5)
@@ -2720,11 +2724,11 @@ func _test_windows_023() -> void:
 
 
 ## 건물 하나(3층)만 있는 고정 지도. 위층은 격자에서 rows줄씩 아래. 계단실은 (6, 5)부터 가로 4 × 세로 5칸
-func _tower_layout() -> Dictionary:
-	var L := _room_layout(24, 72)
-	for i in range(24 * 24, L.walls.size()):
+func _tower_layout(wide := 24) -> Dictionary:
+	var L := _room_layout(wide, 72)
+	for i in range(wide * 24, L.walls.size()):
 		L.walls[i] = Grid.WALL
-	for x in 24:
+	for x in wide:
 		_set_cell(L, x, 23, Grid.WALL)
 	L.extracts = [Vector2i(20, 20)]
 	L.rows = 24
@@ -2761,6 +2765,165 @@ func _test_sill_049() -> void:
 	check(sees.call(12.5, 24 + 11.5), "방 안은 그대로 보임")
 	sim.player.pos = Vector2(12.5, 11.5)
 	check(Senses.below_sill(sim, Senses.eye(sim), Senses.vision_polygon(sim)).is_empty(), "1층에서는 창턱이 가리지 않음")
+
+
+## 0.51 층 사이의 시야와 사격: 보이면 맞고 맞힐 수 있으면 보인다. 창턱·담·바닥판·엄폐물, 자동 조준, 창가를 맡는 적, 계단으로 올라오는 적, 화면 표시
+func _test_heights_051() -> void:
+	var T := _tower_layout(44)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	for y in range(8, 15):  # 담: x = 22
+		Grid.put_side(T.walls, T.size, Vector2i(22, y), Vector2i.LEFT, Grid.WALL)
+	var sim := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	var up := Vector2(14.5, 24 + 11.5)  # 2층 창가 (창까지 0.5m)
+	var foe := _idle_enemy(up, Vector2.RIGHT)
+	foe.merge({"id": "target_dummy", "hp": 1e6, "hp_max": 1e6}, true)
+	sim.enemies = [foe]
+	var row := [16.5, 18.5, 21.0, 23.0, 25.0, 26.5, 30.0].map(func(x): return Vector2(x, 11.5))
+	var hits := func(a: Vector2, b: Vector2) -> bool:
+		foe.pos = b
+		return Gunplay.trace(sim, Gunplay.muzzle(sim, a, Heights.slope(sim, a, b)), sim.toward(a, b).normalized(), 40.0, -1).hit == 0
+	var want := [false, true, true, false, false, true, true]  # 창턱 밑, 보임, 담 바로 뒤(담까지 거리의 절반만큼), 다시 보임
+	check(row.map(func(g): return Heights.sight(sim, up, g)) == want and row.map(func(g): return Heights.sight(sim, g, up)) == want, "창턱과 담: 위에서 보나 아래에서 보나 같음")
+	check(row.slice(1).map(func(g): return hits.call(up, g)) == want.slice(1) and row.slice(1).map(func(g): return hits.call(g, up)) == want.slice(1), "보이는 사람은 양쪽 모두 맞힘, 담 뒤는 안전함")
+	check(not Heights.sight(sim, row[6], Vector2(11.5, up.y)) and not hits.call(row[6], Vector2(11.5, 11.5)) and not Heights.sight(sim, up, up + Vector2(0, 24)) and not Heights.sight(sim, up, sim.flat(up) + Vector2(-1, 0)), "방 안쪽, 1층 벽 너머, 바로 위아래층은 막힘")
+	check(not hits.call(Vector2(12.0, up.y), Vector2(20.0, 11.5)) and absf(Heights.ray(sim, Vector2(10.5, 20.0), 1.2, Vector2.UP, 0.1, 30.0) - 8.0) < 0.1 and absf(Heights.ray(sim, Vector2(11.5, 11.5), 6.0, Vector2.RIGHT, 0.5, 30.0) - 2.4) < 0.1, "창턱보다 낮으면 벽에, 올라가면 천장과 지붕에 막힘")
+
+	# 바닥의 빛: 담 뒤의 그림자가 안 보이는 자리와 같다
+	sim.player.pos = up
+	sim.player.facing = Vector2.RIGHT
+	var shade: Array = Senses.shadows(sim, Senses.eye(sim))
+	check(row.slice(1).map(func(g): return not shade.any(func(p): return Geometry2D.is_point_in_polygon(g, p))) == want.slice(1) and row.map(func(g): return Senses.can_see(sim, g)) == want, "담의 그림자와 보이는 자리가 같음")
+	sim.player.pos = Vector2(18.5, 11.5)
+	check(Senses.shadows(sim, Senses.eye(sim)).is_empty() and Senses.can_see(sim, up) == false, "땅에서는 그림자가 따로 없고, 등 뒤의 창은 안 보임")
+
+	# 총알: 창을 깨고 올라가 맞는다. 내려 쏘면 덜 막히고, 엄폐물은 그 바로 뒤만 지킨다. 올려 쏜 낮은 총알은 창턱에 걸린다
+	var gun: Dictionary = Gunplay.loaded(sim, "primary")
+	foe.pos = up
+	Gunplay.shoot(sim, row[6], Vector2.LEFT, gun, 0.0, -1, 1.0, Heights.slope(sim, row[6], up))
+	sim.bullets[0].cover_from = INF
+	var seen := _run(sim, 1.0)
+	check("glass" in seen and foe.hp < 1e6 and Grid.side(sim.layout.walls, sim.layout.size, Vector2i(14, 24 + 11), Vector2i.RIGHT) == Grid.SILL, "올려 쏜 총알이 유리를 깨고 맞힘")
+	var low := {}
+	for slope in [-0.1, 0.0, 0.1]:
+		sim.bullets.clear()
+		for i in 2000:
+			Gunplay.shoot(sim, up if slope <= 0.0 else row[6], Vector2.RIGHT, gun, 0.0, -1, 1.0, slope)
+		low[slope] = sim.bullets.filter(func(b): return b.cover_from < INF).size() / float(sim.bullets.size())
+	sim.bullets.clear()
+	check(absf(low[-0.1] - 0.3) < 0.04 and absf(low[0.0] - 0.6) < 0.04 and absf(low[0.1] - 0.6) < 0.04, "낮게 나는 총알의 비율: 내려 쏘면 절반 %s" % low)
+	var down: Dictionary = Gunplay.muzzle(sim, up, Heights.slope(sim, up, row[6]))
+	foe.pos = row[6]
+	var past := func(x: int) -> int:  # 엄폐물이 x칸에 있을 때 낮은 총알이 무엇에 맞는지
+		Grid.put(sim.layout.walls, sim.layout.size, Vector2i(x, 11), Grid.COVER)
+		var hit: int = Gunplay.trace(sim, down, Vector2.RIGHT, 40.0, -1, Grid.OVER_COVER).hit
+		Grid.put(sim.layout.walls, sim.layout.size, Vector2i(x, 11), Grid.OPEN)
+		return hit
+	check(past.call(28) == -2 and past.call(18) == 0, "내려오는 총알은 바로 앞의 엄폐물에만 걸림")
+	foe.pos = up
+	var rise := Gunplay.muzzle(sim, row[6], Heights.slope(sim, row[6], up))
+	check(Gunplay.trace(sim, rise, Vector2.LEFT, 40.0, -1, Grid.OVER_COVER).hit == -2 and Gunplay.trace(sim, rise, Vector2.LEFT, 40.0, -1).hit == 0, "올라가는 낮은 총알은 창턱에 걸림")
+
+	# 조준: 보이는 위층의 적은 저절로, 층을 고르면 그 층만. 지하에서는 높이 조준이 없다
+	sim.player.pos = row[5]
+	sim.player.facing = Vector2.LEFT
+	foe.hp = 1e6
+	for i in 40:
+		sim.tick(0.03, {"aim": Vector2.LEFT})
+	check(sim.top_story == 2 and foe.seen and sim.player.aim_story == 1 and absf(sim.player.slope - 0.2) < 0.01 and Gunplay.aim(sim).enemy == 0, "저절로 2층을 겨눔: %d층, 기울기 %.3f" % [sim.player.aim_story + 1, sim.player.slope])
+	for i in 40:
+		sim.tick(0.03, {"aim": Vector2.LEFT, "raise": -1 if i == 0 else 0})
+	check(sim.player.story_pick == 0 and sim.player.slope == 0.0 and Gunplay.aim(sim).enemy == -1, "1층을 고르면 위층은 겨누지 않음")
+	sim.tick(0.03, {})
+	sim.player.pos = up
+	sim.player.facing = Vector2.RIGHT
+	for i in 40:
+		sim.tick(0.03, {"aim": Vector2.RIGHT, "raise": -1 if i == 0 else 0})
+	check(sim.player.aim_story == 0 and sim.player.slope < -0.05, "적이 없어도 아래층을 고르면 땅 쪽으로 기울임: %.3f" % sim.player.slope)
+
+	# 위층의 적: 순찰 중에는 아래의 나를 지나치고, 총소리를 들은 뒤에는 한 명만 창가에서 쏜다(첫 발은 빗나감). 나머지는 내려온다
+	var W := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	W.player.pos = row[5]
+	W.player.facing = Vector2.LEFT
+	W.enemies = [_idle_enemy(up, Vector2.RIGHT), _idle_enemy(Vector2(13.0, up.y), Vector2.RIGHT)]
+	for e in W.enemies:
+		e.merge({"id": "rifleman", "hp": 1e6, "hp_max": 1e6, "mag": 30, "gaze": Vector2.RIGHT}, true)
+	_run(W, 2.0)
+	check(W.enemies[0].seen and W.enemies.all(func(e): return e.state == "patrol"), "순찰하는 위층의 적은 아래의 나를 지나침")
+	EnemyAI.hear_shot(W, W.player.pos, INF, W.player.pos)
+	var shots := []
+	var both := 0
+	var came := false
+	for i in 30 * 20:
+		W.player.hp = 1e6
+		W.enemies[0].shown = i > 90  # 처음 3초는 그 창이 화면 밖
+		W.enemies[1].shown = W.enemies[0].shown
+		var was: float = W.player.hp
+		W.tick(1.0 / 30.0, {})
+		both = maxi(both, W.enemies.filter(func(e): return e.window).size())
+		came = came or W.floor_of(W.enemies[1].pos) == 0 or W.floor_of(W.enemies[0].pos) == 0
+		for ev in W.events:
+			if ev.type == "shot" and ev.by >= 0 and W.floor_of(W.enemies[ev.by].pos) == 1:
+				shots.append([i, ev.by, W.bullets.filter(func(b): return b.by == ev.by)[-1]])
+	check(both == 1 and came, "창가는 한 건물에 한 명, 나머지는 계단으로 내려옴")
+	check(shots.size() > 3 and shots[0][0] > 90 and shots.all(func(s): return s[1] == shots[0][1]), "창가를 맡은 적만, 내 화면에 있을 때만 쏨: %d발" % shots.size())
+	check(Geometry2D.get_closest_point_to_segment(sim.flat(W.player.pos), W.flat(shots[0][2].from), W.flat(shots[0][2].from) + shots[0][2].dir * 40.0).distance_to(W.player.pos) > float(db.rules.player.radius), "위에서 쏜 첫 발은 보고 있어도 빗나감")
+
+	# 땅의 무리: 창가의 나를 쏘고, 오래 버티면 한 명이 계단으로 올라온다
+	W = RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	W.player.pos = up
+	W.player.facing = Vector2.RIGHT
+	W.enemies = [_idle_enemy(Vector2(26.5, 11.0), Vector2.LEFT), _idle_enemy(Vector2(27.5, 12.5), Vector2.LEFT)]
+	for e in W.enemies:
+		e.merge({"id": "rifleman", "hp": 1e6, "hp_max": 1e6, "mag": 30, "squad": 1}, true)
+	var fired := 0
+	var stormed := -1.0
+	for i in 30 * 30:
+		W.player.hp = 1e6
+		W.tick(1.0 / 30.0, {})
+		fired += W.events.filter(func(ev): return ev.type == "shot" and ev.by >= 0 and W.floor_of(W.enemies[ev.by].pos) == 0).size()
+		if stormed < 0.0 and W.enemies.any(func(e): return W.floor_of(e.pos) == 1):
+			stormed = i / 30.0
+	check(fired > 5 and stormed > 3.0, "땅에서 창을 쏘다가(%d발) 한 명이 올라옴: %.1f초" % [fired, stormed])
+
+	# 위층의 열린 엘리베이터: 안팎이 서로 보인다. 드론은 들어가지 않는다
+	var L := RaidSim.new(db, "factory", _raid_loadout(), 1, _lift_layout())
+	var l: Dictionary = L.lifts[0]
+	l.merge({"at": 1, "goal": 1, "y": 1.0}, true)
+	var cabin: Vector2 = Vector2(l.rect.get_center()) + Vector2(0, L.rows)
+	var front: Vector2 = Lift.door_pos(L, l, 1) + Vector2(0, 1.5)
+	L.player.pos = cabin
+	L.player.facing = Vector2.DOWN
+	var shut: bool = Senses.can_see(L, front)
+	Lift._set_open(L, l, true)
+	check(not shut and Senses.can_see(L, front) and Heights.clear(L, front, cabin) and Geometry2D.is_point_in_polygon(L.flat(front), Senses.vision_polygon(L)), "2층에서 열린 엘리베이터 문밖이 보이고 밝음")
+	L.drone = {"stack": Inventory.new_stack(db.items, "drone_scout", 1), "pos": L.flat(front), "alt": Grid.STORY + 1.5, "facing": Vector2.UP, "story": 1, "state": "fly", "rise": false, "buzz": 9.0, "think": 0.0, "way": [], "goal": Vector3.ZERO}
+	for i in 60:
+		Drone.update(L, 1.0 / 30.0, {"move": Vector2.UP})
+	check(not L.drone.is_empty() and L.drone.pos.y > l.rect.end.y - 0.01, "드론은 엘리베이터에 들어가지 않음")
+
+
+## 0.51 화면: 보이는 적이 있는 위층만 비치고, 몇 층인지 적의 옆에 뜬다
+func _test_heights_screen_051() -> void:
+	var T := _tower_layout(44)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	T.enemies = [{"cell": Vector2i(14, 24 + 11), "id": "target_dummy"}]
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, T)
+	raid.sim.player.pos = Vector2(26.5, 11.5)
+	raid.sim.player.facing = Vector2.LEFT
+	for i in 40:
+		raid._physics_process(1.0 / 60.0)
+		raid._process(1.0 / 30.0)
+	var fades: Array = raid._blocks._houses[0].fades
+	check(is_equal_approx(fades[1], RaidBlocks.VEIL) and fades[0] == 0.0 and fades[2] == 1.0 and fades[3] == 1.0, "적이 보이는 층만 비침: %s" % [fades])
+	check(raid.hud._bars.items.any(func(b): return b.get("story", "") == "▲2층"), "적의 옆에 ▲2층")
+	raid.sim.enemies[0].pos = Vector2(40.0, 20.0)
+	for i in 40:
+		raid._physics_process(1.0 / 60.0)
+		raid._process(1.0 / 30.0)
+	check(raid._blocks._houses[0].fades[1] == 1.0, "안 보이면 다시 걷어 냄")
+	raid.free()
 
 
 ## 0.25 비스듬한 카메라: 스틱을 민 화면 방향으로 걷고 겨눈다. 피격 표시와 탈출 화살표도 화면 방향이다
@@ -3378,7 +3541,7 @@ func _test_combat_fx_029() -> void:
 			far = [maxf(far[0], absf(a[Mesh.ARRAY_VERTEX][i].x) * 2.0), maxf(far[1], a[Mesh.ARRAY_COLOR][i].r)]
 	check(far[0] < RaidFx.TRACER_W * 0.2 and far[1] == 0.0, "꼬리 끝은 가늘고 투명함")
 	sim.events.clear()
-	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "cover_from": INF, "alt": 1.2, "slope": 0.0}]
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "from": sim.player.pos, "cover_from": INF, "alt": 1.2, "slope": 0.0, "lofty": false}]
 	while not sim.bullets.is_empty():
 		raid._physics_process(1.0 / 60.0)
 	check(fx._trails.size() == 1 and absf(fx._trails[0].len - 5.6) < 0.3, "맞은 뒤에도 궤적이 남음: %s" % [fx._trails])
@@ -3426,7 +3589,7 @@ func _test_combat_fx_029() -> void:
 	check(is_equal_approx(bars._cuts[7].ghost, bars.items[0].ratio), "출혈로 줄어도 다 깎임")
 	# 쓰러진 적의 막대는 다 깎일 때까지 남는다
 	sim.enemies[0].hp = 1.0
-	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "cover_from": INF, "alt": 1.2, "slope": 0.0}]
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": float(w.range), "w": w, "by": -1, "from": sim.player.pos, "cover_from": INF, "alt": 1.2, "slope": 0.0, "lofty": false}]
 	while not sim.bullets.is_empty():
 		raid._physics_process(1.0 / 60.0)
 	check(sim.enemies[0].hp <= 0.0, "적이 쓰러짐")
@@ -3959,8 +4122,8 @@ func _test_height_aim_049() -> void:
 	L.enemies = [{"cell": Vector2i(13, 5), "id": "target_dummy", "perch": 1}]
 	var bare := RaidSim.new(db, "factory", _raid_loadout(), 1, L)
 	var at: Vector2 = bare.player.pos
-	var hits := [0.0, 2.0, 4.4, 4.7, 7.0].map(func(up): return Gunplay.trace(bare, at, Vector2.RIGHT, 20.0, -1, INF, 1.2, (up - 1.2) / 7.7).hit)
-	check(hits == [-2, -2, -2, -2, -2] and Gunplay.trace(bare, at, Vector2.RIGHT, 20.0, -1, INF, 1.2, 2.4 / 8.0).hit == 0 and Gunplay.trace(bare, at, Vector2.RIGHT, 20.0, -1).hit == -2, "맞는 높이: %s" % [hits])
+	var hits := [0.0, 2.0, 4.4, 4.7, 7.0].map(func(up): return Gunplay.trace(bare, Gunplay.muzzle(bare, at, (up - 1.2) / 7.7), Vector2.RIGHT, 20.0, -1).hit)
+	check(hits == [-2, -2, -2, -2, -2] and Gunplay.trace(bare, Gunplay.muzzle(bare, at, 2.4 / 8.0), Vector2.RIGHT, 20.0, -1).hit == 0 and Gunplay.trace(bare, Gunplay.muzzle(bare, at, 0.0), Vector2.RIGHT, 20.0, -1).hit == -2, "맞는 높이: %s" % [hits])
 	bare.enemies[0].pos = at + Vector2(1.0, 0)
 	bare.player.facing = Vector2.RIGHT
 	Gunplay.swing(bare, db.items.melee_pipe.weapon)

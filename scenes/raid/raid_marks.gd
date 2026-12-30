@@ -14,7 +14,7 @@ class AimView extends Control:
 	var fan := PackedVector2Array()  # 바깥 테두리. 벽을 따라 꺾인다
 	var end := Vector2.ZERO
 	var on_enemy := false
-	var foot := Vector2.ZERO  # end의 바로 아래 바닥
+	var foot := Vector2.ZERO  # end의 바로 아래 땅
 	var story := ""     # 겨누는 층의 이름. 비어 있으면 높이를 그리지 않는다
 	var laser := false  # 레이저 부착물: 가운데 사격선을 늘 그린다
 
@@ -67,7 +67,7 @@ class Ring extends Control:
 
 
 ## 캐릭터 머리 위 체력 막대와 상태 표시. items: [{id: 누구인지, pos: 머리 꼭대기의 화면 좌표, ratio: 0~1 (없으면 막대 없음),
-## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), fill: 나를 알아본 정도 0~1(배지의 테두리가 차오른다), say: 외침 말풍선}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
+## mark: "" | "?"(의심) | "!"(발견) | "reload"(재장전 중), fill: 나를 알아본 정도 0~1(배지의 테두리가 차오른다), say: 외침 말풍선, story: 위층에 있으면 "▲2층"}]. 머리에서 GAP만큼 띄워 캐릭터를 가리지 않는다.
 ## 줄어든 체력은 옅은 잔상으로 잠깐 남는다.
 class HealthBars extends Control:
 	const W := 48.0
@@ -101,6 +101,11 @@ class HealthBars extends Control:
 				if W * c.ghost > left:
 					draw_rect(Rect2(r.position + Vector2(left, 0), Vector2(W * c.ghost - left, H)).grow_individual(0, 3.0 * pop, 0, 3.0 * pop), Color(1, 1, 1, lerpf(0.45, 1.0, pop)))
 				top.y -= H + 4.0
+			var story: String = it.get("story", "")
+			if story != "":  # 막대나 배지의 오른쪽
+				var at: Vector2 = it.pos - Vector2(-W / 2.0 - 5.0, GAP - 3.0)
+				draw_string_outline(get_theme_default_font(), at, story, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 5, Color(0, 0, 0, 0.7))
+				draw_string(get_theme_default_font(), at, story, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
 			var mark: String = it.get("mark", "")
 			if it.get("say", "") != "":
 				_bubble(top - Vector2(0, 28.0 if mark != "" else 0.0), it.say)

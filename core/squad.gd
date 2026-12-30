@@ -1,4 +1,4 @@
-## 적의 무리: 함께 쓰는 기억, 정확히 쏘는 순번, 옆으로 돌기, 겹치지 않게 벌리기. 적 한 명의 움직임은 enemy_ai.gd가 맡는다. sim = RaidSim.
+## 적의 무리: 함께 쓰는 기억, 정확히 쏘는 순번, 위층 창가 맡기, 옆으로 돌기, 계단으로 올라가기, 겹치지 않게 벌리기. 적 한 명의 움직임은 enemy_ai.gd가 맡는다. sim = RaidSim.
 ## 무리는 구성원이 보고 외친 것만 안다: 안 보이는 동안 내가 움직여도 s.known은 그대로다 (docs/ai-plan.md 6장의 규칙)
 extends RefCounted
 
@@ -6,6 +6,7 @@ const Grid = preload("res://core/grid.gd")
 const Cover = preload("res://core/cover.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Throwables = preload("res://core/throwables.gd")
+const Heights = preload("res://core/heights.gd")
 
 const STILL := 4.0     # 아는 자리가 이만큼(m) 안에서만 바뀌면 한곳에 있는 것으로 본다
 const BODY := 0.7      # 적끼리 이보다 가까우면 서로 밀어낸다
@@ -20,6 +21,7 @@ const EXPOSED := 1.0   # 돌아가는 길에서 내 총알이 닿는 칸은 이�
 
 static func update(sim, dt: float) -> void:
 	_turns(sim, dt)
+	_windows(sim)
 	var teams := {}
 	for e in sim.enemies:
 		if e.hp > 0.0 and e.squad >= 0:
@@ -72,6 +74,21 @@ static func _turns(sim, dt: float) -> void:
 		holding.append(e)
 
 
+## 위층에서 아래의 나를 쏘는 적(e.window)은 한 건물에 window_shooters명까지. 나머지는 계단으로 내려온다
+static func _windows(sim) -> void:
+	var room := {}
+	for keep in [true, false]:  # 이미 맡은 적이 먼저
+		for e in sim.enemies:
+			if e.window != keep:
+				continue
+			e.window = false
+			if e.hp <= 0.0 or e.state != "attack" or e.aerial or sim.floor_of(e.pos) <= maxi(sim.floor_of(e.last_known), 0) or sim.db.enemies[e.id].behavior != "ranged":
+				continue
+			var b: Rect2i = Heights.house(sim, e.pos).get("rect", Rect2i())
+			room[b] = room.get(b, int(sim.rules.enemy_ai.window_shooters)) - 1
+			e.window = room[b] >= 0
+
+
 ## 나를 relay_sec 동안 보고 있는 구성원이 외쳐서 들리는 동료에게 내 자리를 알린다. 그 전에 쓰러뜨리면 전해지지 않는다
 static func _share(sim, id: int, team: Array, dt: float) -> void:
 	if team.all(func(e): return e.state == "patrol"):
@@ -95,7 +112,7 @@ static func _share(sim, id: int, team: Array, dt: float) -> void:
 		if e.aim_t <= 0.0 and EnemyAI.hears(sim, e, eyes.pos):
 			EnemyAI.tell(sim, e, s.known, eyes.drift)
 	if s.still >= float(sim.rules.enemy_ai.flank_sec) * slow and sim.thinks > 0 and not team.any(func(e): return e.act == "flank"):
-		if not _flank(sim, s, team):
+		if not _storm(sim, s, team) and not _flank(sim, s, team):
 			_lob(sim, s, team)
 
 
@@ -118,6 +135,22 @@ static func _lob(sim, s: Dictionary, team: Array) -> void:
 		s.still = 0.0
 		EnemyAI.lob(sim, e, s.known)
 		return
+
+
+## 내가 다른 층의 창가에 오래 있으면 한 명이 계단으로 온다. 다른 동료가 나를 붙잡아 두고 있을 때만. 나섰으면 true
+static func _storm(sim, s: Dictionary, team: Array) -> bool:
+	for e in team:
+		if e.state == "patrol" or e.aerial or e.window or e.reload_left > 0.0 or not e.act in ["", "hide", "peek"] or sim.floor_of(e.pos) == sim.floor_of(s.known) \
+				or not team.any(func(o): return not is_same(o, e) and o.aim_t > 0.0 and not o.aerial):
+			continue
+		sim.thinks -= 1
+		s.still = 0.0
+		var way := EnemyAI.route(sim, e.pos, s.known)
+		if way.is_empty() or way[-1].distance_to(s.known) > 1.0:  # 올라갈 길이 없다
+			return false
+		EnemyAI.flank(sim, e, s.known, way)
+		return true
+	return false
 
 
 ## 내가 한곳에 오래 있으면 한 명이 옆으로 돈다. 다른 동료가 나를 보고 있을 때만. 돌기 시작했으면 true
