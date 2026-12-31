@@ -38,11 +38,12 @@ static func update(sim, dt: float, input: Dictionary) -> void:
 	var aim_in: Vector2 = input.get("aim", Vector2.ZERO).limit_length(1.0)
 	var r := aim_in.length()
 	p.aiming = r >= float(sim.ctl.aim_dead)
+	p.push = inverse_lerp(float(sim.ctl.aim_dead), 1.0, r) if p.aiming else 1.0
 	if p.aiming:
 		p.facing = aim_in / r
 	p.trigger = input.get("fire", false)
 	if input.get("raise", 0) != 0 and (p.aiming or p.trigger) and sim.floor_of(p.pos) >= 0:
-		p.story_pick = clampi(p.aim_story + input.raise, 0, sim.top_story)
+		p.story_pick = clampi(p.aim_story + input.raise, 0, Gunplay.aim_top(sim))
 	if not p.trigger:
 		p.semi_done = false
 	var semi: bool = w != null and w.weapon.get("trigger", "auto") == "semi"

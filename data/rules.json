@@ -28,7 +28,7 @@
               "throw_range": [3.0, 14.0], "throw_gravity": 20.0, "throw_bounce": 0.35, "throw_rebound": 0.3, "throw_slide": 0.4 },
   "controls": { "move_dead": 0.15, "walk_zone": 0.55, "sprint_zone": 0.95, "aim_dead": 0.2,
                 "focus_sec": 0.6, "move_spread_mult": 2.0, "still_spread_mult": 0.4, "recoil_focus": 0.3,
-                "kick_spread": 1.5, "kick_decay": 8.0, "assist_deg": 5, "assist_rate": 10 },
+                "kick_spread": 1.5, "kick_decay": 8.0, "assist_deg": 5, "assist_rate": 10, "aim_up": 3 },
   "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5, "smoke_near": 1.5 },
   "me": { "gun": 1.0, "head": 1.0, "melee": 1.0, "blast": 1.0, "range": 1.0, "bullet_speed": 1.0, "spread": 1.0, "reload": 1.0,
           "heal_time": 1.0, "heal": 1.0, "bleed": 1.0, "wear": 1.0, "drone": 1.0, "search": 1.0, "extract": 1.0, "bag_slots": 0 },

@@ -1,4 +1,4 @@
-## 레이드의 땅·벽·엄폐물·건물·지하 시설. 지붕 투명화(시야 거리 안의 건물은 지붕과 위층이 사라짐), 벽 컷어웨이, 층 전환을 맡는다.
+## 레이드의 땅·벽·엄폐물·건물·지하 시설. 지붕 투명화(가까운 건물과 겨눈 건물은 지붕과 위층이 사라짐), 벽 컷어웨이, 층 전환을 맡는다.
 ## 지도(layout)와 플레이어가 있는 자리만 읽는다. 층마다 노드 하나(블록 묶음, 그리기 1번)라 나중에 3D 모델로 바꿀 때는 _layer만 고치면 된다.
 extends Node3D
 
@@ -9,9 +9,11 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const WALL_HEIGHT := 2.0     # 야외의 담
 const COVER_HEIGHT := 1.0    # 낮은 엄폐물·난간: 총구 높이보다 낮게
 const STORY := Grid.STORY
+const NEAR := 8.0            # 이 거리(m) 안의 건물은 안이 보인다. 카메라가 비스듬해 3층 건물이 그 뒤의 땅을 3.7m 가리니, 그보다는 넓어야 내가 안 가린다
+const KEEP := 1.0            # 열린 건물은 이만큼(m) 더 멀어지고
+const CLOSE_SEC := 1.0       # 이만큼(초) 지나야 닫힌다 (경계에서 깜빡이지 않게)
 const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
 const FADE_SEC := 0.25
-const VEIL := 0.55          # 보이는 적이 있는 위층은 이만큼 비친다
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
 const DOOR_HEIGHT := 2.0     # 문·창·출입구의 윗선. 그 위는 벽이 이어진다
@@ -33,8 +35,7 @@ var mat := ShaderMaterial.new()  # 시야 그림자의 값은 raid.gd가 넣어 
 var _layout: Dictionary
 var _rows: int
 var _over: PackedByteArray    # 문·창·출입구 윗선보다 위의 벽: 뚫린 자리 없이 이어진다
-var _houses: Array = []      # {rect, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open}
-var _hatches: Array = []     # 지하로 내려가는 계단실의 평면 Rect2
+var _houses: Array = []      # {rect, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], cellar: 지하로 이어지는지, open: 안이 보이는지, top: 그때 보이는 맨 위층, left: 닫히기까지 남은 초}
 var _cars: Array = []        # 엘리베이터 칸 [RaidSim.lifts의 항목, 블록 묶음]. 첫 블록은 바닥, 나머지(벽과 닫힌 문)는 나를 태우고 움직일 때만 그린다
 var _outdoor: Node3D         # 땅과 야외
 var _under: Node3D           # 지하 시설 (없으면 null). 지하에 있거나 입구 건물이 열려 있을 때만 그린다
@@ -80,11 +81,8 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				signs[f].append(Style.world_sign("엘리베이터", Vector3(b.lift.get_center().x, f * STORY + DOOR_HEIGHT + 0.4, b.lift.end.y + 0.2)))
 			for s in signs[f]:
 				layers[f].add_child(s)
-		for p in b.stairs:
-			if MapGen.lowest(b) < 0:
-				_hatches.append(Rect2(p, MapGen.WELL))
 		layers.append(_layer([_box(Rect2(b.rect).grow(Grid.HALF), b.floors * STORY, b.floors * STORY + 0.15, ROOF)]))
-		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false})
+		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "cellar": MapGen.lowest(b) < 0, "open": false, "top": 0, "left": 0.0})
 		for y in range(b.rect.position.y, b.rect.end.y + 1):
 			for x in range(b.rect.position.x, b.rect.end.x + 1):
 				rest[y * layout.size.x + x] = 0
@@ -114,10 +112,11 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 
 
 ## at: 보는 눈(나, 드론)의 평면 위치, story: 그 층 (-1 = 지하: 땅 위의 것은 모두 걷힌다). 그보다 높은 건물은 그 층까지 걷히고 낮은 건물은 지붕이 보인다
-## sight: 시야 거리(m). 이 안의 건물은 보이든 안 보이든 천장이 걷혀 구조가 드러난다. 안 보이는 곳은 시야 그림자가 덮는다
+## near: 이 거리(m) 안의 건물은 천장이 걷혀 구조가 드러난다(나는 NEAR, 드론은 시야 거리). 안 보이는 곳은 시야 그림자가 덮는다. 그 밖의 건물은 지붕과 외벽이 선다
+## tops: 멀어도 여는 자리 (평면 x, 평면 y, 보여 줄 맨 위층): 겨눈 위층, 보이는 적이 있는 위층. 앞의 것이 먼저다
 ## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
 ## show: 벽에 가려지면 안 되는 것들. 이름 -> 발밑에서 1m 위의 위치와 구멍 반지름(w). shortcut: 앞에서부터 16개까지만, 한 화면에 더 많아지면 셰이더 배열을 늘린다
-func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, ride := -1, above := []) -> void:
+func update(dt: float, at: Vector2, story: int, near: float, show: Dictionary, ride := -1, tops := []) -> void:
 	for i in _cars.size():
 		var l: Dictionary = _cars[i][0]
 		_cars[i][1].position.y = l.y * STORY
@@ -127,17 +126,23 @@ func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, 
 	_outdoor.visible = _ground_fade < 1.0
 	_outdoor.set_instance_shader_parameter("fade", _ground_fade)
 	for h in _houses:
-		h.open = story < 0 or h.rect.grow(sight).has_point(at)
+		var gap: float = at.distance_to(at.clamp(h.rect.position, h.rect.end))
+		var k := -1 if gap == 0.0 else tops.find_custom(func(p): return h.rect.has_point(Vector2(p.x, p.y)))
+		h.left = maxf(0.0, h.left - dt)
+		if k >= 0 or story < 0 or gap <= near + (KEEP if h.open else 0.0):
+			h.top = int(tops[k].z) if k >= 0 else story
+			h.left = CLOSE_SEC
+		h.open = h.left > 0.0
+		h.layers[-1].set_instance_shader_parameter("dim", 1.0 if story < h.layers.size() - 1 else 0.0)  # 올려다보는 지붕에는 땅의 시야가 얼룩지지 않게
 		for f in h.layers.size():
-			var veil: bool = ride < 0 and above.any(func(p): return p.z == f and h.rect.has_point(Vector2(p.x, p.y)))
-			h.fades[f] = move_toward(h.fades[f], VEIL if veil else 1.0 if ride >= 0 or (h.open and f > story) else 0.0, dt / FADE_SEC)
+			h.fades[f] = move_toward(h.fades[f], 1.0 if ride >= 0 or (h.open and f > h.top) else 0.0, dt / FADE_SEC)
 			h.layers[f].visible = h.fades[f] < 1.0
 			h.layers[f].set_instance_shader_parameter("fade", h.fades[f])
 		for f in h.signs.size():
 			for s in h.signs[f]:
-				s.visible = h.rect.grow(SIGN_NEAR).has_point(at) and f == story and ride < 0
+				s.visible = h.open and f == h.top and gap <= SIGN_NEAR and ride < 0
 	if _under:
-		_under.visible = story < 0 or ride < 0 and _hatches.any(func(w): return w.grow(sight).has_point(at))
+		_under.visible = story < 0 or ride < 0 and _houses.any(func(h): return h.cellar and h.open)
 		for s in _under_signs:
 			s.visible = story < 0
 	for l in _leaves:
@@ -145,8 +150,8 @@ func update(dt: float, at: Vector2, story: int, sight: float, show: Dictionary, 
 		if l.swing != goal:
 			l.swing = move_toward(l.swing, goal, dt / (SLIDE_SEC if l.door.has("slide") else SWING_SEC))
 			l.blocks.set_instance_transform(l.i, _leaf(l.door, l.swing)[0])
-			if l.sign:
-				l.sign.visible = false
+		if l.sign:
+			l.sign.visible = l.door.key != "" and not roofed(Vector2(l.door.cell) + Vector2(0.5, 0.5))
 	for k in show.keys() + _holes.keys().filter(func(o): return not show.has(o)):
 		var old: Vector4 = _holes.get(k, Vector4.ZERO)
 		_holes[k] = show.get(k, old)
@@ -166,9 +171,17 @@ func shatter(cell: Vector2i, dir: Vector2i) -> void:
 	_panes.erase(key)
 
 
-## 지붕이 덮고 있어 안이 보이지 않는 자리인지
-func roofed(at: Vector2) -> bool:
-	return _houses.any(func(h): return not h.open and h.rect.has_point(at))
+## 지붕이나 위층이 덮고 있어 안이 보이지 않는 자리인지. pos는 지도 좌표
+func roofed(pos: Vector2) -> bool:
+	return _houses.any(func(h): return h.rect.has_point(Vector2(pos.x, fposmod(pos.y, _rows))) and (not h.open or h.top > _level(pos.y)))
+
+
+## 그 자리에서 보이는 맨 위층. story: 건물 밖과 닫힌 건물에서 쓰는 화면의 층
+func top(pos: Vector2, story: int) -> int:
+	for h in _houses:
+		if h.open and h.rect.has_point(Vector2(pos.x, fposmod(pos.y, _rows))):
+			return h.top
+	return story
 
 
 ## 그 자리의 바닥 높이: 층 높이 + 계단을 오르내린 만큼. pos는 지도 좌표 (위층은 rows줄씩 아래)

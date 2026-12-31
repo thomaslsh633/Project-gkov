@@ -177,14 +177,26 @@ static func on_map(sim, p: Vector2, alt: float) -> Vector2:
 	return p + Vector2(0, k * sim.rows if k < house(sim, p).get("floors", 0) else 0)
 
 
-## 층(story)만 고르고 겨눌 적은 없을 때 총이 향할 평면 거리: 위면 dir 쪽에서 그 층이 있는 첫 건물의 창가, 아래면 땅에서 벽이 나오는 곳까지. 없으면 far
-static func toward_story(sim, from: Vector2, dir: Vector2, story: int, far: float) -> float:
-	var at: Vector2 = sim.flat(from)
-	if story < sim.floor_of(from):
-		var out := through(Rect2(house(sim, from).get("rect", Rect2i())), at, dir).y + 0.1
-		return clampf(out + Grid.ray(sim.sky[0].walls, Vector2i(sim.layout.size.x, sim.rows), at + dir * out, dir, far), 1.0, far)
+## 층(story)만 고르고 겨눌 적은 없을 때 총이 향할 평면 거리. 땅이면 push(스틱을 민 정도 0~1)만큼: 땅이 보이기 시작하는 곳부터 far까지. 위층이면 dir 쪽에서 그 층이 있는 첫 건물의 창가, 없으면 far
+static func toward_story(sim, from: Vector2, dir: Vector2, story: int, far: float, push: float) -> float:
+	return lerpf(minf(_ground_from(sim, from, dir), far), far, push) if story == 0 else minf(far, front(sim, from, dir, story) + 1.0)
+
+
+## 위층의 from에서 dir 쪽 창밖으로 far까지 같은 층이 있는 건물이 없고 땅은 보이는지. 그러면 수평으로 쏜 총알은 허공으로 나간다
+static func over_ground(sim, from: Vector2, dir: Vector2, far: float) -> bool:
+	return _ground_from(sim, from, dir) < far and front(sim, from, dir, sim.floor_of(from)) > far and ray(sim, sim.flat(from), feet(sim, from) + CHEST, dir, 0.0, far) >= far - 0.01
+
+
+## 위층의 from에서 dir 쪽의 땅이 보이기 시작하는 평면 거리
+static func _ground_from(sim, from: Vector2, dir: Vector2) -> float:
+	return ledge(Rect2(house(sim, from).get("rect", Rect2i())), sim.flat(from), dir, feet(sim, from))
+
+
+## from에서 dir 쪽으로 story층이 있는 첫 건물까지의 평면 거리 (내가 있는 건물은 뺀다). 없으면 INF
+static func front(sim, from: Vector2, dir: Vector2, story: int) -> float:
+	var out := INF
 	for b in sim.layout.get("buildings", []):
-		var t := through(Rect2(b.rect), at, dir)
+		var t := through(Rect2(b.rect), sim.flat(from), dir)
 		if b.floors > story and t.x <= t.y and t.x > 0.0:
-			far = minf(far, t.x + 1.0)
-	return far
+			out = minf(out, t.x)
+	return out

@@ -83,7 +83,7 @@ var flak: Array = []     # 적이 드론에게 쏜 총알 {pos·dir: Vector3(가
 var cond: Dictionary     # 시간·날씨 (data/conditions.json). 빈 사전이면 맑은 낮과 같다
 var bullets: Array = []  # 날아가는 총알 {pos, dir, speed, left(남은 사거리), w(무기), by(-1 플레이어, 0+ 적, Gunplay.ALLY 동료), from(쏜 자리), alt(바닥에서 잰 높이), slope(1m마다 오르는 높이),
                          #  cover_from, lofty(높이로 나는 총알: pos는 평면 위치, alt는 땅에서 잰 높이)} (Gunplay.shoot)
-var top_story := 0       # 겨눌 수 있는 가장 높은 층 (건물의 맨 위층, 사격장 표적의 perch). 0이면 높이 조준이 없다
+var top_story := 0       # 이 지도의 가장 높은 층 (건물의 맨 위층, 사격장 표적의 perch). 실제로 겨눌 수 있는 층은 Gunplay.aim_top. 0이면 높이 조준이 없다
 var lens := Vector3.ZERO # 카메라의 자리 (화면이 채운다. 비어 있으면 높은 곳의 적도 제자리로 보고 방향을 잰다)
 var diff: Dictionary     # 난이도 배율 (RaidRules.difficulty 결과. 비우면 보통)
 var defs := {}           # 무기 칸 -> 부착물을 반영한 아이템 정의 (Bag.fit_gun)
@@ -117,7 +117,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"pos": center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "sprinting": false, "tired": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0, "assist": 0.0,
-		"slope": 0.0, "aim_story": 0, "story_pick": -1,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동)
+		"slope": 0.0, "aim_story": 0, "story_pick": -1, "push": 1.0,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동), 조준 스틱을 민 정도(0~1)
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "help_t": 0.0, "extract_t": 0.0,  # help_t: 쓰러진 동료를 일으킨 시간
 	}
@@ -250,7 +250,7 @@ func hud() -> Dictionary:
 		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
-		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": top_story if floor_of(player.pos) >= 0 else 0,
+		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": Gunplay.aim_top(self) if floor_of(player.pos) >= 0 else 0,
 		"bleeding": player.bleeding,
 		"status": _status(),
 		"heal": Supplies.quick_state(self, Supplies.pick_heal(self)),

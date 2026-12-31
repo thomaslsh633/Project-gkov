@@ -126,6 +126,7 @@ func _initialize() -> void:
 		_test_ally_engage_056()
 		_test_ally_report_056()
 		_test_blast_corner_0561()
+		_test_aim_down_057()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
 		_test_ally_gear_055()
@@ -3609,19 +3610,19 @@ func _test_windows_023() -> void:
 
 
 ## 건물 하나(3층)만 있는 고정 지도. 위층은 격자에서 rows줄씩 아래. 계단실은 (6, 5)부터 가로 4 × 세로 5칸
-func _tower_layout(wide := 24) -> Dictionary:
-	var L := _room_layout(wide, 72)
+func _tower_layout(wide := 24, floors := 3) -> Dictionary:
+	var L := _room_layout(wide, 24 * floors)
 	for i in range(wide * 24, L.walls.size()):
 		L.walls[i] = Grid.WALL
 	for x in wide:
 		_set_cell(L, x, 23, Grid.WALL)
 	L.extracts = [Vector2i(20, 20)]
 	L.rows = 24
-	var b := {"kind": "house", "rect": Rect2i(5, 5, 10, 9), "floors": 3, "stairs": [Vector2i(6, 5)]}
+	var b := {"kind": "house", "rect": Rect2i(5, 5, 10, 9), "floors": floors, "stairs": [Vector2i(6, 5)]}
 	L.buildings = [b]
-	for f in 3:
+	for f in floors:
 		MapGen._shell(L.walls, L.size, Rect2i(b.rect.position + Vector2i(0, 24 * f), b.rect.size))
-		MapGen._stairwell(L.walls, L.size, Vector2i(6, 5 + 24 * f), f, 3)
+		MapGen._stairwell(L.walls, L.size, Vector2i(6, 5 + 24 * f), f, floors)
 	for x in [10, 11]:  # 남쪽 출입구
 		Grid.put_side(L.walls, L.size, Vector2i(x, 13), Vector2i.DOWN, Grid.OPEN)
 	return L
@@ -3888,14 +3889,93 @@ func _test_heights_screen_051() -> void:
 		raid._physics_process(1.0 / 60.0)
 		raid._process(1.0 / 30.0)
 	var fades: Array = raid._blocks._houses[0].fades
-	check(is_equal_approx(fades[1], RaidBlocks.VEIL) and fades[0] == 0.0 and fades[2] == 1.0 and fades[3] == 1.0, "적이 보이는 층만 비침: %s" % [fades])
+	check(fades == [0.0, 0.0, 1.0, 1.0], "멀어도 보이는 적이 있는 층까지 열림: %s" % [fades])
 	check(raid.hud._bars.items.any(func(b): return b.get("story", "") == "▲2층"), "적의 옆에 ▲2층")
 	raid.sim.enemies[0].pos = Vector2(40.0, 20.0)
-	for i in 40:
+	for i in 60:
 		raid._physics_process(1.0 / 60.0)
 		raid._process(1.0 / 30.0)
-	check(raid._blocks._houses[0].fades[1] == 1.0, "안 보이면 다시 걷어 냄")
+	check(raid._blocks._houses[0].fades == [0.0, 0.0, 0.0, 0.0], "안 보이면 지붕과 외벽이 다시 섬")
+	# 땅에서 3층을 고르면 그 건물이 3층까지, 놓으면 다시 닫힌다. 드론은 멀리서도 연다
+	var hold := func(input: Dictionary, n := 60) -> Array:
+		for i in n:
+			raid.sim.tick(1.0 / 30.0, input if i > 0 or not input.has("raise") else {"aim": input.aim})
+			input.erase("raise")
+			raid._process(1.0 / 30.0)
+		return raid._blocks._houses[0].fades.duplicate()
+	raid.sim.tick(1.0 / 30.0, {"aim": Vector2.LEFT})
+	raid.sim.tick(1.0 / 30.0, {"aim": Vector2.LEFT, "raise": 2})
+	check(raid.sim.player.aim_story == 2 and hold.call({"aim": Vector2.LEFT}) == [0.0, 0.0, 0.0, 1.0] and raid._on_view(Vector2(12.5, 7.5 + 48)) and not raid._on_view(Vector2(24.5, 7.5 + 48)), "3층을 겨누면 멀어도 그 건물의 3층까지 보임")
+	check(hold.call({}) == [0.0, 0.0, 0.0, 0.0], "겨누기를 그만두면 닫힘")
+	raid.sim.player.pos = Vector2(22.5, 11.5)
+	check(hold.call({}) == [0.0, 1.0, 1.0, 1.0], "8m 안으로 다가가면 1층이 보임")
 	raid.free()
+
+
+## 0.57 위층에서 아래로 겨누기: 창밖에 같은 높이의 것이 없으면 저절로 땅을, 스틱을 민 만큼 멀리. 올려 겨누는 것은 3층까지, 내려 겨누는 것은 몇 층에서든 땅까지
+func _test_aim_down_057() -> void:
+	var T := _tower_layout(60, 5)
+	for f in range(1, 5):
+		Grid.put_side(T.walls, T.size, Vector2i(14, 24 * f + 11), Vector2i.RIGHT, Grid.WINDOW)
+	var sim := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	sim.enemies = [_idle_enemy(Vector2(1.5, 20.5), Vector2.LEFT)]
+	var foe: Dictionary = sim.enemies[0]
+	foe.merge({"id": "target_dummy", "hp": 1e6, "hp_max": 1e6}, true)
+	var dead := float(db.rules.controls.aim_dead)
+	var look := func(who: RaidSim, at: Vector2, push: float, raise := 0) -> Dictionary:  # at에서 스틱을 push만큼 밀고 0.9초
+		who.tick(0.03, {})
+		who.player.pos = at
+		who.player.facing = Vector2.RIGHT
+		for i in 30:
+			who.tick(0.03, {"aim": Vector2.RIGHT * lerpf(dead, 1.0, push), "raise": raise if i == 5 else 0})
+		return who.player
+	var aim := func(at: Vector2, push: float, raise := 0) -> Dictionary: return look.call(sim, at, push, raise)
+	for f in range(1, 5):
+		var at := Vector2(14.6, 24 * f + 11.5)
+		var first := 0.4 * (f * Grid.STORY + Heights.EYE) / (Heights.EYE - Grid.SILL_HEIGHT)  # 땅이 보이기 시작하는 거리
+		var goes := []
+		for push in [0.01, 0.5, 1.0]:
+			var p: Dictionary = aim.call(at, push)
+			goes.append(-f * Grid.STORY / p.slope)
+			foe.pos = sim.flat(at) + Vector2(goes[-1], 0)
+			if goes[-1] < 19.0:
+				check(p.aim_story == 0 and Gunplay.aim(sim).enemy == 0, "%d층에서 스틱을 %d%% 밀면 그 거리의 땅을 맞힘: %.1fm" % [f + 1, push * 100, goes[-1]])
+			foe.pos = Vector2(1.5, 20.5)
+		check(absf(goes[0] - first) < 0.4 and absf(goes[1] - (first + 20.0) / 2.0) < 0.4 and absf(goes[2] - 20.0) < 0.2, "%d층: 땅이 보이기 시작하는 곳부터 사거리까지: %s (%.1f)" % [f + 1, goes, first])
+	check(aim.call(Vector2(9.5, 24 + 11.5), 1.0).aim_story == 1 and aim.call(Vector2(14.6, 24 + 9.5), 1.0).aim_story == 1, "창에서 멀거나 벽을 보면 내 층 그대로")
+	sim.tick(0.03, {})
+	sim.player.facing = Vector2.RIGHT
+	sim.player.pos = Vector2(14.6, 24 + 11.5)
+	sim.tick(0.03, {"move": Vector2(0.3, 0)})
+	check(sim.player.aim_story == 1, "겨누지 않고 걸을 때는 내 층")
+
+	# 고를 수 있는 층: 땅에서는 3층까지, 5층에서는 1~5층 모두
+	check(sim.top_story == 4 and aim.call(Vector2(30.5, 11.5), 1.0, 4).story_pick == 2 and sim.hud().top_story == 2, "땅에서 올려 겨누는 것은 3층까지: %d층" % (sim.player.story_pick + 1))
+	var five := Vector2(14.6, 96 + 11.5)
+	check(aim.call(five, 1.0, -9).story_pick == 0 and sim.hud().top_story == 4 and aim.call(five, 1.0, 1).story_pick == 1, "5층에서는 땅까지 내려 겨눔")
+	sim.player.facing = Vector2.LEFT
+	sim.player.pos = Vector2(30.5, 11.5)
+	var spot := []
+	for f in [2, 3]:
+		foe.pos = Vector2(14.5, 24 * f + 11.5)
+		for i in 10:
+			sim.tick(0.03, {"aim": Vector2.LEFT} if i > 0 else {})
+		spot.append(foe.seen and Gunplay.auto_target(sim, 28.0, Vector2.LEFT) == 0)
+	check(spot == [true, false], "자동 조준도 3층까지: %s" % [spot])
+
+	# 옆 건물: 같은 높이에 있으면 내 층 그대로, 3층에서 2층을 고르면 앞의 담과 상관없이 그 창으로
+	T.buildings.append({"kind": "house", "rect": Rect2i(28, 5, 8, 9), "floors": 3, "stairs": []})
+	for f in 3:
+		MapGen._shell(T.walls, T.size, Rect2i(28, 5 + 24 * f, 8, 9))
+		Grid.put_side(T.walls, T.size, Vector2i(28, 24 * f + 11), Vector2i.LEFT, Grid.WINDOW)
+	for y in range(8, 15):
+		Grid.put_side(T.walls, T.size, Vector2i(18, y), Vector2i.LEFT, Grid.WALL)
+	var next := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	next.enemies = []
+	var three := Vector2(14.6, 48 + 11.5)
+	check(look.call(next, three, 1.0).aim_story == 2 and absf(Heights.front(next, three, Vector2.RIGHT, 2) - 13.4) < 0.01 and Heights.front(next, three, Vector2.RIGHT, 3) == INF, "옆 건물에 같은 층이 있으면 그대로 겨눔")
+	check(look.call(next, three, 1.0, -1).aim_story == 1 and Gunplay.aim(next).pos.x > 28.5, "3층에서 옆 건물 2층의 창으로 들어감: %s" % Gunplay.aim(next).pos)
+	check(look.call(next, Vector2(14.6, 96 + 11.5), 1.0).aim_story == 0, "더 높은 층에서는 옆 건물 위로 땅을 겨눔")
 
 
 ## 0.52: 스킬 트리 – 앞 스킬·레벨·크레딧 조건, 저장, 능력치가 실제 규칙과 레이드에 닿는지
@@ -7674,17 +7754,17 @@ func _test_buildings() -> void:
 	_run(sim, 4.0)
 	check(sim.floor_of(sim.enemies[0].pos) == 1 and sim.enemies[0].state == "attack", "쫓던 적이 계단으로 따라옴")
 
-	# 화면: 시야 거리 밖이면 지붕이 덮고, 안이면 위층과 지붕이 통째로 걷히고, 오를 때마다 그 층이 켜진다
+	# 화면: 멀면 지붕이 덮고, 가까우면 위층과 지붕이 통째로 걷히고, 오를 때마다 그 층이 켜진다
 	var blocks := RaidBlocks.new()
 	blocks.setup(sim.layout)
 	var h: Dictionary = blocks._houses[0]
 	var shown := func(): return h.layers.map(func(l): return l.visible)
 	blocks.update(1.0, Vector2(20, 20), 0, 5.0, {})
-	check(shown.call() == [true, true, true, true] and blocks.roofed(Vector2(10, 10)), "시야 거리 밖에서는 지붕이 안을 가림")
+	check(shown.call() == [true, true, true, true] and blocks.roofed(Vector2(10, 10)), "먼 건물은 지붕이 안을 가림")
 	blocks.update(0.1, Vector2(20, 20), 0, 8.0, {})
 	check(h.fades[3] > 0.0 and h.fades[3] < 1.0, "지붕은 서서히 걷힘")
 	blocks.update(1.0, Vector2(20, 20), 0, 8.0, {})
-	check(shown.call() == [true, false, false, false] and not blocks.roofed(Vector2(10, 10)) and not h.signs[0][0].visible, "시야 거리 안의 건물은 떨어져 있어도 1층 천장이 모두 걷힘 (이름표는 가까이에서만)")
+	check(shown.call() == [true, false, false, false] and not blocks.roofed(Vector2(10, 10)) and not h.signs[0][0].visible, "가까운 건물은 떨어져 있어도 1층 천장이 모두 걷힘 (이름표는 가까이에서만)")
 	blocks.update(1.0, Vector2(10, 15.5), 0, 8.0, {})
 	check(h.signs[0][0].visible, "다가가면 이름표가 보임")
 	blocks.update(1.0, Vector2(10, 10), 1, 8.0, {})
@@ -7694,7 +7774,16 @@ func _test_buildings() -> void:
 	blocks.update(1.0, Vector2(10, 15.5), 1, 8.0, {})
 	check(shown.call() == [true, true, false, false], "다른 건물 2층에서 창밖으로 보는 옆 건물은 그 층까지 걷힘")
 	blocks.update(1.0, Vector2(20, 20), 1, 5.0, {})
-	check(shown.call() == [true, true, true, true], "2층에서도 시야 거리 밖의 건물은 덮인 그대로")
+	check(shown.call() == [true, true, true, true], "2층에서도 먼 건물은 덮인 그대로")
+	var step := func(x: float, tops := [], sec := 1.0) -> Array:  # 건물에서 x미터 떨어져 sec초
+		for i in roundi(sec * 20.0):
+			blocks.update(0.05, Vector2(15.0 + x, 10), 0, RaidBlocks.NEAR, {}, -1, tops)
+		return shown.call()
+	check(step.call(8.5) == [true, true, true, true] and step.call(7.5) == [true, false, false, false] and step.call(8.5, [], 3.0) == [true, false, false, false], "8m 안에서 열리고, 9m까지는 열린 채")
+	check(step.call(9.5, [], 0.9) == [true, false, false, false] and step.call(9.5, [], 0.5) == [true, true, true, true], "9m 밖으로 나가면 1초 뒤에 닫힘")
+	var third := [Vector3(14.9, 10, 2), Vector3(14.9, 10, 1)]
+	check(step.call(15.0, third) == [true, true, true, false] and blocks.roofed(Vector2(10, 10)) and not blocks.roofed(Vector2(10, 58)) and blocks.top(Vector2(10, 10), 0) == 2 and blocks.top(Vector2(30, 10), 0) == 0, "겨눈 건물은 멀어도 그 층까지, 아래층은 덮인 그대로")
+	check(step.call(-3.0, third) == [true, false, false, false], "내가 들어가 있는 건물은 늘 내 층")
 	var half := RaidBlocks.STORY / 2.0
 	var smooth := true
 	for f in 2:  # 서쪽 줄로 올라 층계참에서 돌아 동쪽 줄로: 높이가 끊기지 않고 한 층 오른다

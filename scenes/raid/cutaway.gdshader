@@ -8,6 +8,7 @@ shader_type spatial;
 uniform vec4 holes[16];        // xyz = 대상의 발밑에서 1m 위, w = 구멍 반지름(m)
 uniform int hole_count = 0;
 instance uniform float fade = 0.0;
+instance uniform float dim = 0.0;  // 1이면 mask와 상관없이 고르게 어둡다 (올려다보는 지붕)
 uniform sampler2D mask : filter_linear, repeat_disable;  // 흰색 = 보임
 uniform vec2 size = vec2(1.0);  // mask가 덮는 크기(m)
 uniform float darkness = 0.0;
@@ -41,8 +42,8 @@ void fragment() {
 		float along = dot(to, dir);
 		vec2 off = world.xz - holes[i].xz;
 		vec2 near = normalize(CAMERA_POSITION_WORLD.xz - holes[i].xz);
-		// 대상보다 카메라 쪽에 선 벽이거나 머리 위 지붕. 뒤의 벽은 가리지 않으니 둔다
-		bool front = dot(off, across) * dot(near, across) > 0.1 || world.y > holes[i].y + 1.45;
+		// 대상보다 카메라 쪽에 선 벽이거나 머리 위의 지붕과 바닥판(발밑에서 2.41m부터). 뒤의 벽(2.4m까지)은 가리지 않으니 둔다
+		bool front = dot(off, across) * dot(near, across) > 0.1 || world.y > holes[i].y + 1.405;
 		if (front && distance(world, CAMERA_POSITION_WORLD) < along && world.y > holes[i].y - 1.0 + STUB) {
 			cut = max(cut, (1.0 - LEFT) * (1.0 - smoothstep(holes[i].w * 0.65, holes[i].w, length(to - dir * along))));
 		}
@@ -63,5 +64,5 @@ void fragment() {
 		}
 		lit = abs(face.y) > 0.5 ? most : sum;
 	}
-	ALBEDO = COLOR.rgb * (1.0 - darkness * (1.0 - lit));
+	ALBEDO = COLOR.rgb * (1.0 - darkness * (1.0 - lit * (1.0 - dim)));
 }

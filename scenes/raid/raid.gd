@@ -12,6 +12,7 @@ const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const Grid = preload("res://core/grid.gd")
+const Heights = preload("res://core/heights.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const Throwables = preload("res://core/throwables.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
@@ -288,7 +289,7 @@ func _process(dt: float) -> void:
 	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 드론, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
 	var story := _story
 	var show := {"me": _hole(sim.player.pos, HOLE_BODY)}
-	_player.visible = _on_view(sim.player.pos)  # 드론이 나보다 아래층 높이에 있으면 내 층은 걷혀 있다
+	_player.visible = not _flying or _on_view(sim.player.pos)  # 드론이 나보다 아래층 높이에 있으면 내 층은 걷혀 있다
 	_drone.visible = not sim.drone.is_empty() and sim.drone.story <= story and story >= 0 and _ride < 0
 	if _drone.visible:
 		_drone.follow(sim.drone, Drone.ground(sim), dt)
@@ -309,15 +310,15 @@ func _process(dt: float) -> void:
 			_crates[i].visible = full and _on_view(c.pos)
 			if c.get("pile", false):  # 엘리베이터 안에 버린 것은 함께 움직인다
 				_crates[i].position = _at(c.pos, 0.1)
-		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(sim.flat(c.pos)):
+		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(c.pos):
 			show["crate%d" % i] = _hole(c.pos, HOLE_CRATE)
 	for i in _npcs.size():
 		_place(_npcs[i], sim.npcs[i], false)
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
-	var upper: Array = sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > maxi(story, 0)).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
-	_blocks.update(dt, here, story, eye.far, show, _ride, upper)
+	var tops := _aimed_floor() + sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > 0).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
+	_blocks.update(dt, here, story, eye.far if _flying else minf(eye.far, RaidBlocks.NEAR), show, _ride, tops)
 	_update_fog(dt, story, eye)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
@@ -461,11 +462,21 @@ func _hole(p: Vector2, radius: float) -> Vector4:
 	return Vector4(at.x, at.y, at.z, radius)
 
 
+## 위층을 겨누고 있으면 조준선이 처음 닿는 건물의 그 층 (RaidBlocks.update의 tops)
+func _aimed_floor() -> Array:
+	var p: Dictionary = sim.player
+	if _flying or p.aim_story < 1 or not (p.aiming or p.trigger):
+		return []
+	var far := Heights.front(sim, p.pos, p.facing, p.aim_story)
+	var at: Vector2 = sim.flat(p.pos) + p.facing * (far + 0.05)
+	return [Vector3(at.x, at.y, p.aim_story)] if far <= Senses.vision_range(sim) else []
+
+
 ## 화면이 보는 층이거나 그 아래인지 (위층의 물건은 그리지 않는다. 지상에서는 지하의 것도). 엘리베이터로 움직이는 동안에는 그 안만
 func _on_view(p: Vector2) -> bool:
 	if _ride >= 0:
 		return Lift.inside(sim, sim.lifts[_ride], p)
-	return sim.floor_of(p) <= _story and not sim.apart(p, sim.player.pos)
+	return sim.floor_of(p) <= _blocks.top(p, _story) and not sim.apart(p, sim.player.pos)
 
 
 func _screen(p: Vector2, perch := 0) -> Vector2:

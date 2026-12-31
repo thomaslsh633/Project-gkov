@@ -119,7 +119,8 @@ const SHAPE := {
 		"controls": {
 			"move_dead": "num>=0", "walk_zone": "num>0", "sprint_zone": "num>0", "aim_dead": "num>0",
 			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0",
-			"assist_deg": "num>=0", "assist_rate": "num>0"},  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
+			"assist_deg": "num>=0", "assist_rate": "num>0",  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
+			"aim_up": "int>0"},  # 올려 겨눌 수 있는 가장 높은 층 (내려 겨누는 것은 땅까지)
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"me": {"gun": "num>0", "head": "num>0", "melee": "num>0", "blast": "num>0", "range": "num>0", "bullet_speed": "num>0", "spread": "num>0", "reload": "num>0",
 			"heal_time": "num>0", "heal": "num>0", "bleed": "num>0", "wear": "num>0", "drone": "num>0", "search": "num>0", "extract": "num>0", "bag_slots": "int>=0"},  # 내 능력치의 처음 값: 배율과 더하는 배낭 칸

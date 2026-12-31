@@ -53,6 +53,7 @@ static func _fan(sim, dir: Vector2, deg: float, reach_at: Callable) -> PackedVec
 
 
 ## 자동 조준: 겨눈 방향 dir에서 적 쪽으로 부드럽게 당기고, 겨누는 층(aim_story)의 높이로 총을 기울인다. 적이 사라지면 같은 빠르기로 풀린다
+## 위층에서 창밖을 겨누는데 같은 높이에 아무것도 없으면 땅을 겨눈다. 땅에 닿는 거리는 스틱을 민 만큼(push)이다
 ## 직접 고른 층(story_pick)은 겨누는 동안 그대로고, 스틱과 사격 버튼을 모두 놓으면 자동(-1)으로 돌아간다
 static func assist(sim, dt: float, on: bool) -> void:
 	var p: Dictionary = sim.player
@@ -74,8 +75,11 @@ static func assist(sim, dt: float, on: bool) -> void:
 		goal = dir.angle_to(to)
 		far = to.length()
 		p.aim_story = _story_of(sim, sim.enemies[target])
-	elif p.aim_story != mine:
-		far = Heights.toward_story(sim, p.pos, dir, p.aim_story, far)
+	else:
+		if on and mine > 0 and p.story_pick < 0 and Heights.over_ground(sim, p.pos, dir, far):
+			p.aim_story = 0
+		if p.aim_story != mine:
+			far = Heights.toward_story(sim, p.pos, dir, p.aim_story, far, p.push)
 	var k := 1.0 - exp(-dt * float(sim.ctl.assist_rate))
 	p.assist = lerpf(p.assist, goal, k)
 	p.slope = lerpf(p.slope, (p.aim_story - mine) * Grid.STORY / maxf(far, 0.5), k)
@@ -88,11 +92,12 @@ static func assist(sim, dt: float, on: bool) -> void:
 ## 층을 직접 골랐으면 그 층의 적만. 다른 층의 적은 지금 보일 때만(e.seen) 겨누고, 한 층 높이에 닿지 않는 무기(칼)는 겨누지 않는다
 static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 	var best := -1
+	var high := aim_top(sim)
 	var half := deg_to_rad(maxf(float(sim.ctl.assist_deg), handling(sim, "assist_deg", 0.0)))
 	var best_d := max_range
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
-		if e.hp <= 0.0 or (sim.player.story_pick >= 0 and _story_of(sim, e) != sim.player.story_pick):
+		if e.hp <= 0.0 or _story_of(sim, e) > high or (sim.player.story_pick >= 0 and _story_of(sim, e) != sim.player.story_pick):
 			continue
 		var level: bool = e.perch == 0 and not Heights.split(sim, sim.player.pos, e.pos)
 		var d: float = sim.toward(sim.player.pos, e.pos).length()
@@ -101,6 +106,11 @@ static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 			best = i
 			best_d = d
 	return best
+
+
+## 겨눌 수 있는 가장 높은 층 (0 = 1층): 올려 쏘는 것은 rules.controls.aim_up층까지, 내가 선 층은 늘. 내려 쏘는 것은 몇 층에서든 땅까지
+static func aim_top(sim) -> int:
+	return maxi(sim.floor_of(sim.player.pos), mini(sim.top_story, int(sim.ctl.aim_up) - 1))
 
 
 ## 적이 몇 층 높이에 있는지 (0 = 1층)
