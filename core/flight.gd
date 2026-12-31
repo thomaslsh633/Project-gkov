@@ -47,7 +47,7 @@ static func clears(pr: Dictionary, shot: Dictionary, out: float) -> bool:
 
 
 ## from(지도 좌표)에서 shot = aim()의 속도로 던진 물건의 길. sec초까지 또는 멈출 때까지.
-## [{t: 초, flat: 평면 자리, alt: 땅에서 잰 높이, pos: 지도 좌표, y: 그 층의 바닥에서 잰 높이, roof: 지붕 위인지}]
+## [{t: 초, flat: 평면 자리, alt: 땅에서 잰 높이, pos: 지도 좌표, y: 그 층의 바닥에서 잰 높이(그리기용. 지붕 위면 그려진 지붕의 윗면에 맞춘다), roof: 지붕 위인지}]
 static func path(sim, from: Vector2, shot: Dictionary, sec: float) -> Array:
 	Drone.open_sky(sim)
 	var pr: Dictionary = sim.rules.player
@@ -121,7 +121,7 @@ static func _room(sim, under: bool, p: Vector2, alt: float) -> Dictionary:
 	var top := base + Grid.STORY if under or story + 1 < floors else Heights.base(floors)
 	var roof := floors > 0 and not inside
 	var cover := not roof and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(_map(sim, under, p, story))) == Grid.COVER
-	return {"story": story, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside else INF, "inside": inside, "roof": roof}
+	return {"story": story, "lift": floors * Grid.STORY + Drone.ROOF - base if roof else 0.0, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside else INF, "inside": inside, "roof": roof}
 
 
 ## p에서 dir로 far까지 가다 벽·담·창턱·낮은 엄폐물에 부딪히는 거리 (없으면 far)
@@ -137,4 +137,4 @@ static func _map(sim, under: bool, p: Vector2, story: int) -> Vector2:
 
 
 static func _point(sim, under: bool, room: Dictionary, p: Vector2, alt: float, t: float) -> Dictionary:
-	return {"t": t, "flat": p, "alt": alt, "pos": _map(sim, under, p, room.story), "y": alt - room.story * Grid.STORY, "roof": room.roof}
+	return {"t": t, "flat": p, "alt": alt, "pos": _map(sim, under, p, room.story), "y": alt - room.story * Grid.STORY + room.lift, "roof": room.roof}

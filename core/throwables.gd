@@ -13,7 +13,6 @@ const Heights = preload("res://core/heights.gd")
 const Flight = preload("res://core/flight.gd")
 
 const SILL := 0.3  # 창 너머로 던지면 벽에서 적어도 이만큼 밖에 떨어진다 (m)
-const EDGES := [Vector2.ZERO, Vector2(0.3, 0.3), Vector2(-0.3, 0.3), Vector2(0.3, -0.3), Vector2(-0.3, -0.3)]  # 칸 안 어디에 서도 벽 뒤인지 볼 때
 
 
 ## 투척 버튼이 던질 물건: 배낭·주머니 앞쪽부터. 없으면 ""
@@ -173,7 +172,7 @@ static func way_out(sim, from: Vector2, at: Vector2, radius: float, steps: int) 
 				seen.append(c)
 				back.append(i)
 				var p: Vector2 = sim.center(c)
-				if p.distance_to(at) > radius + 0.5 or EDGES.all(func(o): return not Cover.open(sim, at, p + o)):
+				if p.distance_to(at) > radius + 0.5 or not Cover.open(sim, at, p):
 					var way := []
 					var k := seen.size() - 1
 					while k > 0:
@@ -211,7 +210,7 @@ static func explode(sim, at: Vector2, d: Dictionary, foe := false) -> void:
 ## 폭발이 그 자리에 주는 무기 수치 (가장자리의 피해는 rules.blast_edge_mult배). 안 닿으면 빈 사전
 static func _blast(sim, at: Vector2, pos: Vector2, d: Dictionary) -> Dictionary:
 	var ratio := at.distance_to(pos) / float(d.radius)
-	if ratio > 1.0 or not Grid.line_of_sight(sim.layout.walls, sim.layout.size, at, pos, 0.0):
+	if ratio > 1.0 or not Cover.open(sim, at, pos):
 		return {}
 	var w := d.duplicate()
 	w.damage = float(d.damage) * lerpf(1.0, float(sim.rules.blast_edge_mult), ratio)

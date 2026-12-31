@@ -125,6 +125,7 @@ func _initialize() -> void:
 		_test_ally_fight_053()
 		_test_ally_engage_056()
 		_test_ally_report_056()
+		_test_blast_corner_0561()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
 		_test_ally_gear_055()
@@ -1886,6 +1887,33 @@ func _test_ally_report_056() -> void:
 	check(tell.call(1.0).is_empty(), "쓰러져 있으면 알리지 못함")
 
 
+## 0.56.1 폭발은 몸의 한쪽이라도 드러나면 닿는다: 모서리 바로 옆에 멈춘 수류탄이 트인 곳에 선 적을 비껴가지 않는다
+func _test_blast_corner_0561() -> void:
+	var L := _room_layout(30, 24)
+	for y in range(12, 18):
+		_set_cell(L, 14, y, Grid.COVER)
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(3.5, 3.5)
+	var frag: Dictionary = db.items.throw_frag["throw"]
+	var hurt := func(at: Vector2, pos: Vector2) -> bool:
+		sim.enemies = [_idle_enemy(pos, Vector2.UP)]
+		sim.enemies[0].hp = 500.0
+		Throwables.explode(sim, at, frag)
+		return sim.enemies[0].hp < 500.0
+	var at := Vector2(15.04, 12.4)  # 상자 옆면에 붙어 멈춤
+	check(not Grid.line_of_sight(L.walls, L.size, at, Vector2(14.6, 10.2), 0.0), "가운데끼리는 상자의 모서리에 걸린다")
+	check(hurt.call(at, Vector2(14.6, 10.2)), "트인 곳에 반쯤 드러난 적은 다침")
+	check(not hurt.call(at, Vector2(13.5, 13.5)), "상자 뒤에 숨은 적은 안전함")
+	check(not hurt.call(at, Vector2(14.0 - 0.301, 12.4)), "상자에 바짝 붙어도 안전함")
+	sim.player.pos = Vector2(14.6, 10.2)
+	var hp: float = sim.player.hp
+	hurt.call(at, Vector2(3.5, 3.5))
+	check(sim.player.hp < hp, "나에게도 같은 규칙")
+	for from in [Vector2(14.6, 10.2), Vector2(16.5, 12.5)]:
+		var way := Throwables.way_out(sim, from, at, float(frag.radius), 8)
+		check(not way.is_empty() and (way[-1].distance_to(at) > float(frag.radius) or not hurt.call(at, way[-1])), "적이 피해 간 자리는 실제로 안전함: %s" % [way])
+
+
 ## 0.53 엄호: 내가 위험하면 엄호하며, 적도 나와 동료 가운데 하나를 고른다
 func _test_ally_fight_053() -> void:
 	var sim
@@ -3625,6 +3653,17 @@ func _test_throw_054() -> void:
 		sim.player.aim_story = story
 		over.append(land.call(Vector2(14.5, 48 + 11.5), 14.0))
 	check(over.map(func(p): return sim.floor_of(p)) == [1, 0] and over.all(func(p): return p.x > 24.0), "3층에서 옆 건물의 겨눈 층으로: %s" % [over])
+
+	# 단층 지붕에 떨어지면 표시가 그려진 지붕의 윗면에 놓인다 (0.56.1. 지붕 속에 묻혀 안 보이던 것)
+	var low := _tower_layout(44)
+	Grid.put_side(low.walls, low.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	low.buildings.append({"kind": "house", "rect": Rect2i(18, 5, 12, 12), "floors": 1, "stairs": []})
+	MapGen._shell(low.walls, low.size, Rect2i(18, 5, 12, 12))
+	var eaves := RaidSim.new(db, "factory", _raid_loadout(), 1, low)
+	eaves.player.facing = Vector2.RIGHT
+	eaves.player.pos = Vector2(14.5, 24 + 11.5)
+	var top: Dictionary = Throwables.spot(eaves, "throw_frag", 0.6)
+	check(top.way[-1].roof and is_equal_approx(top.y, Grid.STORY + 0.15), "단층 지붕 위의 표시: %.2f" % top.y)
 
 	# 실제로 던지면 창을 깨고 보여 준 자리에서 터져 그 층의 적만 다친다. 창가의 나는 안전하다
 	sim.loadout.backpack.append(Inventory.new_stack(db.items, "throw_frag", 3))

@@ -7,6 +7,7 @@ const Heights = preload("res://core/heights.gd")
 const SIDES := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const TOWARD := 2.5    # 지금보다 이만큼(m) 넘게 나에게 다가가야 닿는 자리는 뺀다: 숨으려고 총구 앞으로 뛰어들지 않게
 const FIGHT := 0.35    # 싸우기 좋은 거리: 무기 사거리의 이 비율
+const EDGES := [Vector2.ZERO, Vector2(0.3, 0.3), Vector2(-0.3, 0.3), Vector2(0.3, -0.3), Vector2(-0.3, -0.3)]  # 몸의 가운데와 네 귀퉁이
 const FAR_COST := 0.4  # 좋은 거리에서 1m 벗어난 것은 이만큼 더 걷는 것과 같다
 
 
@@ -15,9 +16,9 @@ static func hits(sim, a: Vector2, b: Vector2) -> bool:
 	return Heights.clear(sim, a, b, Grid.OVER_COVER)
 
 
-## a에서 난 폭발이 b에 닿는지 (낮은 엄폐물도 막는다)
+## a에서 난 폭발이 b에 선 몸에 닿는지 (낮은 엄폐물도 막는다). 몸의 한쪽이라도 드러나면 닿는다: 가운데만 보면 모서리 옆의 폭발이 트인 곳에 선 몸을 비껴간다
 static func open(sim, a: Vector2, b: Vector2) -> bool:
-	return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b, 0.0)
+	return EDGES.any(func(o): return Grid.line_of_sight(sim.layout.walls, sim.layout.size, a, b + o, 0.0))
 
 
 ## 서로 막힘없이 맞힐 수 있는지. 옆으로 도는 적은 내 엄폐물이 소용없는 이런 자리를 찾는다
