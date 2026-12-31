@@ -123,12 +123,14 @@ func _initialize() -> void:
 		_test_ally_rules_053()
 		_test_ally_follow_053()
 		_test_ally_fight_053()
+		_test_ally_engage_0551()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
 		_test_ally_gear_055()
 		_test_ally_trade_055()
 		_test_ally_collect_055()
 		_test_ally_settle_055()
+		_test_smooth_steps_0551()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -154,6 +156,7 @@ func _initialize() -> void:
 		_test_ally_raid_screen_053()
 		_test_ally_base_screen_053()
 		await _test_ally_window_055()
+		_test_base_steps_0551()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -1733,21 +1736,64 @@ func _test_ally_follow_053() -> void:
 		check(up.floor_of(up.ally.pos) == 2, "3층까지 따라옴 (%s)" % ("함께 타고" if ride else "계단으로"))
 
 
-## 0.53 엄호: 교전에 들어간 적만 쏘고, 내가 위험하면 엄호하며, 적도 나와 동료 가운데 하나를 고른다
-func _test_ally_fight_053() -> void:
-	var sim = _with_ally(_room_layout(30, 20), Vector2(6.5, 10.5))
-	sim.enemies = [_idle_enemy(Vector2(18.5, 10.5), Vector2.RIGHT)]
-	check(not "shot" in _run(sim, 3.0), "나를 모르는 적은 쏘지 않음")
-	sim.enemies[0].facing = Vector2.LEFT
-	sim.player.pos = Vector2(6.5, 10.5)
-	sim.cond = {"enemy_vision": 0.5}  # 12m 앞의 나는 안 보이고
-	sim.ally.pos = Vector2(14.5, 10.5)  # 4m 앞의 동료는 보일 거리
-	sim.ally.order = "hold"
-	sim.ally.post = sim.ally.pos
-	_run(sim, 3.0)
-	check(sim.enemies[0].state == "patrol", "순찰하는 적은 동료를 알아보지 않음")
-	sim.cond = {}
+## 0.55.1 내가 들키지 않았어도 동료와 적은 서로 알아보고 쏜다. 나는 숨어 있고 동료만 앞에 세워 둔다
+func _test_ally_engage_0551() -> void:
+	var near := float(db.allies.scout.engage_range)
+	var stand := func(gap: float, dir: Vector2, L: Dictionary) -> RefCounted:
+		var sim = _with_ally(L, Vector2(2.5, 2.5))
+		sim.ally.pos = Vector2(10.5, 12.5)
+		sim.ally.order = "hold"
+		sim.ally.post = sim.ally.pos
+		var e := _idle_enemy(Vector2(10.5 + gap, 12.5), dir)
+		e.merge({"hp": 500.0, "hp_max": 500.0, "gaze": dir}, true)
+		sim.enemies = [e]
+		return sim
+	var by := func(sim, sec: float) -> Dictionary:  # 쏜 쪽 -> 발 수. 나와 동료는 안 죽는다
+		var out := {}
+		for i in int(sec * 30):
+			sim.player.hp = 200.0
+			sim.ally.hp = sim.ally.hp_max
+			sim.tick(1.0 / 30.0, {})
+			for ev in sim.events.filter(func(ev): return ev.type == "shot"):
+				out[ev.by] = out.get(ev.by, 0) + 1
+		return out
+	var room := _room_layout(40, 24)
+	for y in range(1, 8):
+		_set_cell(room, 6, y, Grid.WALL)  # 나는 벽 뒤
+	for x in range(1, 7):
+		_set_cell(room, x, 7, Grid.WALL)
 
+	var sim = stand.call(near - 1.0, Vector2.RIGHT, room)
+	var shots: Dictionary = by.call(sim, 4.0)
+	check(shots.get(Gunplay.ALLY, 0) > 5 and shots.get(0, 0) > 0 and sim.enemies[0].mate and sim.enemies[0].hp < 500.0, "등 돌린 적에게 먼저 쏘고, 맞은 적은 동료에게 쏨: %s" % shots)
+	sim = stand.call(near + 2.0, Vector2.RIGHT, room)
+	check(by.call(sim, 3.0).is_empty() and sim.enemies[0].state == "patrol", "멀리서 등 돌린 적은 건드리지 않음")
+	sim = stand.call(near + 2.0, Vector2.LEFT, room)
+	sim.ally.gun = sim.ally.gun.duplicate()
+	sim.ally.gun.range = 1.0  # 동료는 못 쏜다: 적이 스스로 알아보는지만 본다
+	sim.tick(1.0 / 30.0, {})
+	check(sim.enemies[0].glimpse and sim.enemies[0].last_known == sim.ally.pos, "적은 동료를 보면 먼저 의심")
+	shots = by.call(sim, 6.0)
+	check(sim.enemies[0].state == "attack" and shots.get(0, 0) > 0 and shots.get(Gunplay.ALLY, 0) == 0, "순찰하던 적이 동료를 알아보고 쏨: %s" % shots)
+	sim = stand.call(near + 2.0, Vector2.UP, room)
+	sim.enemies[0].state = "search"
+	sim.enemies[0].wait_t = 99.0
+	shots = by.call(sim, 2.0)
+	check(shots.get(Gunplay.ALLY, 0) > 3, "찾으러 다니는 적은 총이 닿으면 쏨: %s" % shots)
+
+	# 풀숲에 가만히 있는 동료는 가까워야 보인다
+	var bush := room.duplicate(true)
+	_set_cell(bush, 10, 12, Grid.GRASS)
+	sim = stand.call(near + 2.0, Vector2.LEFT, bush)
+	sim.ally.moving = false
+	check(not EnemyAI._picks_mate(sim, sim.enemies[0], false), "풀숲의 동료는 안 보임")
+	sim.enemies[0].pos.x = 13.5
+	check(EnemyAI._picks_mate(sim, sim.enemies[0], false), "가까우면 풀숲에서도 보임")
+
+
+## 0.53 엄호: 내가 위험하면 엄호하며, 적도 나와 동료 가운데 하나를 고른다
+func _test_ally_fight_053() -> void:
+	var sim
 	var foe := func(at: Vector2, hp := 500.0) -> Dictionary:
 		var e := _idle_enemy(at, Vector2.LEFT)
 		e.merge({"id": "rifleman", "state": "attack", "last_known": Vector2(6.5, 10.5), "hp": hp, "hp_max": hp, "mag": 30}, true)
@@ -2221,6 +2267,85 @@ func _test_ally_window_055() -> void:
 	_find_button(w, "소프카에게").pressed.emit()
 	check(_in_kit(sim, "gold_watch") == 1 and sim.crates[-1].items.is_empty(), "전리품을 바로 소프카에게")
 	raid.free()
+
+
+## 빠르기가 1초에 바뀐 양(m/s)과 걷다가 멈춘 횟수: 버벅이면 커진다
+func _rough(speeds: Array, fps: float) -> Array:
+	var sum := 0.0
+	var stops := 0
+	for i in range(1, speeds.size()):
+		sum += absf(speeds[i] - speeds[i - 1])
+		stops += int(speeds[i] < 0.1 and speeds[i - 1] >= 0.1)
+	return [sum / (speeds.size() / fps), stops]
+
+
+## 0.55.1 내가 천천히 걸을 때 따라오는 동료와 다가오는 적, 줄지어 걷는 적이 멈췄다 가기를 되풀이하지 않는다
+func _test_smooth_steps_0551() -> void:
+	var dt := 1.0 / 60.0
+	var L := _room_layout(70, 40)
+	for who in ["동료", "약탈자"]:
+		var sim = _with_ally(L, Vector2(8.5, 12.5)) if who == "동료" else RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+		sim.player.pos = Vector2(8.5, 12.5)
+		if who == "약탈자":
+			sim.diff = sim.diff.duplicate()
+			sim.diff.enemy_damage = 0.0
+			sim.enemies = [_idle_enemy(Vector2(7.0, 12.5), Vector2.RIGHT)]
+			sim.enemies[0].state = "attack"
+		var e: Dictionary = sim.ally if who == "동료" else sim.enemies[0]
+		for way in [0.0, 0.4]:  # 칸을 따라 곧게, 비스듬히
+			var v := []
+			for i in 60 * 5:
+				sim.tick(dt, {"move": Vector2.from_angle(way + 0.1 * sin(i * 0.4)) * 0.4})  # 손끝의 떨림
+				v.append(e.vel.length())
+			var r := _rough(v.slice(90), 60.0)
+			check(r[0] < 1.5 and r[1] == 0 and absf(v[-1] - 2.0) < 0.2, "%s: 걷는 나를 같은 빠르기로 따라옴 (떨림 %.1f, 멈춤 %d, %.2fm/s)" % [who, r[0], r[1], v[-1]])
+		_run(sim, 2.0)
+		check(not e.moving and e.vel == Vector2.ZERO, "%s: 내가 서면 멈춤" % who)
+
+	# 순찰하는 둘이 바싹 붙어 걸어도 뒤쪽이 섰다 가지 않는다
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(60, 35)
+	sim.enemies = [_idle_enemy(Vector2(8.5, 6.5), Vector2.RIGHT), _idle_enemy(Vector2(7.8, 6.5), Vector2.RIGHT)]
+	for e in sim.enemies:
+		e.path = [Vector2(40.5, 6.5)]
+	var tail := []
+	for i in 60 * 6:
+		sim.tick(dt, {})
+		tail.append(sim.enemies[1].vel.length())
+	var r := _rough(tail.slice(60), 60.0)
+	check(r[0] < 0.5 and r[1] == 0 and sim.enemies[1].pos.x > 17.0, "뒤따르는 적도 고르게 걸음 (떨림 %.1f, 멈춤 %d, %.1f)" % [r[0], r[1], sim.enemies[1].pos.x])
+
+
+## 0.55.1 거점의 동료: 스틱을 조금만 밀어도 같은 빠르기로 따라오고, 다리가 멈춘 자세로 튀지 않는다
+func _test_base_steps_0551() -> void:
+	var base := Base.new()
+	root.add_child(base)
+	base.build(db, load("res://skins/player.png"), {})
+	base.set_process(false)
+	base.set_heeling(true)
+	var right := Vector2(base._cam.global_basis.x.x, base._cam.global_basis.x.z).normalized()
+	for push in [0.25, 0.5, 1.0]:
+		base.pos = Vector2(10.5, 7.0)
+		base._mate.position = Vector3(9.5, 0, 7.0)
+		base._stick.press(Vector2(200, 500))
+		var v := []
+		var snaps := 0
+		var leg := 0.0
+		for i in int(30 * 2.4 / push / float(db.base.move_speed)):  # 방 안에서 2.4m를 걷는 동안
+			base._stick.drag(Vector2(200, 500) + Vector2(right.x, -right.y) * TouchControls.STICK_RADIUS * push)
+			var was: Vector3 = base._mate.position
+			base._process(1.0 / 30.0)
+			v.append(base._mate.position.distance_to(was) * 30.0)
+			snaps += int(base._mate.parts.leg_r.rotation.x == 0.0 and absf(leg) > 0.05)
+			leg = base._mate.parts.leg_r.rotation.x
+		var r := _rough(v, 30.0)
+		check(r[1] == 0 and snaps == 0 and absf(v[-1] - push * float(db.base.move_speed)) < 0.2, "스틱 %d%%: 멈춤 %d, 다리가 튐 %d, %.2fm/s" % [push * 100, r[1], snaps, v[-1]])
+	base._stick.release()
+	for i in 45:
+		base._process(1.0 / 30.0)
+	var gap := Vector2(base._mate.position.x, base._mate.position.z).distance_to(base.pos)
+	check(gap > 0.9 and gap < 1.1 and absf(base._mate.parts.leg_r.rotation.x) < 0.02, "멈추면 곁에 가만히 섬: %.2fm" % gap)
+	base.free()
 
 
 func test_architecture() -> void:

@@ -89,10 +89,10 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 	var mate := _picks_mate(sim, e, me)
 	var person := me or mate
 	var aerial: bool = not person and not e.act in ["alarm", "dodge"] and _spots_drone(sim, e)  # 둘 다 보이면 사람을 먼저 쏜다
-	if e.state != "attack" and _noticing(sim, e, me, dt):
+	var target: Vector2 = Drone.on_map(sim) if aerial else sim.ally.pos if mate else sim.player.pos
+	if e.state != "attack" and _noticing(sim, e, person, target, dt):
 		return false
 	var seen := person or aerial
-	var target: Vector2 = Drone.on_map(sim) if aerial else sim.ally.pos if mate else sim.player.pos
 	if mate:
 		above = sim.floor_of(e.pos) > sim.floor_of(target)
 	var to: Vector2 = sim.toward(e.pos, target)
@@ -164,12 +164,13 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 			face(sim, e, to, dt)
 			var keep := float(w.range) * float(ai.ranged_keep_mult) if aerial or def.behavior == "ranged" else float(ai[def.behavior + "_keep"])
 			if dist > keep or (split and not aerial and (def.behavior != "ranged" or above and not e.window)):  # 층이 다르면 계단으로 온다
-				if e.repath_t <= 0.0:
+				if (split or not heads_for(sim, e, target)) and e.repath_t <= 0.0:
 					path_to(sim, e, target)
-				follow(sim, e, speed * (float(ai.push_mult) if def.behavior == "push" else DASH if dist > float(w.range) else 1.0), dt, false)
+				var pace := speed * (float(ai.push_mult) if def.behavior == "push" else DASH if dist > float(w.range) else 1.0)
+				follow(sim, e, pace if split else minf(pace, (dist - keep) * ARRIVE), dt, false)  # 멈출 거리에 가까울수록 느리게: 내가 천천히 움직이면 같은 빠르기로 따라온다
 			elif def.behavior == "ranged" and not aerial and dist < keep * 0.5:  # 숨을 데가 없으면 물러나며 쏜다
 				e.path = []
-				walk(sim, e, -to.normalized() * speed * 0.5, dt)
+				walk(sim, e, -to.normalized() * minf(speed * 0.5, (keep * 0.5 - dist) * ARRIVE), dt)
 			return _fire(sim, e, w, to)
 	return false
 
@@ -214,25 +215,26 @@ static func _look_around(sim, e: Dictionary, dt: float) -> void:
 	face(sim, e, e.gaze, dt * GAZE)
 
 
-## 나 대신 동료를 노릴지. 이미 교전에 들어간 적만 동료를 알아본다: 동료 때문에 내가 들키지 않게
+## 나 대신 동료를 노리거나 의심할지: 나와 똑같이 알아본다 (위층에서 순찰하는 적은 아래를 지나치고, 풀숲에 가만히 있으면 가까워야 보인다)
 static func _picks_mate(sim, e: Dictionary, me: bool) -> bool:
-	if e.state != "attack" or sim.ally.get("hp", 0.0) <= 0.0:
+	if sim.ally.get("hp", 0.0) <= 0.0 or e.state == "patrol" and sim.floor_of(e.pos) > sim.floor_of(sim.ally.pos):
 		return false
+	var far: float = float(sim.rules.enemy_ai.alert_sight) if e.state == "attack" else float(sim.rules.vision.grass_mult) if Senses.in_grass(sim, sim.ally) else 1.0
 	var gap: float = sim.toward(e.pos, sim.ally.pos).length() + (-LOYAL if e.mate else LOYAL)
 	return (not me or gap < sim.toward(e.pos, sim.player.pos).length()) \
-			and sees(sim, e, sim.ally.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0)) * float(sim.rules.enemy_ai.alert_sight))
+			and sees(sim, e, sim.ally.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0)) * far)
 
 
-## 의심 게이지: 내가 보이는 동안 차고(가까울수록 빨리) 안 보이면 빠진다. 다 차야 공격한다. 차는 동안은 멈춰서 나를 돌아본다 (true)
-static func _noticing(sim, e: Dictionary, me: bool, dt: float) -> bool:
+## 의심 게이지: 나나 동료가 보이는(seen) 동안 차고(가까울수록 빨리) 안 보이면 빠진다. 다 차야 공격한다. 차는 동안은 멈춰서 그 자리(at)를 돌아본다 (true)
+static func _noticing(sim, e: Dictionary, seen: bool, at: Vector2, dt: float) -> bool:
 	var ai: Dictionary = sim.rules.enemy_ai
-	if me:
-		var far: float = sim.toward(e.pos, sim.player.pos).length() / float(sim.db.enemies[e.id].vision_range)
+	if seen:
+		var far: float = sim.toward(e.pos, at).length() / float(sim.db.enemies[e.id].vision_range)
 		e.sus += dt / maxf(dt, lerpf(float(ai.notice_sec[0]), float(ai.notice_sec[1]), minf(far, 1.0)) * float(sim.diff.enemy_reaction))
 		e.glimpse = e.sus < 1.0
 		if e.glimpse:
-			e.last_known = sim.player.pos
-			face(sim, e, sim.toward(e.pos, sim.player.pos), dt)
+			e.last_known = at
+			face(sim, e, sim.toward(e.pos, at), dt)
 		return e.glimpse
 	if e.glimpse and e.sus >= 0.5:  # 알아보기 직전에 숨었다: 본 자리로 확인하러 간다
 		_investigate(sim, e, e.last_known)
@@ -587,6 +589,14 @@ static func path_to(sim, e: Dictionary, goal: Vector2) -> bool:
 	if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)):
 		return false
 	e.path = route(sim, e.pos, goal)
+	return true
+
+
+## 움직이는 상대에게 곧게 갈 수 있으면 길을 찾지 않고 그쪽으로 향한다: 칸 한가운데를 지그재그로 밟지 않고 매 tick 따라간다. 막혀 있으면 false
+static func heads_for(sim, e: Dictionary, goal: Vector2) -> bool:
+	if sim.floor_of(goal) != sim.floor_of(e.pos) or not Grid.fits(sim.layout.walls, sim.layout.size, e.pos, goal, SLIM):
+		return false
+	e.path = [goal]
 	return true
 
 

@@ -11,7 +11,7 @@ const Heights = preload("res://core/heights.gd")
 const STILL := 4.0     # 아는 자리가 이만큼(m) 안에서만 바뀌면 한곳에 있는 것으로 본다
 const BODY := 0.7      # 적끼리 이보다 가까우면 서로 밀어낸다
 const DOORWAY := 1.6   # 문에서 이 안에 둘이 걷고 있으면 먼 쪽이 기다린다
-const TAIL := 0.9      # 같은 쪽으로 이보다 바싹 붙어 걸으면 뒤쪽이 늦춘다
+const TAIL := 1.0      # 같은 쪽으로 이보다 바싹 붙어 걸으면 뒤쪽이 앞사람의 빠르기에 맞춰 늦춘다
 const SPREAD := 1.0    # 밀어내는 빠르기 (m/s). 순찰 걸음보다 느려야 서 있는 동료가 길을 막지 않는다
 const SIDE_DEG := 60.0 # 나를 붙잡아 둔 동료와 이만큼 벌어지면 옆이다
 const WAYS := [70.0, -70.0, 100.0, -100.0, 130.0, -130.0]  # 옆으로 돌아갈 자리 후보: 붙잡아 둔 동료에게서 벌어진 각도
@@ -214,16 +214,18 @@ static func _spread(sim, dt: float) -> void:
 				continue
 			var a: Dictionary = live[i]
 			var b: Dictionary = live[j]
-			if a.moving and b.moving and not a.path.is_empty() and not b.path.is_empty():
+			if not a.path.is_empty() and not b.path.is_empty():
 				var gate = sim.gates.get(Grid.cell_of(a.pos), sim.gates.get(Grid.cell_of(b.pos)))
 				if gate != null and maxf(a.pos.distance_to(gate), b.pos.distance_to(gate)) < DOORWAY:
 					var late := a if a.pos.distance_to(gate) > b.pos.distance_to(gate) else b
-					if late.act != "go":  # 숨으러 달리는 중에는 기다리지 않는다
+					var first := b if is_same(late, a) else a
+					if first.moving and (late.moving or late.hold_t > 0.0) and late.act != "go":  # 앞사람이 다 지나갈 때까지 한 번에 기다린다. 숨으러 달리는 중에는 기다리지 않는다
 						late.hold_t = 0.2
 			if gap < TAIL * TAIL and a.vel.dot(b.vel) > 0.0:  # 같은 쪽으로 걷는다: 바로 뒤에 붙은 쪽이 늦춘다
 				var tail: Dictionary = a if (b.pos - a.pos).dot(a.vel + b.vel) > 0.0 else b
-				if tail.act != "go":
-					tail.hold_t = 0.1
+				if tail.act != "go":  # 멈춰 세우지 않는다: 멈췄다 가기를 되풀이하며 버벅인다
+					var lead: Dictionary = b if is_same(tail, a) else a
+					tail.vel = tail.vel.limit_length(maxf(0.0, lead.vel.length() + (sqrt(gap) - TAIL) * EnemyAI.ARRIVE))
 			if gap < BODY * BODY:
 				var way: Vector2 = a.pos.direction_to(b.pos) if a.pos != b.pos else Vector2.RIGHT
 				sim.step(b, way * SPREAD * dt, EnemyAI.RADIUS)

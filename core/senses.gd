@@ -124,9 +124,14 @@ static func lit(sim) -> bool:
 	return sim.cond.get("dark", false) and Gunplay.handling(sim, "light", 0.0) > 0.0
 
 
-## 풀숲 안에 가만히 있는지
+## 내가 풀숲 안에 가만히 있는지
 static func hidden(sim) -> bool:
-	return not sim.player.moving and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(sim.player.pos)) == Grid.GRASS
+	return in_grass(sim, sim.player)
+
+
+## 나나 동료(who)가 풀숲 안에 가만히 있는지
+static func in_grass(sim, who: Dictionary) -> bool:
+	return not who.moving and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(who.pos)) == Grid.GRASS
 
 
 ## 적이 나를 알아보는 거리 배율: 밤·안개에는 짧고(손전등 불빛은 그대로 들킨다), 풀숲에 숨으면 더 짧다

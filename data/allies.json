@@ -1,6 +1,6 @@
 [
   { "id": "scout", "name": "소프카", "role": "정찰원", "skin": "npc_scout", "level": 1, "cost": 800,
-    "hp": 120, "regen": 4, "move_speed": 4.0, "turn_deg": 400, "vision_range": 20,
+    "hp": 120, "regen": 4, "move_speed": 4.0, "turn_deg": 400, "vision_range": 20, "engage_range": 12,
     "weapon": "smg_v9", "mods": ["mod_silencer"], "helmet": "helmet_light", "armor": "vest_light", "bag": "bag_small", "carry": 25, "collect_range": 12,
     "react_sec": 0.4, "spread_mult": 1.6, "burst": [5, 8], "rest_sec": [0.8, 1.5], "cover_rest_mult": 0.5,
     "ammo_gifts": 2, "ammo_mags": 2, "med_gifts": 2, "med": "medkit", "med_below": 0.5,

@@ -16,7 +16,9 @@ const SLAB_DEPTH := 0.8    # 바닥판 두께 (허공 위에 떠 있는 디오�
 const CAMERA_YAW := 45.0   # 대각선에서 내려다보는 시점
 const CAMERA_OFFSET := Vector3(0, 17, 12)
 const CAMERA_FOV := 40.0
-const HEEL := 1.5          # 함께 갈 동료가 거점에서 내 뒤를 따라오는 거리
+const HEEL := [1.0, 1.5]   # 함께 갈 동료가 거점에서 [멈춰 서는 거리, 나와 같은 빠르기로 따라오는 거리]. 그 사이에서는 가까울수록 느리다
+const STEP_TURN := 2.5     # 1m를 옮길 때 걸음 위상이 도는 각도(라디안)
+const TURN := 10.0         # 동료가 몸을 돌리는 빠르기
 
 var db: Dictionary
 var layout: Dictionary
@@ -31,9 +33,8 @@ var facing := Vector2(0, 1)
 
 var _player: Node3D
 var _labels := {}  # page -> [Label3D, 이름]
-var _phase := 0.0
 var _mate: Node3D          # 동료. 함께 가기로 했으면 따라다니고, 아니면 숙소 앞에 서 있다
-var _mate_phase := 0.0
+var _steps := {}            # 캐릭터 -> 걸음 위상
 var _heeling := false
 var _trail := PackedVector2Array()  # 내가 지나온 자리: 동료가 그대로 밟는다
 var _cam: Camera3D
@@ -72,10 +73,8 @@ func _process(dt: float) -> void:
 		var dir := right * stick.x + down * stick.y
 		facing = dir.normalized()
 		pos = Grid.move_box(layout.walls, layout.size, pos, dir * float(db.base.move_speed) * dt, float(db.rules.player.radius))
-	_phase += dt * 10.0 if moving else 0.0
-	_player.position = Vector3(pos.x, 0, pos.y)
+	_stride(_player, pos, dt)
 	_player.rotation.y = atan2(facing.x, facing.y)
-	_player.pose(_phase, 0.7 if moving else 0.0, 0.0)
 	_heel(dt)
 	_cam.position = _cam.position.lerp(Vector3(pos.x, 0, pos.y) + _cam_offset(), minf(1.0, dt * 6.0))
 
@@ -87,6 +86,14 @@ func _process(dt: float) -> void:
 		station_opened.emit(layout.stations[_near].page)
 
 
+## at으로 옮기고 옮긴 만큼 다리를 움직인다: 천천히 걸으면 천천히, 작게
+func _stride(who: Node3D, at: Vector2, dt: float) -> void:
+	var gone := at.distance_to(Vector2(who.position.x, who.position.z))
+	who.position = Vector3(at.x, 0, at.y)
+	_steps[who] = _steps.get(who, 0.0) + gone * STEP_TURN
+	who.pose(_steps[who], 0.7 * minf(1.0, gone / maxf(dt, 0.001) / 1.5), 0.0)
+
+
 ## 동료가 HEEL만큼 뒤에서 따라온다. 벽이 막으면 내가 지나온 자리를 밟는다
 func _heel(dt: float) -> void:
 	var at := Vector2(_mate.position.x, _mate.position.z)
@@ -94,16 +101,14 @@ func _heel(dt: float) -> void:
 		_trail = [pos]
 	elif _trail[-1].distance_to(pos) > 0.2:
 		_trail.append(pos)
-	var go := _heeling and at.distance_to(pos) > HEEL
-	if go:
+	var pull := (at.distance_to(pos) - HEEL[0]) / (HEEL[1] - HEEL[0]) if _heeling else 0.0
+	if pull > 0.0:
 		while _trail.size() > 1 and at.distance_to(_trail[0]) < 0.2:
 			_trail.remove_at(0)
 		var to := _trail[0] - at
-		_mate.rotation.y = atan2(to.x, to.y)
-		at = at.move_toward(_trail[0], float(db.base.move_speed) * dt * at.distance_to(pos) / HEEL)  # 멀수록 빨리
-		_mate.position = Vector3(at.x, 0, at.y)
-	_mate_phase += dt * 10.0 if go else 0.0
-	_mate.pose(_mate_phase, 0.7 if go else 0.0, 0.0)
+		_mate.rotation.y = lerp_angle(_mate.rotation.y, atan2(to.x, to.y), minf(1.0, dt * TURN))
+		at = at.move_toward(_trail[0], float(db.base.move_speed) * dt * pull)
+	_stride(_mate, at, dt)
 
 
 ## 동료가 함께 가기로 했으면 지금부터 따라다니고, 그만두면 숙소 앞으로 돌아간다

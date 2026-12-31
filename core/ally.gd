@@ -1,7 +1,7 @@
 ## 함께 출격한 동료 한 명(sim.ally)의 한 tick: 따라오기와 명령, 엄호 사격, 탄과 약 건네기, 줍기, 쓰러짐과 일으키기. sim = RaidSim. 수치는 data/allies.json.
 ## 입고 든 것과 짐, 총을 고르고 탄을 채우는 일은 ally_bag.gd에 있다.
 ## 걷기·문·돌기(EnemyAI), 숨을 자리(Cover), 총알(Gunplay), 폭발 피하기(Throwables)는 적과 같은 함수를 쓴다. 그래서 sim.ally는 적과 같은 모양의 사전이다.
-## 몰래 다니는 나를 들키게 하지 않는다: 이미 교전에 들어간 적만 쏘고, 교전에 들어간 적만 동료를 알아본다 (EnemyAI의 prey)
+## 적은 동료를 나와 똑같이 알아보고(EnemyAI의 _picks_mate), 동료도 적을 스스로 찾아 쏜다: 낌새를 챈 적은 총이 닿는 데까지, 아직 모르는 적은 engage_range 안에서
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -22,7 +22,8 @@ const AHEAD := 50.0          # 내가 바라보는 쪽에서 이 각도(도) 안
 const SIDE := 0.5            # 엘리베이터 안에서 벽에서 떨어져 서는 거리
 const CLOSE := 0.7           # 새 자리가 이보다 가까우면 옮기지 않는다: 제자리에서 꼼지락거리지 않게
 const LEASH := 8.0           # 싸우느라 나에게서 이보다 멀어지지 않는다
-const PACES := [[3.0, 1.0], [5.0, 1.25], [INF, 1.75]]  # [나와의 거리, 걸음 빠르기의 배율]
+const HURRY := [3.0, 6.0, 1.75]  # 나와 이만큼(m) 멀어지면 서두르기 시작해, 이만큼이면 걸음이 이 배가 된다
+const TRAIL := 3.0           # 설 자리 앞에서 느려지는 정도: 1m 남았을 때의 빠르기(m/s). 낮을수록 내 작은 움직임을 부드럽게 따라온다
 const THINK_SEC := 0.25
 const SEND := 10.0           # 겨눈 자리로 보낼 때 가장 먼 거리
 const HAND := 1.6            # 이 안에서 건넨다
@@ -126,8 +127,9 @@ static func update(sim, dt: float) -> void:
 		a.give_t = 0.0
 	if a.pick >= 0 and a.act != "dodge":
 		_rummage(sim, a, dt)
-	var far: float = _gap(sim, a)
-	var pace: float = float(def.move_speed) * AllyBag.pace(sim) * PACES[PACES.find_custom(func(p): return far < p[0])][1]
+	var pace: float = float(def.move_speed) * AllyBag.pace(sim) * clampf(remap(_gap(sim, a), HURRY[0], HURRY[1], 1.0, HURRY[2]), 1.0, HURRY[2])
+	if not fight and a.act != "dodge" and a.path.size() == 1:
+		pace = minf(pace, a.pos.distance_to(a.path[0]) * TRAIL)
 	EnemyAI.follow(sim, a, pace * (EnemyAI.DASH if a.act == "dodge" else 1.0), dt, not fight)
 	if not a.moving and a.vel != Vector2.ZERO:
 		EnemyAI.walk(sim, a, Vector2.ZERO, dt)
@@ -180,6 +182,8 @@ static func _go(sim, a: Dictionary, fight: bool) -> void:
 		goal = sim.crates[a.pick].pos if not _at_pick(sim, a) else a.pos
 	else:
 		goal = _slot(sim, a)
+		if (not a.path.is_empty() or goal.distance_to(a.pos) > CLOSE) and EnemyAI.heads_for(sim, a, goal):  # 내가 걷는 동안 함께 움직이는 자리를 그대로 따라간다
+			return
 	if a.repath_t <= 0.0 and (sim.floor_of(goal) != sim.floor_of(a.pos) or sim.flat(goal).distance_to(sim.flat(a.pos)) > (0.3 if goal in a.spot else CLOSE)) \
 			and (a.path.is_empty() or a.path[-1].distance_to(goal) > CLOSE):
 		EnemyAI.path_to(sim, a, goal)
@@ -288,7 +292,7 @@ static func exposed(sim) -> bool:
 	return p.reload_left > 0.0 or p.heal_left > 0.0 or p.search >= 0 or p.help_t > 0.0 or p.hp < WEAK * float(sim.rules.player.hp)
 
 
-## 상대할 적 (-1 없음): 가까운 적부터. 나를 노리는 적을 먼저 맡고, 내가 겨누는 적은 나에게 맡긴다
+## 상대할 적 (-1 없음): 가까운 적부터. 나를 노리는 적을 먼저 맡고, 내가 겨누는 적은 나에게 맡긴다. 아직 우리를 모르는 적은 같은 층의 가까운 적에게만 먼저 쏜다
 static func _pick(sim, a: Dictionary) -> int:
 	var p: Dictionary = sim.player
 	var mine := Gunplay.auto_target(sim, Gunplay.reach(sim.defs[p.slot].weapon), p.facing) if (p.aiming or p.trigger) and sim.defs.has(p.slot) else -1
@@ -297,9 +301,10 @@ static func _pick(sim, a: Dictionary) -> int:
 	var best_cost := INF
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
-		if e.hp <= 0.0 or e.state != "attack":  # 나를 모르는 적은 건드리지 않는다
+		var gap: float = sim.toward(a.pos, e.pos).length()
+		if e.hp <= 0.0 or e.state == "patrol" and not e.glimpse and (sim.floor_of(e.pos) != sim.floor_of(a.pos) or gap > float(sim.db.allies[a.id].engage_range)):
 			continue
-		var cost: float = sim.toward(a.pos, e.pos).length() + (4.0 if i == mine and not guard else 0.0) - (3.0 if i == a.foe else 0.0) - (6.0 if guard and e.aim_t > 0.0 and not e.mate else 0.0)
+		var cost: float = gap + (4.0 if i == mine and not guard else 0.0) - (3.0 if i == a.foe else 0.0) - (6.0 if guard and e.aim_t > 0.0 and not e.mate else 0.0)
 		if cost < best_cost and _spots(sim, a, e):
 			best_cost = cost
 			best = i
