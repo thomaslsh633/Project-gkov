@@ -2603,11 +2603,10 @@ func _test_site_061() -> void:
 	for b in first.buildings:
 		for f in b.floors:
 			cells.append_array(range(b.rect.get_area()).map(func(i): return b.rect.position + Vector2i(i % b.rect.size.x, i / b.rect.size.x + f * first.rows)).filter(func(c): return not MapGen.in_well(b, c - Vector2i(0, f * first.rows))))
-	for r in first.under.halls + first.under.rooms:
-		cells.append_array(range(r.get_area()).map(func(i): return r.position + Vector2i(i % r.size.x, i / r.size.x + first.size.y - first.rows)))
-	for b in first.under.bunkers:
-		for f in range(b.low, 0):
-			cells.append_array(range(b.rect.get_area()).map(func(i): return b.rect.position + Vector2i(i % b.rect.size.x, i / b.rect.size.x)).filter(func(c): return not MapGen.in_well(b, c)).map(func(c): return c + MapGen.origin(first.size, first.rows, f)))
+	for k in first.under.depth:
+		var wells := MapGen.wells(first.under, -1 - k)
+		for r in first.under.digs[k]:
+			cells.append_array(range(r.get_area()).map(func(i): return r.position + Vector2i(i % r.size.x, i / r.size.x)).filter(func(c): return not wells.any(func(s): return Rect2i(s.at, MapGen.WELL).has_point(c))).map(func(c): return c + MapGen.origin(first.size, first.rows, -1 - k)))
 	cells = cells.filter(func(c): return Grid.at(first.walls, first.size, c) == Grid.OPEN)
 	check(cells.size() > 10000 and MapGen.all_reachable(first.merged({"crates": cells.map(func(c): return {"cell": c})}, true)), "모든 층의 모든 방, 옥상, 지하도, 벙커에 걸어서 닿음 (%d칸)" % cells.size())
 	check(first.buildings.filter(MapGen.has_deck).all(func(b): return not float(b.floors) in b.plan.reduce(func(a, q): return a + q.floors, [])), "옥상에는 계단과 난간뿐")
@@ -2648,7 +2647,7 @@ func _small_site() -> Dictionary:
 		"helipads": [], "tanks": [], "chimneys": [], "towers": [[58.0, 30.0]], "stands": [],
 		"buildings": [{"name": "옥상 집", "at": [20.0, 8.0], "parts": [{"area": [0.0, 0.0, 12.0, 12.0], "floors": 2.0, "roof": "deck", "doors": hall, "stairs": [[0.0, 0.0]], "plan": [{"floors": [1.0, 2.0]}, {"floors": [3.0], "rooms": [{"name": "물탱크실", "area": [8.0, 0.0, 4.0, 4.0], "doors": [{"side": "S", "count": 1.0, "width": 1.0}]}]}]}]},
 			{"name": "∧ 집", "at": [44.0, 8.0], "parts": [{"area": [0.0, 0.0, 8.0, 16.0], "floors": 1.0, "roof": "gable", "doors": hall, "plan": [{"floors": [1.0]}]}]}],
-		"under": {"halls": [[40.0, 45.0, 20.0, 4.0]], "hatches": [[42.0, 40.0]], "rooms": [{"name": "방공호", "area": [48.0, 49.0, 8.0, 8.0], "doors": [{"side": "N", "count": 1.0, "width": 2.0}], "loot": "crate_common"}]}},
+		"under": {"hatches": [[42.0, 40.0]], "stairs": [], "levels": [{"halls": [[40.0, 45.0, 20.0, 4.0]], "bunkers": [], "rooms": [{"name": "방공호", "area": [48.0, 49.0, 8.0, 8.0], "doors": [{"side": "N", "count": 1.0, "width": 2.0}], "loot": "crate_common"}]}]}},
 		db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0]}, true), RandomNumberGenerator.new())
 
 
@@ -2759,17 +2758,18 @@ func _test_site_data_061() -> void:
 		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].at = 19.0, "'교육관'의 N쪽 출입구의 at은 count가 1이고 벽 안일 때만"],
 		[func(d): d.sites.depot.buildings[2].parts[0].high = 6.0, "'보급 사무실'의 high(벽의 높이)는 floors 이상이고 옥상이 없을 때만"],
 		[func(d): d.sites.depot.buildings[7].parts[0].erase("stairs"), "'교육관'은 위층이나 옥상이 있는데 stairs가 없음"],
-		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].area = [0.0, 0.0, 5.0, 5.0], "'교육관'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].name],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].area = [14.0, 0.0, 6.0, 6.0], "'교육관'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].name],
 		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[1].loot = "gold", "'교육관': loot 'gold' 없음"],
 		[func(d): d.sites.depot.buildings[7].parts[0].plan[1].floors = [1.0], "'교육관'의 plan은 1~5층을 한 번씩"],
 		[func(d): d.sites.depot.buildings[7].parts[0].roof = "dome", "'교육관'의 roof는 deck, gable, pyramid 중 하나"],
-		[func(d): d.sites.depot.under.hatches[0] = [22.0, 24.0], "아래(y = 29)에서 시작하는 복도가 없음"],
-		[func(d): d.sites.depot.under.rooms.append({"name": "저장실", "area": [70.0, 50.0, 8.0, 8.0], "doors": [], "loot": "crate_common"}), "'저장실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
-		[func(d): d.sites.depot.under.bunkers[0].area[0] = 70.0, "'지하 비축 창고' 계단 (70, 44) 위에 건물 1층의 빈자리(4×5칸)가 없음"],
-		[func(d): d.sites.depot.under.bunkers[0].area[1] = 160.0, "'지하 비축 창고'이 지도를 벗어나거나"],
-		[func(d): d.sites.depot.under.bunkers[0].stairs = [], "'지하 비축 창고'에 stairs가 없음"],
-		[func(d): d.sites.depot.under.bunkers[0].depth = 2.0, "'지하 비축 창고'의 plan은"],
-		[func(d): d.sites.depot.under.bunkers[2].plan[1].rooms[2].area = [0.0, 0.0, 6.0, 8.0], "'지하 정비창'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.under.bunkers[2].plan[1].rooms[2].name],
+		[func(d): d.sites.depot.under.hatches[0] = [22.0, 24.0], "지하 1층의 계단 (22, 24) 아래(y = 29)에서 시작하는 복도가 없음"],
+		[func(d): d.sites.depot.under.levels[0].rooms.append({"name": "저장실", "area": [70.0, 50.0, 8.0, 8.0], "doors": [], "loot": "crate_common"}), "지하 1층의 방 '저장실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
+		[func(d): d.sites.depot.under.stairs[0].at[0] = 70.0, "계단 (70, 44) 위에 건물 1층의 빈자리(4×5칸)가 없음"],
+		[func(d): d.sites.depot.under.stairs[0].top = 1.0, "의 계단 (68, 44)은 top < deep"],
+		[func(d): d.sites.depot.under.levels[1].tables[0] = [118.0, 53.0, 3.0, 1.0], "지하 2층의 계단 (118, 48) 앞을 적재물이 막음"],
+		[func(d): d.sites.depot.under.stairs[-1].deep = 4.0, "은 top < deep, deep은 지하 층수까지"],
+		[func(d): d.sites.depot.under.levels[1].bunkers[0].area[1] = 160.0, "지하 2층의 '식량 비축고'이 지도를 벗어나거나"],
+		[func(d): d.sites.depot.under.levels[1].bunkers[1].plan.rooms[2].area = [0.0, 0.0, 6.0, 8.0], "지하 2층의 '지휘소'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.under.levels[1].bunkers[1].plan.rooms[2].name],
 		[func(d): d.sites.depot.fences[0] = [[4.0, 4.0]], "sites/depot: 담은 지도 안의 점 2개 이상"],
 		[func(d): d.sites.depot.fences[0][0] = [300.0, 4.0], "sites/depot: 담은 지도 안의 점 2개 이상"],
 		[func(d): d.sites.depot.exits = [[4.0, 101.0]], "sites/depot: exits는 지도 안에 4곳 이상"],
@@ -2787,8 +2787,10 @@ func _test_bunkers_062() -> void:
 	var site: Dictionary = db.sites.depot.duplicate(true)
 	site.merge({"size": [64.0, 64.0], "exits": [[4.0, 4.0], [60.0, 4.0], [4.0, 60.0], [60.0, 60.0]], "roads": [], "rails": [], "paths": [], "fences": [], "lawns": [], "groves": [], "yards": [], "helipads": [], "tanks": [], "chimneys": [], "towers": [], "stands": [],
 		"buildings": [{"name": "창고", "at": [20.0, 8.0], "parts": [{"area": [0.0, 0.0, 12.0, 12.0], "floors": 1.0, "doors": hall, "plan": [{"floors": [1.0]}]}]}],
-		"under": {"halls": [[20.0, 24.0, 24.0, 4.0]], "hatches": [[40.0, 19.0]], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "depth": 3.0, "stairs": [[0.0, 0.0]], "doors": [{"side": "S", "count": 1.0, "width": 2.0, "floors": [-1.0]}],
-			"plan": [{"floors": [-1.0, -2.0]}, {"floors": [-3.0], "loot": "crate_arms", "rooms": [{"name": "금고", "area": [8.0, 8.0, 8.0, 8.0], "doors": [{"side": "W", "count": 1.0, "width": 1.0}], "loot": "crate_arms"}]}]}]}}, true)
+		"under": {"hatches": [[40.0, 19.0]], "stairs": [{"at": [20.0, 8.0], "top": 0.0, "deep": 3.0}, {"at": [40.0, 32.0], "top": 1.0, "deep": 2.0}], "levels": [  # 둘째 계단은 지하 1층과 2층만 잇는다
+			{"halls": [[20.0, 24.0, 24.0, 4.0], [44.0, 24.0, 4.0, 17.0], [40.0, 37.0, 4.0, 4.0]], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": hall, "plan": {}}]},
+			{"halls": [[36.0, 37.0, 8.0, 4.0]], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {}}]},
+			{"halls": [], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {"loot": "crate_arms", "rooms": [{"name": "금고", "area": [8.0, 8.0, 8.0, 8.0], "doors": [{"side": "W", "count": 1.0, "width": 1.0}], "loot": "crate_arms"}]}}]}]}}, true)
 	var L := SiteMap.build(site, db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0]}, true), RandomNumberGenerator.new())
 	check(L.size.y == 64 * 4 and L.under.depth == 3 and L.crates.any(func(c): return c.table == "crate_arms" and c.cell.y / 64 == 1), "지상 한 층과 지하 세 층, 맨 아래층에도 상자")
 	var sim = RaidSim.new(db, "depot", _raid_loadout(), 1, L)
@@ -2831,6 +2833,17 @@ func _test_bunkers_062() -> void:
 	check(sim.hud().extract_vec.is_equal_approx(Vector2(41, 24) - Vector2(40.5, 25.5)), "지하 1층에서는 가까운 지하도 입구 %s" % sim.hud().extract_vec)
 	sim.player.pos = Vector2(34.5, 22.5) + Vector2(MapGen.origin(L.size, L.rows, -2))
 	check(sim.hud().extract_vec.is_equal_approx(p + Vector2(1, 5) - Vector2(34.5, 22.5)), "지하 2층에서는 벙커의 계단 %s" % sim.hud().extract_vec)
+	# 0.64: 두 층만 잇는 계단. 그 위의 땅은 그대로이고, 그 층에서는 바닥이 계단실만 뚫려 아래로만 이어진다
+	var q := Vector2i(40, 32)
+	check(Grid.at(L.walls, L.size, q) == Grid.OPEN and MapGen.height(L, 0, Vector2(q) + Vector2(3, 1)) == 0.0 and MapGen.wells(L.under, 0).size() == 2 and MapGen.wells(L.under, -1).size() == 3, "지하 1·2층 계단 위의 땅에는 계단이 없음")
+	sim.player.pos = Vector2(37.5, 39.5) + Vector2(MapGen.origin(L.size, L.rows, -2))
+	check(sim.hud().extract_vec.is_equal_approx(Vector2(q) + Vector2(1, 5) - Vector2(37.5, 39.5)), "이어진 계단으로 안내 %s" % sim.hud().extract_vec)
+	check(sim.floor_of(EnemyAI.route(sim, sim.player.pos, Vector2(30.5, 26.5) + Vector2(MapGen.origin(L.size, L.rows, -1)))[-1]) == -1 and EnemyAI.route(sim, sim.player.pos, deep.call(-2)).any(func(c): return sim.floor_of(c) == -1), "지하 2층의 두 구역은 지하 1층으로만 이어짐")
+	sim.player.pos = Vector2(q) + Vector2(3, 5.5) + Vector2(MapGen.origin(L.size, L.rows, -1))
+	for leg in [[Vector2.UP, 2.4], [Vector2.LEFT, 0.6], [Vector2.DOWN, 1.4]]:
+		for i in int(leg[1] * 30.0):
+			sim.tick(1.0 / 30.0, {"move": leg[0] if leg[0].x == 0.0 or sim.player.pos.x > q.x + 1.0 else Vector2.ZERO})
+	check(sim.floor_of(sim.player.pos) == -2 and MapGen.height(L, -2, sim.flat(sim.player.pos)) == -2.0 * Grid.STORY, "지하 1층에서 2층으로 걸어 내려감 %s" % sim.player.pos)
 
 
 ## 0.63: 한 층이지만 벽이 두 층 높이인 창고, 카메라를 가리는 높은 건물, 많은 문
@@ -2890,11 +2903,11 @@ func _test_halls_063() -> void:
 	var part := func(name: String) -> Dictionary: return whole._houses[big.layout.buildings.find_custom(func(b): return b.name == name)]
 	var bay: Rect2 = part.call("정비고").rect
 	whole.update(1.0, Vector2(bay.position.x + 6, bay.end.y - 4), 0, RaidBlocks.NEAR, {})
-	check(part.call("정비고").open and part.call("세차·도장동").open and whole._houses.filter(func(h): return h.open).size() == 2, "정비고 끝에 있어도 이어진 세차동까지 열림")
+	check(["정비고", "세차장", "수송대 사무실", "차체 수리동"].all(func(n): return part.call(n).open) and whole._houses.filter(func(h): return h.open).size() == 4, "정비고 끝에 있어도 이어진 세차장까지 네 동이 함께 열림")
 	whole.free()
 
-	# 문이 천 개 넘어도 둘레의 문만 바로 찾는다
-	check(big.doors.size() > 1000 and range(0, big.doors.size(), 7).all(func(i): return is_same(Interact.door_at(big, big.doors[i].cell, big.doors[i].dir), big.doors[i]) and is_same(Interact.door_at(big, big.doors[i].cell + big.doors[i].dir, -big.doors[i].dir), big.doors[i])), "문 %d개를 양쪽에서 찾음" % big.doors.size())
+	# 문이 수백 개 있어도 둘레의 문만 바로 찾는다
+	check(big.doors.size() > 300 and range(0, big.doors.size(), 7).all(func(i): return is_same(Interact.door_at(big, big.doors[i].cell, big.doors[i].dir), big.doors[i]) and is_same(Interact.door_at(big, big.doors[i].cell + big.doors[i].dir, -big.doors[i].dir), big.doors[i])), "문 %d개를 양쪽에서 찾음" % big.doors.size())
 	# 갈 수 없는 칸이 길 지도에 남으면, 적이 그리로 가려고 온 지도를 뒤지다 화면이 멈칫한다
 	var got := {big.point_id(big.layout.spawn): true}
 	var todo: Array = got.keys()
@@ -2921,7 +2934,12 @@ func _test_halls_063() -> void:
 		stories[b.name] = b.parts.map(func(p): return int(p.floors)).max()
 	check(stories["차량 정비고"] == 6 and ["보급 사무실", "교육대 생활관", "취사대 생활관", "기지 본부"].all(func(n): return stories[n] == 5) and stories["차고·부대 클럽"] == 3, "표시한 층수대로 %s" % stories)
 	check(["식량 창고", "피복 창고", "부속품 창고", "공구 창고", "통신 장비 창고"].all(func(n): return db.sites.depot.buildings.any(func(b): return b.name == n and b.parts.all(func(p): return p.floors == 1 and p.high == 2))), "보급 창고는 모두 한 층에 두 층 높이의 벽")
-	check(db.sites.depot.under.bunkers.size() == 7 and db.sites.depot.under.bunkers.all(func(b): return b.depth == 3 and b.plan.all(func(p): return p.rooms.size() >= 8)), "벙커 일곱 모두 지하 3층, 층마다 방 8개 이상")
+	var under: Dictionary = db.sites.depot.under
+	check(under.levels.size() == 3 and under.stairs.all(func(s): return s.deep == s.top + 1.0) and under.levels.all(func(l): return l.halls.size() > 0 and l.rooms.size() >= 5 and l.bunkers.size() >= 2 and l.bunkers.all(func(b): return b.plan.rooms.size() >= 6)), "지하는 층마다 그 층만의 통로와 방, 계단은 두 층만 이음")
+	var spots := []
+	for l in under.levels:
+		spots.append(l.bunkers.map(func(b): return b.area))
+	check(range(1, 3).all(func(k): return spots[k].all(func(a): return not a in spots[k - 1])), "바로 위층과 같은 자리의 시설은 없음")
 
 
 ## 0.62: 사선으로 그리는 담. 막는 것은 담을 따라가는 칸의 변이다

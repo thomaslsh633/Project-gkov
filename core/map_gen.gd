@@ -228,10 +228,15 @@ static func height(layout: Dictionary, story: int, at: Vector2) -> float:
 		for p in b.stairs:
 			if story >= 0 and story < b.floors and Rect2(p, WELL).has_point(at):
 				return _tread(p, 0, b.floors - 1, story, at)
-		for s in b.get("cellars", []):
-			if story >= -s.deep and story <= 0 and Rect2(s.at, WELL).has_point(at):
-				return _tread(s.at, -s.deep, 0, story, at)
+	for s in wells(layout.get("under", {}), story):
+		if Rect2(s.at, WELL).has_point(at):
+			return _tread(s.at, -s.deep, -s.top, story, at)
 	return story * Grid.STORY
+
+
+## 지하의 계단 가운데 story층(0 = 1층, -1 = 지하 1층)에 서는 것들. 계단은 지하 top층(0 = 1층)에서 deep층까지만 잇는다
+static func wells(under: Dictionary, story: int) -> Array:
+	return under.get("stairs", []).filter(func(s): return s.top <= -story and s.deep >= -story)
 
 
 ## low층에서 high층까지 이어진 계단실 p의 story층 발판 높이
@@ -361,12 +366,12 @@ static func hatch(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictiona
 
 # ---------- 지하 ----------
 
-## 1층에서 지하 deep층까지 같은 자리에 쌓인 계단실. 층 사이가 벽이라 위아래가 보이지 않는다. 층마다 남쪽이 복도나 방으로 트인다
+## 지하 top층(0 = 1층)에서 deep층까지 같은 자리에 쌓인 계단실. 층 사이가 벽이라 위아래가 보이지 않는다. 층마다 남쪽이 복도나 방으로 트인다
 static func shaft(walls: PackedByteArray, size: Vector2i, rows: int, s: Dictionary) -> void:
-	for k in s.deep + 1:  # 0 = 맨 아래층
+	for k in s.deep - s.top + 1:  # 0 = 맨 아래층
 		var p: Vector2i = s.at + origin(size, rows, k - s.deep)
 		shell(walls, size, Rect2i(p, WELL))
-		stairwell(walls, size, p, k, s.deep + 1, false)
+		stairwell(walls, size, p, k, s.deep - s.top + 1, false)
 
 
 ## 지하 시설을 맨 끝 rows줄에 판다. 넓은 가로 복도와 좁은 세로 복도가 고리를 이루고 방이 복도 양옆에 붙는다. 계단은 가로 복도의 북쪽으로 난다.
@@ -393,7 +398,7 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 	for i in stair_count:
 		var h: Rect2i = left.pop_at(rng.randi_range(0, left.size() - 1))
 		var p := h.position + Vector2i(rng.randi_range(1, h.size.x / BAY - 2) * BAY, -WELL.y)
-		stairs.append({"at": p, "deep": 1})
+		stairs.append({"at": p, "top": 0, "deep": 1})
 		taken.append(Rect2i(p, WELL))
 	dig(walls, size, o, halls)
 
@@ -423,10 +428,10 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 				if inner.has_point(c + Vector2i(k, 0)) and not stairs.any(func(s): return Rect2i(s.at, WELL).grow(3).has_point(c + Vector2i(k, 0))):
 					Grid.put(walls, size, c + Vector2i(k, 0) + o, Grid.COVER)
 
-	return {"depth": 1, "rooms": rooms, "halls": halls, "stairs": stairs, "bunkers": []}
+	return {"depth": 1, "rooms": rooms, "halls": halls, "digs": [rooms + halls], "stairs": stairs, "bunkers": []}  # digs: 지하층마다 판 자리들
 
 
-## 지하 1층의 복도를 판다. o: 그 첫 줄
+## 지하층의 복도를 판다. o: 그 층의 첫 줄
 static func dig(walls: PackedByteArray, size: Vector2i, o: Vector2i, halls: Array) -> void:
 	for h in halls:
 		shell(walls, size, Rect2i(h.position + o, h.size))
@@ -445,7 +450,7 @@ static func voids(walls: PackedByteArray, size: Vector2i, rows: int, under: Dict
 	for i in rows * size.x:
 		if walls[from + i] & 3 == Grid.WALL:
 			out[Vector2i(i % size.x, i / size.x)] = true
-	var filled: Array = under.stairs.filter(func(s): return s.deep >= -story).map(func(s): return Rect2i(s.at, WELL))
+	var filled: Array = wells(under, story).map(func(s): return Rect2i(s.at, WELL))
 	for b in under.bunkers:
 		filled.append_array(b.goods.filter(func(g): return g.story == story).map(func(g): return g.rect))
 	for r in filled:

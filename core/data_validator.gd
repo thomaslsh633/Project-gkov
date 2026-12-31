@@ -300,47 +300,60 @@ static func _validate_site(e: PackedStringArray, id: String, site: Dictionary, l
 		_validate_under(e, "sites/%s: under" % id, site.under, land, site.buildings, parts, loot)
 
 
-## 지하: 지하도는 입구 5칸 아래에서 복도가 시작하고, 방은 복도에 붙는다. 벙커의 계단은 건물 1층의 빈자리로 오른다. parts: 땅 위 건물의 부분들이 놓인 자리
+## 지하: 층마다 복도, 시설, 방이 겹치지 않고, 계단은 시설의 빈자리에 서거나 그 아래에서 복도가 시작한다. 1층에서 내려가는 계단은 건물 1층의 빈자리에 선다. parts: 땅 위 건물의 부분들이 놓인 자리
 static func _validate_under(e: PackedStringArray, who: String, under: Dictionary, land: Rect2i, buildings: Array, parts: Array[Rect2i], loot: Dictionary) -> void:
 	var area := func(a) -> Rect2i: return Rect2i(int(a[0]), int(a[1]), int(a[2]), int(a[3]))
-	var halls: Array = under.halls.map(area)
-	var taken := halls.duplicate()
 	var ground := []  # parts와 같은 차례
 	for b in buildings:
 		ground.append_array(b.parts)
-	for b in under.get("bunkers", []):
-		var r: Rect2i = area.call(b.area)
-		if not land.encloses(r) or taken.any(func(o): return o.intersects(r)):
-			e.append("%s의 '%s'이 지도를 벗어나거나 다른 방·복도·계단과 겹침 %s" % [who, b.name, r])
-		taken.append(r)
-		_validate_plan(e, "%s의 '%s'" % [who, b.name], b.merged({"floors": -b.depth}), r.size, loot)
-		if b.stairs.is_empty():
-			e.append("%s의 '%s'에 stairs가 없음" % [who, b.name])
-		for s in b.stairs:
-			var well := Rect2i(r.position + Vector2i(int(s[0]), int(s[1])), MapGen.WELL)
-			var k := parts.find_custom(func(o): return o.encloses(well))
-			var first: Dictionary = {} if k < 0 else ground[k].plan[ground[k].plan.find_custom(func(f): return 1.0 in f.floors)]
-			var full: Array = [] if k < 0 else first.get("rooms", []).map(func(q): return q.area) + first.get("racks", []) + first.get("tables", []) + ground[k].get("stairs", []).map(func(q): return [q[0], q[1], MapGen.WELL.x, MapGen.WELL.y])
-			if k < 0 or full.any(func(a): return Rect2i(parts[k].position + area.call(a).position, area.call(a).size).intersects(well)):
-				e.append("%s의 '%s' 계단 %s 위에 건물 1층의 빈자리(4×5칸)가 없음" % [who, b.name, well.position])
+	var stairs: Array = under.stairs.map(func(s): return {"rect": Rect2i(Vector2i(int(s.at[0]), int(s.at[1])), MapGen.WELL), "top": int(s.top), "deep": int(s.deep)})
+	for s in stairs:
+		if s.top >= s.deep or s.deep > under.levels.size():
+			e.append("%s의 계단 %s은 top < deep, deep은 지하 층수까지" % [who, s.rect.position])
+		if s.top > 0:
+			continue
+		var k := parts.find_custom(func(o): return o.encloses(s.rect))
+		var first: Dictionary = {} if k < 0 else ground[k].plan[ground[k].plan.find_custom(func(f): return 1.0 in f.floors)]
+		var full: Array = [] if k < 0 else first.get("rooms", []).map(func(q): return q.area) + first.get("racks", []) + first.get("tables", []) + ground[k].get("stairs", []).map(func(q): return [q[0], q[1], MapGen.WELL.x, MapGen.WELL.y])
+		if k < 0 or full.any(func(a): return Rect2i(parts[k].position + area.call(a).position, area.call(a).size).intersects(s.rect)):
+			e.append("%s의 계단 %s 위에 건물 1층의 빈자리(4×5칸)가 없음" % [who, s.rect.position])
 	for h in under.hatches:
-		var p := Vector2i(int(h[0]), int(h[1]))
-		var top := Rect2i(p, MapGen.HATCH)
+		var top := Rect2i(Vector2i(int(h[0]), int(h[1])), MapGen.HATCH)
 		if not land.encloses(top) or parts.any(func(o): return o.grow(1).intersects(top)):
-			e.append("%s의 입구가 지도를 벗어나거나 건물에 붙음 %s" % [who, p])
-		if not halls.any(func(r): return r.position.y == p.y + MapGen.WELL.y and r.position.x <= p.x and r.end.x >= p.x + MapGen.WELL.x):
-			e.append("%s의 입구 %s 아래(y = %d)에서 시작하는 복도가 없음" % [who, p, p.y + MapGen.WELL.y])
-		taken.append(Rect2i(p, MapGen.WELL))
-	for r in under.rooms:
-		var q: Rect2i = area.call(r.area)
-		if not land.encloses(q) or taken.any(func(o): return o.intersects(q)):
-			e.append("%s의 방 '%s'이 지도를 벗어나거나 다른 방·복도·계단과 겹침 %s" % [who, r.name, q])
-		taken.append(q)
-		_validate_doors(e, "%s의 방 '%s'" % [who, r.name], r.doors, q.size)
-		if not loot.has(r.loot):
-			e.append("%s: loot '%s' 없음" % [who, r.loot])
-	if halls.any(func(r): return not land.encloses(r)):
-		e.append("%s의 halls가 지도를 벗어남" % who)
+			e.append("%s의 입구가 지도를 벗어나거나 건물에 붙음 %s" % [who, top.position])
+		stairs.append({"rect": Rect2i(top.position, MapGen.WELL), "top": 0, "deep": 1})
+	for i in under.levels.size():
+		var level: Dictionary = under.levels[i]
+		var at := "%s의 지하 %d층" % [who, i + 1]
+		var halls: Array = level.halls.map(area)
+		var taken := halls.duplicate()
+		if halls.any(func(r): return not land.encloses(r)):
+			e.append("%s의 halls가 지도를 벗어남" % at)
+		var wells: Array = stairs.filter(func(s): return s.top <= i + 1 and s.deep > i).map(func(s): return s.rect)
+		for b in level.bunkers:
+			var r: Rect2i = area.call(b.area)
+			var inside := wells.filter(func(w): return r.encloses(w))
+			if not land.encloses(r) or taken.any(func(o): return o.intersects(r)):
+				e.append("%s의 '%s'이 지도를 벗어나거나 다른 방·복도·계단과 겹침 %s" % [at, b.name, r])
+			taken.append(r)
+			_validate_plan(e, "%s의 '%s'" % [at, b.name], {"floors": 1.0, "doors": b.doors, "stairs": inside.map(func(w): return [w.position.x - r.position.x, w.position.y - r.position.y]), "plan": [b.plan.merged({"floors": [1.0]})]}, r.size, loot)
+			wells = wells.filter(func(w): return not w in inside)
+		for w in wells:
+			if taken.any(func(o): return o.intersects(w)):
+				e.append("%s의 계단 %s이 방이나 복도와 겹침" % [at, w.position])
+			if not halls.any(func(r): return r.position.y == w.end.y and r.position.x <= w.position.x and r.end.x >= w.end.x):
+				e.append("%s의 계단 %s 아래(y = %d)에서 시작하는 복도가 없음" % [at, w.position, w.end.y])
+			if level.get("tables", []).any(func(a): return area.call(a).intersects(Rect2i(w.position.x, w.end.y, w.size.x, 1))):
+				e.append("%s의 계단 %s 앞을 적재물이 막음" % [at, w.position])
+			taken.append(w)
+		for r in level.rooms:
+			var q: Rect2i = area.call(r.area)
+			if not land.encloses(q) or taken.any(func(o): return o.intersects(q)):
+				e.append("%s의 방 '%s'이 지도를 벗어나거나 다른 방·복도·계단과 겹침 %s" % [at, r.name, q])
+			taken.append(q)
+			_validate_doors(e, "%s의 방 '%s'" % [at, r.name], r.doors, q.size)
+			if not loot.has(r.loot):
+				e.append("%s: loot '%s' 없음" % [at, r.loot])
 
 
 ## 건물의 한 부분(크기 size)의 출입구, 계단, 층마다의 방
@@ -377,7 +390,7 @@ static func _validate_plan(e: PackedStringArray, who: String, p: Dictionary, siz
 	stories.sort()
 	if roof == "deck":  # 옥상은 적지 않아도 된다
 		stories.erase(p.floors + 1.0)
-	if stories != range(mini(int(p.floors), 1), maxi(int(p.floors) + 1, 0)).map(func(i): return float(i)):  # 벙커의 floors는 -depth
+	if stories != range(1, int(p.floors) + 1).map(func(i): return float(i)):
 		e.append("%s의 plan은 1~%d층을 한 번씩 다뤄야 함 %s" % [who, int(p.floors), stories])
 
 

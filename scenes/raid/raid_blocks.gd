@@ -123,7 +123,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 			_:
 				layers.append(props(_roof(b)))
 		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false, "top": 0, "left": 0.0, "lid": lid, "dim": 0.0, "lit": -2})
-		for p in b.stairs + b.get("cellars", []).map(func(s): return s.at):
+		for p in b.stairs:
 			for i in MapGen.WELL.x * MapGen.WELL.y:
 				_steps[p + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x)] = true
 		for i in b.rect.get_area():
@@ -142,7 +142,10 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 		if w.kind == "fence":
 			for s in SiteMap.fence_sides(w.line):
 				Grid.put_side(rest, layout.size, s[0], s[1], Grid.OPEN)
-	var shafts: Array = under.get("stairs", [])
+	for s in under.get("stairs", []):
+		for i in MapGen.WELL.x * MapGen.WELL.y:
+			_steps[s.at + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x)] = true
+	var shafts := MapGen.wells(under, 0)
 	if scenery.is_empty():
 		_slab(outdoor, ground, func(c): return shafts.any(func(s): return _hole(s.at, c)), -0.12, 0.0, GROUND)
 	else:
@@ -176,8 +179,9 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	for k in under.get("depth", 0):
 		var story: int = -1 - k
 		var node := _furnish(_dig(under, story), Rect2i(MapGen.origin(layout.size, _rows, story), ground.size), doors)
-		for s in under.stairs.filter(func(o): return o.deep > k):
-			node.add_child(Style.world_sign("▲ 지하 %d층" % k if k > 0 else "▲ 지상", Vector3(s.at.x + 1, (story + 0.5) * STORY + 0.8, s.at.y + 1)))
+		for s in MapGen.wells(under, story):
+			if s.top <= k:
+				node.add_child(Style.world_sign("▲ 지하 %d층" % k if k > 0 else "▲ 지상", Vector3(s.at.x + 1, (story + 0.5) * STORY + 0.8, s.at.y + 1)))
 			if s.deep > k + 1:
 				node.add_child(_down_sign(s.at, story))
 		_cellars.append({"node": node, "fade": 1.0})
@@ -319,21 +323,21 @@ func _dig(under: Dictionary, story: int) -> Array:
 	var base := story * STORY
 	var part := Rect2i(MapGen.origin(_layout.size, _rows, story), Vector2i(_layout.size.x, _rows))
 	var empty := MapGen.voids(_layout.walls, _layout.size, _rows, under, story)
-	var stairs: Array = under.stairs.filter(func(s): return s.deep >= -story)
+	var stairs := MapGen.wells(under, story)
 	var lower: Array = stairs.filter(func(s): return s.deep > -story)  # 더 내려가는 계단
-	var rooms: Array = under.bunkers.filter(func(b): return b.low <= story)
 	var out := []
-	for r in ([Rect2i(Vector2i.ZERO, part.size)] if story == -1 else rooms.map(func(b): return b.rect)):  # 지하도는 1층에만 있다
-		_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
-		_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
-		for i in r.get_area():
-			var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
-			if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER:
-				out.append(_box(Rect2(c, Vector2.ONE), base, base + COVER_HEIGHT, COVER))
-	for b in rooms:
+	var r: Rect2i = (under.digs[-1 - story] + stairs.map(func(s): return Rect2i(s.at, MapGen.WELL))).reduce(func(a, b): return a.merge(b))
+	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
+	_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
+	for i in r.get_area():
+		var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
+		if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER:
+			out.append(_box(Rect2(c, Vector2.ONE), base, base + COVER_HEIGHT, COVER))
+	for b in under.bunkers:
 		_goods(out, b.goods.filter(func(g): return g.tall), story)
 	for s in stairs:
-		_flight(out, Rect2(s.at, Vector2(2, 5)), base, base, base + STORY / 2.0)
+		if s.top < -story:
+			_flight(out, Rect2(s.at, Vector2(2, 5)), base, base, base + STORY / 2.0)
 		if s in lower:
 			_pit(out, s.at, story)
 		else:  # 맨 아래층: 위층으로 돌아 오르는 반 층의 밑이 막혀 있다
@@ -350,7 +354,7 @@ func _pit(out: Array, p: Vector2i, story: int) -> void:
 
 
 func _down_sign(p: Vector2i, story: int) -> Label3D:
-	return Style.world_sign("▼ 지하 %d층" % (1 - story), Vector3(p.x + 3, (story - 0.5) * STORY + 0.8, p.y + 1))
+	return Style.world_sign("▼ 지하 %d층" % (1 - story), Vector3(p.x + 3, (story + 0.5) * STORY + 0.8, p.y + 1))
 
 
 ## 거점: 땅도 하늘도 없이 방에만 바닥을 깔고 벽을 세운다. 나머지는 빈 곳(보이드). 계단은 둘레의 벽이 함께 오르내린다

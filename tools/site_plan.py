@@ -190,8 +190,9 @@ for l in M["fences"]:  # 콘크리트 담: 판마다 기둥
             x, y = (a[i] + (b[i] - a[i]) * k / max(1, round(math.dist(a, b) / 4)) for i in (0, 1))
             dr.rectangle((X(x) - 9, Y(y) - 9, X(x) + 9, Y(y) + 9), fill=INK)
 U = M["under"]
-WELLS = [(b["area"][0] + s[0], b["area"][1] + s[1]) for b in U["bunkers"] for s in b["stairs"]]  # 건물 1층에서 벙커로 내려가는 계단
-for x, y, w, h in U["halls"] + [r["area"] for r in U["rooms"] + U["bunkers"]]:
+WELLS = [tuple(s["at"]) for s in U["stairs"] if s["top"] == 0]  # 건물 1층에서 지하로 내려가는 계단
+DUG = [l["halls"] + [r["area"] for r in l["rooms"] + l["bunkers"]] for l in U["levels"]]  # 지하층마다 판 자리
+for x, y, w, h in DUG[0]:
     q = corners(x, y, w, h)
     dashed(dr, q + q[:1], "#3a6ea5", 5, 1.2, .8)
 for x, y in U["hatches"]:
@@ -256,9 +257,9 @@ dr.line((Q(62), top + 101, Q(66), top + 101), fill="#c8641e", width=9)
 text(dr, (Q(68), top + 101), "1층 출입구", 30, anchor="lm")
 dr.rectangle((Q(90), top + 84, Q(94), top + 118), fill="#3a6ea5", outline=INK, width=4)
 dashed(dr, [(47.5, (top + 101 - MT) / C), (53.5, (top + 101 - MT) / C)], "#3a6ea5", 5, 1.2, .8)
-text(dr, (Q(109), top + 101), "지하도 입구와 지하 시설", 30, anchor="lm")
+text(dr, (Q(109), top + 101), "지하도 입구와 지하 1층", 30, anchor="lm")
 dr.rectangle((Q(150), top + 84, Q(154), top + 118), fill="#7fa8d1", outline="#3a6ea5", width=4)
-text(dr, (Q(156), top + 101), "건물 안에서 벙커로 내려가는 계단", 30, anchor="lm")
+text(dr, (Q(156), top + 101), "건물 안에서 지하로 내려가는 계단", 30, anchor="lm")
 dr.line((Q(214), top + 101, Q(222), top + 101), fill=INK, width=9)
 text(dr, (Q(224), top + 101), "콘크리트 담", 30, anchor="lm")
 for k, f in enumerate(FLOOR):
@@ -295,11 +296,17 @@ def label(dr, x, y, w, h, s, bold=0):  # 방 안에 들어가는 가장 큰 글�
         text(dr, ((x + w / 2) * K, (y + h / 2) * K + (k - (len(lines) - 1) / 2) * size * 1.2), l, size, bold=bold, halo="#ffffff")
 
 
-def story(p, f, title):  # 부분 p의 f층 그림
-    _, _, w, h = p["area"]
+def story(p, f, title):  # 부분 p의 f층 그림과 이름
+    pic = paint(p, f)
     long = ImageFont.truetype(os.path.join(ROOT, "fonts/NotoSansKR-Regular.ttf"), 34).getlength(title)
-    out = Image.new("RGB", (max(w * K + 60, int(long) + 50), h * K + 100), "#ffffff")
+    out = Image.new("RGB", (max(pic.width + 59, int(long) + 50), pic.height + 99), "#ffffff")
     text(ImageDraw.Draw(out), (20, 34), title, 34, anchor="lm", bold=1)
+    out.paste(pic, (20, 70))
+    return out
+
+
+def paint(p, f):
+    _, _, w, h = p["area"]
     pic = Image.new("RGB", (w * K + 1, h * K + 1), "#ffffff")
     d = ImageDraw.Draw(pic)
     box = lambda a, **how: d.rectangle((a[0] * K, a[1] * K, (a[0] + a[2]) * K, (a[1] + a[3]) * K), **how)
@@ -332,8 +339,7 @@ def story(p, f, title):  # 부분 p의 f층 그림
         spots = [(x, y, a, b) for a, b in ((12, 3), (10, 2), (8, 2), (6, 2), (4, 3), (4, 2), (3, 2)) for x in range(w - a + 1) for y in range(h - b + 1) if free((x, y, a, b))]
         if spots:
             label(d, *min(spots, key=lambda q: (-q[2] * q[3], abs(q[0] + q[2] / 2 - w / 2) + abs(q[1] + q[3] / 2 - h / 2))), plan["name"], 1)
-    out.paste(pic, (20, 70))
-    return out
+    return pic
 
 
 def sheet(blocks, wide, name, title):  # 그림들을 왼쪽부터 줄지어 놓는다
@@ -367,44 +373,49 @@ once = {b["name"]: b for b in B}
 high = [b for b in once.values() if max(b["floors"]) >= 3]  # 높은 건물은 따로 한 장에, 옥상은 비어 있어 뺀다
 sheet([q for g in sorted((stories(b, p) for b in once.values() if b not in high for p in b["parts"]), key=lambda g: -g[0].height) for q in g], 3700, "depot-rooms-1.png", "%s 방 도면 ① 창고와 낮은 건물" % NAME)
 sheet([q for g in sorted((stories(b, p) for b in high for p in b["parts"]), key=lambda g: -g[0].height) for q in g], 4400, "depot-rooms-2.png", "%s 방 도면 ② 3~6층 건물" % NAME)
-dug = U["halls"] + [r["area"] for r in U["rooms"] + U["bunkers"]]
-x0, y0 = min(h[0] for h in dug) - 4, min(h[1] for h in dug) - 4
-x1, y1 = max(h[0] + h[2] for h in dug) + 4, max(h[1] + h[3] for h in dug) + 4
-K = 28
-low = Image.new("RGB", ((x1 - x0) * K, (y1 - y0) * K), "#e9e9e9")
-d = ImageDraw.Draw(low)
-box = lambda a, **how: d.rectangle(((a[0] - x0) * K, (a[1] - y0) * K, (a[0] + a[2] - x0) * K, (a[1] + a[3] - y0) * K), **how)
-for s in SHAPE:
-    for q in s:
-        d.polygon([((x - x0) * K, (y - y0) * K) for x, y in q], fill="#dadada")
-for a in U["halls"]:
-    box((a[0] - .2, a[1] - .2, a[2] + .4, a[3] + .4), fill=INK)
-for a in U["halls"]:
-    box(a, fill="#ffffff")
-for a in U["tables"]:
-    box(a, fill="#cfcfcf", outline="#999", width=2)
-for x, y in U["hatches"]:
-    box((x, y, 4, 5), fill="#3a6ea5", outline=INK, width=5)
-    text(d, ((x + 2 - x0) * K, (y + 2.5 - y0) * K), "입구", 28, "#ffffff")
-for r in U["bunkers"]:
-    box(r["area"], fill="#dfe8f2", outline=INK, width=10)
-    for a, b, wide in holes(r["area"], r["doors"], -1):
-        d.line(((a[0] - x0) * K, (a[1] - y0) * K, (b[0] - x0) * K, (b[1] - y0) * K), fill="#ffd9a8", width=12)
-    for x, y in r["stairs"]:
-        box((r["area"][0] + x, r["area"][1] + y, 4, 5), fill="#7fa8d1", outline=INK, width=5)
-    x, y, w, h = r["area"]
-    label(d, x - x0, y - y0 + 6, w, 5, r["name"], 1)
-    text(d, ((x - x0 + w / 2) * K, (y - y0 + 10.7) * K), "지하 1~%d층, 방 %d개" % (r["depth"], sum(len(q["rooms"]) for q in r["plan"])), 30)
-for r in U["rooms"]:
-    box(r["area"], fill=KIND[r["loot"]][0], outline=INK, width=6)
-    for a, b, wide in holes(r["area"], r["doors"]):
-        d.line(((a[0] - x0) * K, (a[1] - y0) * K, (b[0] - x0) * K, (b[1] - y0) * K), fill="#c8641e" if wide == 1 else "#ffd9a8", width=10)
-    x, y, w, h = r["area"]
-    label(d, x - x0, y - y0, w, h, r["name"])
-sheet([low], low.width + 40, "depot-rooms-3.png", "%s 방 도면 ③ 지하 벙커가 이어진 모습 (회색은 땅 위의 건물)" % NAME)
-for b in U["bunkers"]:
-    b["floors"], b["at"] = 0, b["area"]
-sheet([story(b, -k, "%s 지하 %d층" % (b["name"], k)) for b in U["bunkers"] for k in range(1, b["depth"] + 1)], 3200, "depot-rooms-4.png", "%s 방 도면 ④ 지하 비축 창고와 벙커" % NAME)
+
+
+def cellar(n):  # 지하 n층을 놓인 자리 그대로. 회색은 바로 위층
+    level, dug = U["levels"][n - 1], DUG[n - 1]
+    x0, y0 = min(h[0] for h in dug) - 3, min(h[1] for h in dug) - 3
+    x1, y1 = max(h[0] + h[2] for h in dug) + 3, max(h[1] + h[3] for h in dug) + 3
+    out = Image.new("RGB", ((x1 - x0) * K + 40, (y1 - y0) * K + 100), "#ffffff")
+    text(ImageDraw.Draw(out), (20, 34), "지하 %d층 (회색은 %s)" % (n, "땅 위의 건물" if n == 1 else "바로 위 지하 %d층" % (n - 1)), 40, anchor="lm", bold=1)
+    pic = Image.new("RGB", ((x1 - x0) * K, (y1 - y0) * K), "#ececec")
+    d = ImageDraw.Draw(pic)
+    spot = lambda x, y: ((x - x0) * K, (y - y0) * K)
+    box = lambda a, **how: d.rectangle((*spot(a[0], a[1]), *spot(a[0] + a[2], a[1] + a[3])), **how)
+    for a in DUG[n - 2] if n > 1 else [PLACE(b["at"], q) for b in B for q in b["areas"]]:
+        box(a, fill="#d9d9d9")
+    for a in level["halls"]:
+        box((a[0] - .15, a[1] - .15, a[2] + .3, a[3] + .3), fill=INK)
+    for a in level["halls"]:
+        box(a, fill="#ffffff")
+    for r in level["rooms"]:
+        box(r["area"], fill=KIND[r["loot"]][0], outline=INK, width=6)
+    for a in level["tables"]:
+        box(a, fill="#cfcfcf", outline="#999", width=2)
+    for r in level["bunkers"]:
+        pic.paste(paint({"at": r["area"], "area": r["area"], "floors": 0, "doors": [{**q, "floors": [-n]} for q in r["doors"]], "plan": [{**r["plan"], "floors": [-n]}]}, -n), spot(*r["area"][:2]))
+    for r in level["rooms"]:
+        for a, b, wide in holes(r["area"], r["doors"]):
+            d.line((*spot(*a), *spot(*b)), fill="#c8641e" if wide == 1 else "#ffd9a8", width=12)
+        label(d, r["area"][0] - x0, r["area"][1] - y0, *r["area"][2:], r["name"])
+    for s in U["stairs"] + [{"at": h, "top": 0, "deep": 1} for h in U["hatches"]]:
+        if s["top"] <= n <= s["deep"]:
+            (x, y), down = s["at"], s["deep"] > n
+            box((x, y, 4, 5), fill="#7fa8d1" if down else "#ffffff", outline=INK, width=8)
+            for k, l in enumerate(["▼" if down else "▲", "지하 %d층" % (n + 1) if down else "지하 %d층" % (n - 1) if n > 1 else "땅 위"]):
+                text(d, spot(x + 2, y + 1.7 + 1.5 * k), l, 25, bold=1)
+            d.line((*spot(x, y + 5), *spot(x + 4, y + 5)), fill="#ffffff", width=9)
+    for r in level["bunkers"]:  # 시설의 이름표는 위쪽 벽에
+        text(d, spot(r["area"][0] + r["area"][2] / 2, r["area"][1] - .9), r["name"], 36, bold=2, halo="#ececec")
+    out.paste(pic, (20, 80))
+    return out
+
+
+sheet([cellar(1)], 4700, "depot-rooms-3.png", "%s 방 도면 ③ 지하 1층" % NAME)
+sheet([cellar(2), cellar(3)], 5400, "depot-rooms-4.png", "%s 방 도면 ④ 지하 2층과 3층: 층마다 다른 자리, 다른 길" % NAME)
 
 land = sum(a[2] * a[3] for b in B for a in b["areas"])
 print("%d × %d m = 지금 맵의 %.1f배, 건물 %d동 %d㎡ (%.0f%%), 나무 %d그루" % (W, H, W * H / (OLD[0] * OLD[1]), len(B), land, 100 * land / (W * H), trees))

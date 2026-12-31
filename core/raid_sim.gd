@@ -54,6 +54,7 @@ var rng := RandomNumberGenerator.new()
 var layout: Dictionary
 var rows: int            # 한 층의 줄 수. 2층은 격자에서 rows줄 아래에 있다 (MapGen 참고)
 var under_row := INF     # 지하의 첫 줄 = 맨 아래층의 첫 줄 (지하가 없으면 INF)
+var _exits := {}         # _map_exits()의 결과. 지하에 처음 내려갈 때 만든다
 var astar := AStar3D.new()  # 길찾기 그물. 점 번호 = 칸 번호(point_id), 벽이 칸 사이에 있어 칸 단위 격자 길찾기로는 안 된다
 
 var loadout: Dictionary  # 출격 사본. 소모·획득·내구도 변화가 여기에 쌓이고 탈출 시 그대로 정산된다
@@ -400,24 +401,56 @@ func _build_paths() -> void:
 				astar.connect_points(point_id(c), point_id(corner))
 	# 계단실의 맨 위아래층에는 아무도 못 서는 자리가 있다. 남겨 두면 거기로 가는 길을 찾느라 온 지도를 뒤진다
 	for b in layout.get("buildings", []):
-		for well in b.stairs.map(func(p): return [p, 0, b.floors]) + b.get("cellars", []).map(func(s): return [s.at, -s.deep, 1]):
-			var shut := {}
-			for f in range(well[1], well[2]):
-				for k in MapGen.WELL.x * MapGen.WELL.y:
-					var id := point_id(well[0] + Vector2i(k % MapGen.WELL.x, k / MapGen.WELL.x) + MapGen.origin(size, rows, f))
-					if astar.has_point(id):
-						shut[id] = true
-			var todo: Array = shut.keys().filter(func(id): return Array(astar.get_point_connections(id)).any(func(n): return not shut.has(n)))
-			while not todo.is_empty():
-				var id: int = todo.pop_back()
-				if shut.erase(id):
-					todo.append_array(Array(astar.get_point_connections(id)).filter(func(n): return shut.has(n)))
-			for id in shut:
-				astar.remove_point(id)
+		for p in b.stairs:
+			_clear_well(p, 0, b.floors)
 		for k in b.rect.get_area() * maxi(0, MapGen.covered(b) - b.floors):  # 높은 창고의 위쪽은 바닥이 없다
 			var id := point_id(b.rect.position + Vector2i(k % b.rect.size.x, k / b.rect.size.x % b.rect.size.y + (b.floors + k / b.rect.get_area()) * rows))
 			if astar.has_point(id):
 				astar.remove_point(id)
+	for s in layout.get("under", {}).get("stairs", []):
+		_clear_well(s.at, -s.deep, 1 - s.top)
+
+
+## 계단실 p의 low층부터 high층 앞까지에서 밖으로 이어지지 않는 칸을 길에서 뺀다
+func _clear_well(p: Vector2i, low: int, high: int) -> void:
+	var shut := {}
+	for f in range(low, high):
+		for k in MapGen.WELL.x * MapGen.WELL.y:
+			var id := point_id(p + Vector2i(k % MapGen.WELL.x, k / MapGen.WELL.x) + MapGen.origin(layout.size, rows, f))
+			if astar.has_point(id):
+				shut[id] = true
+	var todo: Array = shut.keys().filter(func(id): return Array(astar.get_point_connections(id)).any(func(n): return not shut.has(n)))
+	while not todo.is_empty():
+		var id: int = todo.pop_back()
+		if shut.erase(id):
+			todo.append_array(Array(astar.get_point_connections(id)).filter(func(n): return shut.has(n)))
+	for id in shut:
+		astar.remove_point(id)
+
+
+## 지하의 칸마다 땅까지 가장 짧은 길이 그 층을 떠나는 계단의 앞 {칸 번호: 평면 자리}. 계단마다 잇는 층이 달라 가까운 계단이 나가는 길이라는 법이 없다
+func _map_exits() -> Dictionary:
+	var out := {}
+	var todo := []
+	for s in layout.get("under", {}).get("stairs", []):
+		if s.top == 0:
+			todo.append(point_id(s.at + MapGen.WELL - Vector2i.ONE))  # 내려가는 줄의 첫 칸
+			out[todo[-1]] = Vector2(s.at) + Vector2(1, MapGen.WELL.y)
+	var i := 0
+	while i < todo.size():
+		var from := floor_of(Vector2(0, todo[i] / layout.size.x))
+		for n in astar.get_point_connections(todo[i]):
+			var c := Vector2(n % layout.size.x, n / layout.size.x)
+			var here := floor_of(c)
+			if out.has(n) or here >= 0 and not MapGen.wells(layout.under, 0).any(func(s): return Rect2(s.at, MapGen.WELL).has_point(c)):
+				continue
+			out[n] = out[todo[i]]
+			if here != from:
+				var s: Dictionary = MapGen.wells(layout.under, here).filter(func(o): return Rect2(o.at, MapGen.WELL).has_point(flat(c)))[0]
+				out[n] = Vector2(s.at) + Vector2(1 if here < from else 3, MapGen.WELL.y)  # 서쪽 줄로 오르고 동쪽 줄로 내려간다
+			todo.append(n)
+		i += 1
+	return out
 
 
 # ---------- 화면에 보일 값 ----------
@@ -433,10 +466,11 @@ func _status() -> String:
 	return "풀숲에 숨음" if Senses.hidden(self) else ""
 
 
-## 지하에서 가장 가까운 올라가는 계단 앞 (평면 자리)
+## 지하에서 땅으로 나가려면 먼저 갈 계단 앞 (평면 자리)
 func _way_up() -> Vector2:
-	var at: Array = layout.under.stairs.filter(func(s): return -s.deep <= floor_of(player.pos)).map(func(s): return Vector2(s.at) + Vector2(1, MapGen.WELL.y))
-	return at.reduce(func(a, b): return a if a.distance_to(flat(player.pos)) <= b.distance_to(flat(player.pos)) else b)
+	if _exits.is_empty():
+		_exits = _map_exits()
+	return _exits.get(point_id(Grid.cell_of(player.pos)), flat(player.pos))
 
 
 func _nearest_extract() -> Vector2i:
