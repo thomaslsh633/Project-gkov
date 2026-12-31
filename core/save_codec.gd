@@ -5,6 +5,7 @@ extends RefCounted
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Skills = preload("res://core/skills.gd")
+const Weather = preload("res://core/weather.gd")
 
 
 static func new_profile(db: Dictionary) -> Dictionary:
@@ -26,6 +27,7 @@ static func new_profile(db: Dictionary) -> Dictionary:
 		"facilities": {},
 		"skills": [],
 		"ally": {"id": "", "rest": 0},  # 함께 갈 동료와, 다쳐서 쉴 판 수
+		"sky": Weather.fresh(db),
 		"stats": {"raids": 0, "extracted": 0, "died": 0},
 	}
 
@@ -93,6 +95,7 @@ static func decode(text: String, db: Dictionary) -> Dictionary:
 	var ally = data.get("ally", {})
 	if typeof(ally) == TYPE_DICTIONARY:
 		p.ally = {"id": ally.id if db.allies.has(ally.get("id")) else "", "rest": clampi(int(ally.get("rest", 0)), 0, 2)}
+	p.sky = Weather.clean(data.get("sky"), db)
 	var raid = data.get("raid")
 	p.raid = raid if typeof(raid) == TYPE_DICTIONARY else null
 	var stats = data.get("stats", {})

@@ -7,14 +7,9 @@ extends RefCounted
 
 const Facilities = preload("res://core/facilities.gd")
 const Inventory = preload("res://core/inventory.gd")
+const Weather = preload("res://core/weather.gd")
 
 const OUTCOMES := ["extracted", "died", "abandoned"]
-
-
-## 다음 출격의 시간·날씨: 지역의 conditions를 출격 횟수대로 돌아가며 쓴다 (저장할 것 없이 출격 전에 보여 줄 수 있다)
-static func condition(db: Dictionary, map_id: String, raids: int) -> Dictionary:
-	var cycle: Array = db.maps[map_id].conditions
-	return db.conditions[cycle[raids % cycle.size()]]
 
 
 ## 전역 설정에서 고른 난이도의 값. range가 있는 난이도(직접 설정)는 값마다 설정에서 고른 비율을 곱한다
@@ -91,7 +86,8 @@ static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dicti
 	return {"ok": true, "profile": p, "loadout": loadout}
 
 
-static func settle(profile: Dictionary, db: Dictionary, outcome: String, loadout: Dictionary) -> Dictionary:
+## roll: 돌아온 뒤의 날씨를 뽑는 난수 (0 이상 1 미만)
+static func settle(profile: Dictionary, db: Dictionary, outcome: String, loadout: Dictionary, roll := 0.0) -> Dictionary:
 	if profile.raid == null or not outcome in OUTCOMES:
 		return {"ok": false, "profile": profile, "reason": "정산할 레이드 없음"}
 	var p := profile.duplicate(true)
@@ -114,5 +110,6 @@ static func settle(profile: Dictionary, db: Dictionary, outcome: String, loadout
 		p.quick = loadout.quick.duplicate()
 	p.ally.rest = int(loadout.get("ally_rest", p.raid.ally_rest)) if p.raid.has("ally_rest") else maxi(0, int(p.ally.rest) - 1)  # 동료 없이 나간 판마다 한 판씩 쉰다
 	p.stats.raids = int(p.stats.raids) + 1
+	p.sky = Weather.at(db, int(p.sky.hour) + int(db.rules.sky.raid_hours), roll)
 	p.raid = null
 	return {"ok": true, "profile": p}

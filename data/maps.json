@@ -10,6 +10,5 @@
     "fences": [10, 16], "cover": [20, 28], "grass": [14, 20],
     "under": { "stairs": [2, 3], "crates": [8, 12], "enemies": [4, 6], "crate_tables": ["crate_common", "crate_rare", "crate_rare"] },
     "vault": { "key": "key_office", "table": "crate_vault" },
-    "npcs": ["scout"],
-    "conditions": ["day", "rain", "night", "fog"] }
+    "npcs": ["scout"] }
 ]

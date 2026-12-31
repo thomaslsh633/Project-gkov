@@ -26,7 +26,7 @@ const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계�
 const SKILL_ROWS := 3  # 스킬 화면에 들어가는 줄 수
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
 ## 거점 시설이 여는 화면 (title = 시작 화면으로)
-const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "ally", "deploy", "title"]
+const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "ally", "sleep", "deploy", "title"]
 
 
 ## 총의 부착 칸: 레벨이 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
@@ -151,16 +151,16 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 	for id in diffs:
 		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))  # 직접 설정의 비율은 넣지 않는다: 아주 높이면 시작하자마자 들키는 것도 고른 사람의 뜻이다
 	var conds: Dictionary = db.get("conditions", {})
+	for k in ["from", "weight"]:
+		if not conds.values().any(func(c): return c.has(k)):
+			e.append("conditions: %s가 있는 항목이 하나는 있어야 함" % k)
 	for id in conds:
+		if conds[id].has("from") == conds[id].has("weight"):
+			e.append("conditions/%s: from(시간대)과 weight(날씨) 중 하나만" % id)
 		if float(conds[id].get("enemy_vision", 1)) > 1.0:
 			e.append("conditions/%s: enemy_vision은 1 이하 (시작 안전 거리가 깨짐)" % id)
 	for id in db.maps:
 		var m: Dictionary = db.maps[id]
-		if m.get("conditions", []).is_empty():
-			e.append("maps/%s: conditions 비어 있음" % id)
-		for c in m.get("conditions", []):
-			if not conds.has(c):
-				e.append("maps/%s: conditions '%s' 없음" % [id, c])
 		if m.has("vault"):
 			_ref(e, items, "maps/%s: vault.key" % id, m.vault.get("key"), "key")
 			if not db.loot_tables.has(m.vault.get("table")):
@@ -258,9 +258,10 @@ static func _validate_base(e: PackedStringArray, db: Dictionary) -> void:
 				owner[c] = r.id
 	var spots: Array = [["spawn", base.spawn]] + base.npcs.map(func(n): return ["npcs %s" % n.id, n.cell])
 	for s in base.stations + base.stairs:
-		if not s.page in BASE_PAGES:
+		if s.has("page") and not s.page in BASE_PAGES:
 			e.append("base: %s의 page는 %s 중 하나" % [s.name, BASE_PAGES])
-		spots.append([s.name, s.get("cell", s.get("area"))])
+		spots.append([s.name, s.area])
+		spots.append([s.name, [s.area[0] + s.area[2] - 1, s.area[1] + s.area[3] - 1]])
 	var out: Array = spots.filter(func(s): return not owner.has(Vector2i(int(s[1][0]), int(s[1][1]))))
 	if not out.is_empty():
 		e.append("base: 방 밖에 놓은 것 %s" % [out])

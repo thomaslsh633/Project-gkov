@@ -6,7 +6,7 @@ signal station_opened(page: String)  # data_validator.BASE_PAGES 중 하나 (tit
 
 const BaseMap = preload("res://core/base_map.gd")
 
-## 시설의 모양: page -> [[크기, 바닥 가운데에서의 자리, 밝기], ...]. 표에 없는 시설은 "" (기울어진 화면이 달린 단말)
+## 시설의 모양: page -> [[크기, 바닥 가운데에서의 자리, 밝기], ...]. 한 칸짜리로 적고 차지한 칸만큼 늘린다. 표에 없는 시설은 "" (기울어진 화면이 달린 단말)
 const PROPS := {
 	"gear": [[Vector3(0.9, 1.7, 0.7), Vector3(0, 0.85, 0), 0.45], [Vector3(0.03, 1.5, 0.72), Vector3(0, 0.85, 0), 0.2]],  # 사물함
 	"trader": [[Vector3(0.95, 0.9, 0.95), Vector3(0, 0.45, 0), 0.5], [Vector3(0.5, 0.1, 0.35), Vector3(0, 0.95, 0), 0.8]],  # 계산대
@@ -17,6 +17,8 @@ const PROPS := {
 		[Vector3(0.06, 0.6, 0.06), Vector3(0, 0.3, 0), 0.3]],  # 게시판과 종이
 	"ally": [[Vector3(0.08, 1.5, 0.88), Vector3(-0.46, 0.75, 0), 0.3], [Vector3(0.08, 1.5, 0.88), Vector3(0.46, 0.75, 0), 0.3], [Vector3(0.9, 0.12, 0.88), Vector3(0, 0.35, 0), 0.55],
 		[Vector3(0.9, 0.12, 0.88), Vector3(0, 1.15, 0), 0.55], [Vector3(0.24, 0.1, 0.6), Vector3(-0.3, 1.25, 0), 0.8]],  # 이층 침대
+	"sleep": [[Vector3(0.9, 0.3, 0.95), Vector3(0, 0.2, 0), 0.3], [Vector3(0.84, 0.2, 0.9), Vector3(0, 0.42, 0), 0.8], [Vector3(0.88, 0.06, 0.6), Vector3(0, 0.54, -0.16), 0.45],
+		[Vector3(0.3, 0.12, 0.16), Vector3(-0.2, 0.58, 0.34), 0.95], [Vector3(0.3, 0.12, 0.16), Vector3(0.2, 0.58, 0.34), 0.95]],  # 머리가 남쪽인 침대
 	"": [[Vector3(0.7, 1.0, 0.5), Vector3(0, 0.5, 0), 0.35], [Vector3(0.6, 0.4, 0.06), Vector3(0, 1.15, 0.1), 0.9]],
 }
 const SIGN_HEIGHT := 2.2
@@ -93,7 +95,8 @@ func _furnish() -> void:
 		var at := _at(s.pos)
 		if sim.layout.ramps.all(func(r): return not Rect2(r.rect).has_point(s.pos)):  # 계단은 raid_blocks.gd가 그린다
 			for p in PROPS.get(s.page, PROPS[""]):
-				boxes.append([Transform3D(Basis.from_scale(p[0]), at + p[1]), Color(p[2], p[2], p[2])])
+				var wide := Vector3(s.rect.size.x, 1.0, s.rect.size.y)
+				boxes.append([Transform3D(Basis.from_scale(p[0] * wide), at + p[1] * wide), Color(p[2], p[2], p[2])])
 		var sign := Style.world_sign(s.name, at + Vector3(0, SIGN_HEIGHT, 0))
 		sign.no_depth_test = true  # 벽 뒤에 있어도 읽힌다
 		add_child(sign)

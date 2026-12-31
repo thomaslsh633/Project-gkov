@@ -1,4 +1,4 @@
-## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭과, 탭 없이 화면 전체를 쓰는 총기 모딩(page "mod")·스킬(page "skills")·동료(page "ally").
+## 은신처 화면: [장비] [상인] [작업대] [의뢰] [시설] [출격] 탭과, 탭 없이 화면 전체를 쓰는 총기 모딩(page "mod")·스킬(page "skills")·동료(page "ally")·침대(page "sleep").
 ## 2단 틀: 왼쪽 = 내 것, 오른쪽 = 상대(장비 탭: 장착·배낭 | 창고, 상인 탭: 창고 | 상인 물건). 아래 = 선택한 물건의 동작 바.
 ## 칸 누르기 = 선택, 두 번 누르기 = 빠른 이동, 길게 누르기 = 상세 창. 실행은 동작 바(또는 상세 창)의 버튼으로만 한다.
 ## game(GameState)과 db는 bind()로 주입받고, 프로필이 바뀌면 화면을 통째로 다시 그린다.
@@ -15,6 +15,7 @@ const ModPanel = preload("res://scenes/ui/mod_panel.gd")
 const CharacterPreview = preload("res://scenes/ui/character_preview.gd")
 const SkillPage = preload("res://scenes/hideout/skill_page.gd")
 const AllyPage = preload("res://scenes/hideout/ally_page.gd")
+const SleepPage = preload("res://scenes/hideout/sleep_page.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
@@ -22,10 +23,11 @@ const Shop = preload("res://core/shop.gd")
 const Quests = preload("res://core/quests.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
 const Facilities = preload("res://core/facilities.gd")
+const Weather = preload("res://core/weather.gd")
 const Progress = preload("res://core/progress.gd")
 
 const PAGES := [["gear", "장비"], ["trader", "상인"], ["workbench", "작업대"], ["quests", "의뢰"], ["facilities", "시설"], ["deploy", "출격"]]
-const FULL_PAGES := {"mod": "총기 모딩", "skills": "스킬 트리", "ally": "동료"}  # 탭 대신 제목이 보이는 화면
+const FULL_PAGES := {"mod": "총기 모딩", "skills": "스킬 트리", "ally": "동료", "sleep": "침대"}  # 탭 대신 제목이 보이는 화면
 const GAP := 6        # 칸 사이
 const SEP := 12       # 열 사이
 const PAD := 16       # 패널 안쪽 여백 (좌우 합)
@@ -56,6 +58,7 @@ var _detail: Control
 var _preview: CharacterPreview
 var _skills: SkillPage
 var _ally: AllyPage
+var _bed: SleepPage
 var _toast: PanelContainer
 var _margins := {}
 var _scrolls: Array[ScrollContainer] = []  # 지금 그린 화면의 스크롤 (만든 순서)
@@ -151,6 +154,8 @@ func _build_frame(skin: Texture2D) -> void:
 	_skills.unlock_pressed.connect(func(id: String): _run({"method": "unlock_skill", "args": [id]}))
 	_ally = AllyPage.new()
 	_ally.pick_pressed.connect(func(id: String): _run({"method": "pick_ally", "args": [id]}))
+	_bed = SleepPage.new()
+	_bed.sleep_pressed.connect(func(hour: int): _run({"method": "sleep", "args": [hour]}))
 
 	_toast = PanelContainer.new()
 	_toast.add_theme_stylebox_override("panel", Style.box(Color(0, 0, 0, 0.8), Style.ACCENT, 1))
@@ -163,7 +168,7 @@ func _build_frame(skin: Texture2D) -> void:
 func _notification(what: int) -> void:
 	# 다른 탭에 있어 트리 밖이면 직접 해제한다
 	if what == NOTIFICATION_PREDELETE:
-		for kept in [_preview, _skills, _ally]:
+		for kept in [_preview, _skills, _ally, _bed]:
 			if is_instance_valid(kept) and kept.get_parent() == null:
 				kept.free()
 
@@ -199,7 +204,7 @@ func refresh() -> void:
 	var keep := _scrolls.map(func(s): return s.scroll_vertical) if page == _drawn else []
 	_drawn = page
 	_scrolls.clear()
-	for kept in [_preview, _skills, _ally]:
+	for kept in [_preview, _skills, _ally, _bed]:
 		if kept.get_parent():
 			kept.get_parent().remove_child(kept)
 	for c in _body.get_children():
@@ -218,6 +223,9 @@ func refresh() -> void:
 		"ally":
 			_body.add_child(_ally)
 			_ally.show_ally(profile, db)
+		"sleep":
+			_body.add_child(_bed)
+			_bed.show_sky(profile, db)
 		"trader":
 			_trader_page(profile)
 		"workbench":
@@ -410,8 +418,7 @@ func _deploy_page(profile: Dictionary) -> void:
 	for e in m.enemies:
 		enemies.append(db.enemies[e].name)
 	maps.add_child(Style.label("출현: " + ", ".join(enemies), 14, Style.DIM))
-	var cond := RaidRules.condition(db, map_id, int(profile.stats.raids))  # 출격할 때마다 차례로 바뀐다
-	maps.add_child(Style.label("이번 출격: " + cond.name, 17, Style.ACCENT))
+	maps.add_child(Style.label("%02d시 · %s" % [int(profile.sky.hour), Weather.condition(db, profile.sky).name], 17, Style.ACCENT))
 
 	var mid := _column(0)
 	mid.size_flags_horizontal = SIZE_EXPAND_FILL

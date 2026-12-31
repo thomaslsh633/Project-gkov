@@ -13,6 +13,7 @@ const Base = preload("res://scenes/base/base.gd")
 const LoadingScreen = preload("res://scenes/ui/loading_screen.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
+const Weather = preload("res://core/weather.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const Skills = preload("res://core/skills.gd")
@@ -128,11 +129,12 @@ func _base_key() -> Array:
 	return [Game.profile.skills.duplicate(true), mate if RaidRules.ally_lack(Game.profile, _db, mate) == "" else ""]
 
 
-## 거점 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드와 스킬
+## 거점의 시각·날씨와 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드와 스킬
 func _update_badges(_p = null) -> void:
 	if not is_instance_valid(_base):
 		return
 	_base.profile = Game.profile
+	_base.hud.condition = "%02d시 · %s" % [int(Game.profile.sky.hour), Weather.condition(_db, Game.profile.sky).name]
 	var ready := Quests.ready_count(Game.profile, _db)
 	_base.set_badge("quests", "보상 %d" % ready if ready > 0 else "")
 	var can: int = _db.facilities.keys().filter(func(id):
@@ -152,7 +154,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		_hideout.hide()
 		_base.queue_free()
 		add_child(raid)
-		raid.start(Game.db, map_id, loadout, _skin, randi(), Game.settings, {}, RaidRules.condition(_db, map_id, int(Game.profile.stats.raids))))
+		raid.start(Game.db, map_id, loadout, _skin, randi(), Game.settings, {}, Weather.condition(_db, Game.profile.sky)))
 	raid.finished.connect(func(outcome: String, final_loadout: Dictionary):
 		var stats := {
 			"map": _db.maps[map_id].name,

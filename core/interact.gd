@@ -93,7 +93,7 @@ static func _near_station(sim) -> int:
 		var s: Dictionary = sim.stations[i]
 		var at: Vector2 = sim.player.pos.clamp(s.rect.position, s.rect.end)
 		var d: float = at.distance_to(sim.player.pos)
-		if d <= best_d and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, at):
+		if s.page != "" and d <= best_d and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, at):
 			best = i
 			best_d = d
 	return best

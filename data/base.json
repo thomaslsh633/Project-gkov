@@ -1,38 +1,44 @@
 {
-  "legend": "1칸 = 1m, x는 오른쪽, y는 아래쪽. rooms.areas = [x, y, 폭, 깊이] (여러 개면 한 방으로 이어진다). openings = 두 방 사이의 벽이 트인 선 [x0, y0, x1, y1], partitions = 방 안에 선 벽. stairs.dir = 걸어 들어가는 쪽, rise = 끝에서 몇 층만큼 오르내리는지. range.targets = [x, y, 받침의 층]. 고친 뒤 tools/base_plan.py로 평면도를 다시 그린다",
+  "legend": "1칸 = 1m, x는 오른쪽, y는 아래쪽. rooms.areas = [x, y, 폭, 깊이] (여러 개면 한 방으로 이어진다). openings = 두 방 사이의 벽이 트인 선 [x0, y0, x1, y1]. 문과 시설은 벽의 한가운데에 두고, 홀은 세로 중심선 x = 18에 대칭이다. stations.area = 차지하는 칸. stairs.dir = 걸어 들어가는 쪽, rise = 끝에서 몇 층만큼 오르내리는지, page가 없으면 끝의 문이 아직 잠긴 계단. range.targets = [x, y, 받침의 층]. 고친 뒤 tools/base_plan.py로 평면도를 다시 그린다",
   "rooms": [
-    { "id": "hall", "name": "메인 홀", "areas": [[5, 14, 14, 13], [11, 27, 8, 5]] },
-    { "id": "lobby", "name": "로비 복도", "areas": [[11, 0, 2, 14]] },
-    { "id": "link", "name": "연결 통로", "areas": [[5, 10, 6, 4]] },
-    { "id": "quarters", "name": "유저 숙소", "areas": [[0, 10, 5, 8]] },
-    { "id": "crew", "name": "대원 숙소", "areas": [[0, 18, 5, 14], [5, 27, 6, 5]] },
-    { "id": "gate", "name": "출격 복도", "areas": [[11, 32, 2, 14]] },
-    { "id": "armory", "name": "무기고", "areas": [[19, 25, 20, 7]] },
-    { "id": "range_door", "name": "사격장 입구", "areas": [[24, 22, 4, 3]] },
-    { "id": "range", "name": "사격장", "areas": [[21, 10, 24, 12]] }
+    { "id": "quarters", "name": "유저 방", "areas": [[11, 35, 14, 10]] },
+    { "id": "range", "name": "사격장", "areas": [[33, 21, 18, 12]] },
+    { "id": "crew", "name": "팀원 방", "areas": [[0, 21, 9, 12]] },
+    { "id": "storage", "name": "창고", "areas": [[0, 10, 9, 8]] },
+    { "id": "basement", "name": "지하실 계단", "areas": [[30, 12, 4, 4]] },
+    { "id": "hall", "name": "메인 홀", "areas": [[11, 10, 14, 23], [25, 10, 5, 8]] },
+    { "id": "gate", "name": "출격 통로", "areas": [[17, 0, 2, 10]] },
+    { "id": "armory", "name": "무기고", "areas": [[25, 24, 5, 6]] },
+    { "id": "way_storage", "name": "통로", "areas": [[9, 13, 2, 2]] },
+    { "id": "way_crew", "name": "통로", "areas": [[9, 26, 2, 2]] },
+    { "id": "way_quarters", "name": "통로", "areas": [[17, 33, 2, 2]] },
+    { "id": "way_range", "name": "통로", "areas": [[30, 26, 3, 2]] }
   ],
   "openings": [
-    [11, 14, 13, 14], [11, 10, 11, 14], [5, 11, 5, 14], [7, 27, 9, 27], [11, 32, 13, 32], [19, 27, 19, 30], [24, 25, 28, 25], [24, 22, 28, 22]
+    [17, 10, 19, 10], [17, 33, 19, 33], [17, 35, 19, 35],
+    [11, 13, 11, 15], [9, 13, 9, 15], [11, 26, 11, 28], [9, 26, 9, 28],
+    [25, 26, 25, 28], [30, 26, 30, 28], [33, 26, 33, 28], [30, 12, 30, 16]
   ],
-  "partitions": [[15, 25, 19, 25]],
-  "spawn": [12, 18],
+  "spawn": [18, 21],
   "stations": [
-    { "name": "의뢰 게시판", "page": "quests", "cell": [8, 14] },
-    { "name": "상인", "page": "trader", "cell": [18, 17] },
-    { "name": "시설 단말", "page": "facilities", "cell": [5, 23] },
-    { "name": "장비 보관함", "page": "gear", "cell": [16, 31] },
-    { "name": "스킬 강화대", "page": "skills", "cell": [0, 12] },
-    { "name": "대원 숙소", "page": "ally", "cell": [8, 31] },
-    { "name": "총기 모딩대", "page": "mod", "cell": [22, 31] },
-    { "name": "작업대", "page": "workbench", "cell": [30, 31] }
+    { "name": "의뢰 게시판", "page": "quests", "area": [13, 10, 2, 1] },
+    { "name": "상인", "page": "trader", "area": [11, 20, 1, 1] },
+    { "name": "시설 단말", "page": "facilities", "area": [24, 20, 1, 1] },
+    { "name": "장비 보관함", "page": "gear", "area": [0, 13, 1, 2] },
+    { "name": "동료", "page": "ally", "area": [0, 26, 1, 2] },
+    { "name": "총기 모딩대", "page": "mod", "area": [27, 24, 1, 1] },
+    { "name": "작업대", "page": "workbench", "area": [27, 29, 1, 1] },
+    { "name": "침대", "page": "sleep", "area": [17, 43, 2, 2] },
+    { "name": "스킬 강화대", "page": "skills", "area": [11, 39, 1, 2] },
+    { "name": "메인 메뉴", "page": "title", "area": [24, 39, 1, 2] }
   ],
   "stairs": [
-    { "name": "메인 메뉴", "page": "title", "area": [11, 0, 2, 4], "dir": [0, -1], "rise": 1 },
-    { "name": "출격", "page": "deploy", "area": [11, 42, 2, 4], "dir": [0, 1], "rise": -1 }
+    { "name": "출격", "page": "deploy", "area": [17, 0, 2, 4], "dir": [0, -1], "rise": 1 },
+    { "name": "지하실", "area": [30, 12, 4, 4], "dir": [1, 0], "rise": -1 }
   ],
-  "npcs": [{ "id": "scout", "cell": [6, 30] }],
+  "npcs": [{ "id": "scout", "cell": [2, 24] }],
   "range": {
     "room": "range", "target": "target_dummy", "free_ammo_stacks": 2,
-    "targets": [[30, 18, 0], [33, 14, 0], [36, 19, 0], [39, 12, 0], [43, 16, 0], [35, 11, 1], [41, 20, 1], [44, 11, 2]]
+    "targets": [[39, 24, 0], [39, 29, 0], [43, 22, 0], [43, 31, 0], [47, 26, 0], [45, 24, 1], [45, 29, 1], [49, 27, 2]]
   }
 }

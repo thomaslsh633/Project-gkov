@@ -7,6 +7,8 @@ const Inventory = preload("res://core/inventory.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Shop = preload("res://core/shop.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
+const Weather = preload("res://core/weather.gd")
+const SleepPage = preload("res://scenes/hideout/sleep_page.gd")
 const Combat = preload("res://core/combat.gd")
 const Loot = preload("res://core/loot.gd")
 const SaveCodec = preload("res://core/save_codec.gd")
@@ -151,7 +153,8 @@ func _initialize() -> void:
 		_test_sound_dir_031()
 		_test_sprint_hud_032()
 		_test_hud_parts_034()
-		_test_base_059()
+		_test_base_060()
+		_test_sky_060()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -634,7 +637,7 @@ func test_validator_catches_bad_refs() -> void:
 	bad.rig.parts = bad.rig.parts.filter(func(p): return p.id != "leg_l")
 	bad.enemies.scrapper.behavior = "rsh"
 	bad.rules.player.radius = 0.6
-	bad.base.stations[0].cell = [40, 40]
+	bad.base.stations[0].area = [40, 40, 1, 1]
 	var errs := _errs(bad)
 	for want in ["missing_ammo", "nope", "uv가 128x128", "파츠 'leg_l' 없음", "scrapper: behavior는", "player.radius는", "방 밖에 놓은 것"]:
 		check(want in errs, "검증기: %s" % want)
@@ -644,7 +647,7 @@ func test_validator_catches_bad_refs() -> void:
 		return _errs(d)
 	check("page는" in bent.call(func(b): b.stations[0].page = "nowhere"), "거점: 없는 화면")
 	check("겹침" in bent.call(func(b): b.rooms[1].areas[0] = [11, 1, 2, 14]), "거점: 겹친 방")
-	check("닿지 않는 시설" in bent.call(func(b): b.openings.remove_at(4)) and "출격" in bent.call(func(b): b.openings.remove_at(4)), "거점: 막힌 출격 복도")
+	check("닿지 않는 시설" in bent.call(func(b): b.openings.remove_at(0)) and "출격" in bent.call(func(b): b.openings.remove_at(0)), "거점: 막힌 출격 통로")
 	check("behavior가 dummy" in bent.call(func(b): b.range.target = "scrapper") and "range.room 안에" in bent.call(func(b): b.range.targets[0] = [12, 20, 0]), "거점: 사격장 표적")
 
 
@@ -2456,22 +2459,33 @@ func _base_go(base: Base, at: Vector2, way: Vector2, n: int) -> void:
 	_touch(base.hud, 0, stick.home, false)
 
 
-## 0.59 새 거점: 평면도 수정안의 방과 크기, 벽과 트인 곳, 계단, 시설, 걷기·달리기, 사격장, 동료
-func _test_base_059() -> void:
+## 0.60 거점: 평면도의 방과 크기, 가운데 문과 대칭, 계단, 시설, 걷기·달리기, 사격장, 동료
+func _test_base_060() -> void:
 	var L := BaseMap.build(db)
-	var room := func(id: String) -> Array: return db.base.rooms.filter(func(r): return r.id == id)[0].areas
-	check(room.call("hall")[0][2] >= 12 and room.call("hall")[0][3] >= 12, "메인 홀 12×12 이상")
-	check(db.base.rooms.all(func(r): return r.id in ["lobby", "gate"] or r.areas.all(func(a): return a[2] >= 3 and a[3] >= 3)), "다른 방 3×3 이상 (복도 둘은 폭 2)")
-	check(room.call("range")[0][2] == 24.0 and room.call("range")[0][3] == 12.0 and room.call("crew").size() == 2 and db.base.rooms.any(func(r): return r.name == "유저 숙소"), "수정안: 사격장 24×12, 넓힌 대원 숙소, 유저 숙소")
+	var room := func(id: String) -> Rect2: return Rect2(BaseMap._rect(db.base.rooms.filter(func(r): return r.id == id)[0].areas[0]))
+	var hall: Rect2 = room.call("hall")
+	check(hall.size.x >= 12 and hall.size.y >= 12 and room.call("storage").size == Vector2(9, 8), "메인 홀 12×12 이상, 창고 9×8")
+	check(db.base.rooms.all(func(r): return r.id == "gate" or r.id.begins_with("way_") or r.areas.all(func(a): return a[2] >= 3 and a[3] >= 3)), "다른 방 3×3 이상 (통로는 폭 2)")
+	check(["유저 방", "사격장", "팀원 방", "창고", "지하실 계단"] == db.base.rooms.slice(0, 5).map(func(r): return r.name), "1~5번 방")
+	for k in [["storage", "way_storage"], ["crew", "way_crew"], ["quarters", "way_quarters"], ["range", "way_range"], ["armory", "way_range"], ["hall", "way_quarters"], ["hall", "gate"]]:
+		var a: Vector2 = room.call(k[0]).get_center()
+		var b: Vector2 = room.call(k[1]).get_center()
+		check(a.x == b.x or a.y == b.y, "%s의 문은 벽 한가운데 (%s, %s)" % [k[0], a, b])
+	check(room.call("storage").get_center().y == Rect2(25, 10, 5, 8).get_center().y and room.call("basement").get_center().y == 14.0
+			and room.call("crew").get_center().y == room.call("range").get_center().y and room.call("crew").size.y == room.call("range").size.y, "창고와 지하실, 팀원 방과 사격장이 마주 봄")
+	for s in db.base.stations:  # 방 벽의 한가운데 (홀은 문 사이 벽의 한가운데)
+		var at := Rect2(BaseMap._rect(s.area)).get_center()
+		var c: Vector2 = Rect2(BaseMap._rect(BaseMap.room_at(db.base, L, at).areas[0])).get_center()
+		check(s.page in ["quests", "trader", "facilities"] or at.x == c.x or at.y == c.y, "%s: 벽 한가운데" % s.name)
 	var pages: Array = L.stations.map(func(s): return s.page)
-	check(pages.size() == DataValidator.BASE_PAGES.size() and DataValidator.BASE_PAGES.all(func(p): return p in pages) and BaseMap.unreachable(L).is_empty(), "시설과 계단이 모두 있고 닿을 수 있음")
+	check(pages.size() == DataValidator.BASE_PAGES.size() + 1 and DataValidator.BASE_PAGES.all(func(p): return p in pages) and BaseMap.unreachable(L).is_empty(), "시설과 계단이 모두 있고 닿을 수 있음")
 	var side := func(x: int, y: int, dir: Vector2i) -> int: return Grid.side(L.walls, L.size, Vector2i(x, y), dir)
-	check(side.call(18, 26, Vector2i.RIGHT) == Grid.WALL and side.call(18, 28, Vector2i.RIGHT) == Grid.OPEN and side.call(16, 25, Vector2i.UP) == Grid.WALL
-			and side.call(44, 15, Vector2i.RIGHT) == Grid.WALL and side.call(11, 45, Vector2i.DOWN) == Grid.WALL and side.call(0, 12, Vector2i.LEFT) == Grid.WALL, "방 사이의 벽, 트인 곳, 칸막이, 바깥벽")
-	check(Grid.at(L.walls, L.size, Vector2i(20, 15)) == Grid.WALL and Grid.at(L.walls, L.size, Vector2i(8, 14)) == Grid.COVER, "방 밖은 빈 곳, 시설 칸은 막힘")
-	var high := func(y: float) -> float: return MapGen.height(L, 0, Vector2(12, y))
-	check(absf(high.call(0.5) - Grid.STORY) < 0.01 and high.call(5.0) == 0.0 and high.call(3.0) > 0.0 and high.call(3.0) < high.call(2.0), "로비 계단은 한 층 올라감")
-	check(absf(high.call(45.5) + Grid.STORY) < 0.01 and high.call(41.0) == 0.0 and high.call(43.0) < 0.0, "출격 계단은 한 층 내려감")
+	check(side.call(24, 25, Vector2i.RIGHT) == Grid.WALL and side.call(24, 27, Vector2i.RIGHT) == Grid.OPEN and side.call(24, 14, Vector2i.RIGHT) == Grid.OPEN and side.call(16, 14, Vector2i.UP) == Grid.OPEN
+			and side.call(50, 27, Vector2i.RIGHT) == Grid.WALL and side.call(18, 44, Vector2i.DOWN) == Grid.WALL and side.call(0, 12, Vector2i.LEFT) == Grid.WALL, "방 사이의 벽, 트인 곳, 바깥벽")
+	check(Grid.at(L.walls, L.size, Vector2i(9, 20)) == Grid.WALL and [Vector2i(13, 10), Vector2i(14, 10), Vector2i(17, 43), Vector2i(18, 44)].all(func(c): return Grid.at(L.walls, L.size, c) == Grid.COVER), "방 밖은 빈 곳, 시설 칸은 모두 막힘")
+	var high := func(x: float, y: float) -> float: return MapGen.height(L, 0, Vector2(x, y))
+	check(absf(high.call(18, 0.5) - Grid.STORY) < 0.01 and high.call(18, 5.0) == 0.0 and high.call(18, 3.0) > 0.0 and high.call(18, 3.0) < high.call(18, 2.0), "출격 계단은 북쪽으로 한 층 올라감")
+	check(absf(high.call(33.5, 14.0) + Grid.STORY) < 0.01 and high.call(29.5, 14.0) == 0.0 and high.call(31.0, 14.0) < 0.0, "지하실 계단은 동쪽으로 한 층 내려감")
 
 	var profile := _raid_loadout().merged({"facilities": {}, "quick": []})
 	var was := profile.duplicate(true)
@@ -2486,31 +2500,30 @@ func _test_base_059() -> void:
 	var opened := []
 	base.station_opened.connect(func(page: String): opened.append(page))
 	for k in [[0.4, 2.0, "걷기"], [0.8, 4.0, "달리기"], [1.0, 6.0, "전력질주"]]:
-		_base_go(base, Vector2(7, 20), Vector2(k[0], 0), 60)
-		check(absf(p.pos.distance_to(Vector2(7, 20)) - k[1]) < 0.15, "거점에서 %s %.1fm/s" % [k[2], p.pos.distance_to(Vector2(7, 20))])
+		_base_go(base, Vector2(13, 23), Vector2(k[0], 0), 60)
+		check(absf(p.pos.distance_to(Vector2(13, 23)) - k[1]) < 0.15, "거점에서 %s %.1fm/s" % [k[2], p.pos.distance_to(Vector2(13, 23))])
 	check(p.stamina < float(db.rules.player.stamina), "거점의 전력질주도 스태미나를 씀")
-	_base_go(base, Vector2(17, 20), Vector2(0.8, 0), 60)
-	check(p.pos.x < 19.0 and p.pos.x > 18.4, "벽에 막힘")
+	_base_go(base, Vector2(23, 23), Vector2(0.8, 0), 60)
+	check(p.pos.x < 25.0 and p.pos.x > 24.4, "벽에 막힘")
+	_base_go(base, Vector2(29, 14), Vector2(0.8, 0), 90)
+	check(p.pos.x > 33.0 and base.hud.place == "지하실 계단" and not con.pads.interact.enabled, "지하실 계단 끝의 문은 아직 잠김")
 
-	for s in sim.stations:
+	for s in sim.stations.filter(func(s): return s.page != ""):
 		opened.clear()
-		var at: Vector2 = s.pos if s.rect.get_area() > 1.0 else Vector2.INF
-		for dir in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
-			if at == Vector2.INF and Grid.line_of_sight(L.walls, L.size, s.pos, s.pos + dir * 1.2) and not Grid.is_wall(L.walls, L.size, Grid.cell_of(s.pos + dir)):
-				at = s.pos + dir
+		var at: Vector2 = s.pos if s.page == "deploy" else s.pos.move_toward(Rect2(BaseMap._rect(BaseMap.room_at(db.base, L, s.pos).areas[0])).get_center(), 1.6)
 		_base_go(base, at, Vector2.ZERO, 2)
 		check(con.pads.interact.enabled and con.pads.interact.text == s.name, "%s 앞: 버튼 '%s'" % [s.name, con.pads.interact.text])
 		for down in [true, false]:
 			_touch(base.hud, 1, con.pads.interact.get_global_rect().get_center(), down)
 			base._physics_process(1.0 / 60.0)
 		check(opened == [s.page], "%s: 화면 %s" % [s.name, opened])
-	_base_go(base, Vector2(12, 20), Vector2.ZERO, 2)
+	_base_go(base, Vector2(18, 21), Vector2.ZERO, 2)
 	check(not con.pads.interact.enabled, "홀 가운데에는 쓸 것이 없음")
 
 	# 사격장 밖에서는 걷기와 상호작용만
 	check(con.pads.keys().filter(func(id): return con.pads[id].visible and con.pads[id].position.x > 0.0) == ["interact"] and not con.aim_stick.visible, "거점의 버튼은 상호작용 하나")
 	check(con.target_at(con.aim_stick.home) == "" and p.slot == "" and base.hud.place == "메인 홀" and base.hud._time.text == "메인 홀", "조준도 무기도 없고 방 이름이 보임")
-	_base_go(base, Vector2(26, 23.5), Vector2(0, -0.8), 60)
+	_base_go(base, Vector2(31, 27), Vector2(0.8, 0), 60)
 	check(base.hud.place == "사격장" and not base.hud.calm and con.aim_stick.visible and con.pads.fire.visible, "사격장에 들어서면 레이드의 조작키")
 	var gun: Dictionary = sim.defs.primary.weapon
 	check(p.slot == "primary" and p.mag.primary == int(gun.mag_size) and Inventory.count(sim.loadout.backpack, gun.ammo) >= int(db.items[gun.ammo].max_stack), "지금 장비의 사본과 공짜 탄")
@@ -2522,16 +2535,16 @@ func _test_base_059() -> void:
 		sim.tick(1.0 / 60.0, {"aim": Vector2.RIGHT, "fire": true})
 	check(t.hp < t.hp_max and t.pos == t0 and t.state == "patrol" and p.hp == float(db.rules.player.hp), "표적이 맞음. 움직이지도 쏘지도 않음")
 	p.hp = 50.0
-	_base_go(base, Vector2(26, 21), Vector2(0, 0.8), 60)
+	_base_go(base, Vector2(34, 27), Vector2(-0.8, 0), 60)
 	check(base.hud.calm and p.slot == "" and p.hp == float(db.rules.player.hp) and t.hp == t.hp_max and sim.loadout.backpack.is_empty(), "나가면 무기를 놓고 표적과 체력이 처음으로")
 	check(profile == was, "사격장은 프로필을 바꾸지 않음")
 
 	# 소프카: 안 골랐으면 숙소에 서 있고 말을 걸면 동료 화면, 골랐으면 따라다닌다
 	base._process(1.0 / 60.0)
 	check(sim.enemies.all(func(e): return e.seen) and not base._ground_fog.visible and base._blocks.mat.get_shader_parameter("darkness") in [null, 0.0], "거점은 시야각 없이 모두 보임")
-	check(sim.ally.is_empty() and sim.npcs.size() == 1 and BaseMap.room_at(db.base, L, sim.npcs[0].pos).name == "대원 숙소", "안 골랐으면 대원 숙소에")
+	check(sim.ally.is_empty() and sim.npcs.size() == 1 and BaseMap.room_at(db.base, L, sim.npcs[0].pos).name == "팀원 방", "안 골랐으면 팀원 방에")
 	opened.clear()
-	_base_go(base, sim.npcs[0].pos + Vector2(-1.0, 0), Vector2.ZERO, 2)
+	_base_go(base, sim.npcs[0].pos + Vector2(1.0, 0), Vector2.ZERO, 2)
 	sim.tick(1.0 / 60.0, {"interact": true})
 	check(sim.events.any(func(e): return e.type == "talk"), "소프카에게 말을 걸 수 있음")
 	base._talk(0)
@@ -2542,17 +2555,17 @@ func _test_base_059() -> void:
 
 	base = Base.new()
 	root.add_child(base)
-	base.build(db, load("res://skins/player.png"), {}, profile, "scout", {"pos": Vector2(12.2, 30.4), "facing": Vector2.LEFT, "stamina": 40.0})
+	base.build(db, load("res://skins/player.png"), {}, profile, "scout", {"pos": Vector2(18.2, 14.4), "facing": Vector2.LEFT, "stamina": 40.0})
 	base.set_process(false)
 	base.set_physics_process(false)
 	sim = base.sim
 	p = sim.player
 	con = base.hud.controls
-	check(p.pos == Vector2(12.2, 30.4) and p.facing == Vector2.LEFT and p.stamina == 40.0 and sim.npcs.is_empty() and not sim.ally.is_empty(), "다시 지어도 선 자리 그대로, 고른 동료는 곁에")
-	_base_go(base, p.pos, Vector2(0, 0.8), 210)
-	check(base.hud.place == "출격 복도" and p.pos.y > 42.0 and sim.ally.pos.distance_to(p.pos) < 4.0, "출격 복도로 따라옴: %.1fm" % sim.ally.pos.distance_to(p.pos))
+	check(p.pos == Vector2(18.2, 14.4) and p.facing == Vector2.LEFT and p.stamina == 40.0 and sim.npcs.is_empty() and not sim.ally.is_empty(), "다시 지어도 선 자리 그대로, 고른 동료는 곁에")
+	_base_go(base, p.pos, Vector2(0, -0.8), 210)
+	check(base.hud.place == "출격 통로" and p.pos.y < 4.0 and sim.ally.pos.distance_to(p.pos) < 4.0, "출격 통로로 따라옴: %.1fm" % sim.ally.pos.distance_to(p.pos))
 	check(not base.hud._ally.visible, "사격장 밖에는 동료 판이 없음")
-	_base_go(base, Vector2(26, 23.5), Vector2(0, -0.8), 60)
+	_base_go(base, Vector2(31, 27), Vector2(0.8, 0), 60)
 	sim.ally.pos = p.pos + Vector2(-1.5, 0)
 	var told := 0
 	for i in 240:
@@ -2560,6 +2573,70 @@ func _test_base_059() -> void:
 		told += sim.events.filter(func(e): return e.type == "spotted" or e.type == "shot" and e.by == Gunplay.ALLY).size()
 	check(told == 0 and base.hud._ally.visible, "소프카는 표적을 쏘지도 알리지도 않음")
 	base.free()
+
+
+## 0.60 시각과 날씨: 시간대와 날씨 겹치기, 침대, 출격 뒤 흐르는 시간, 저장, 침대 화면
+func _test_sky_060() -> void:
+	var names := {}
+	for h in Weather.DAY:
+		names[Weather.band(db, h).id] = names.get(Weather.band(db, h).id, 0) + 1
+	check(names == {"night": 9, "dawn": 2, "day": 11, "dusk": 2} and Weather.band(db, 0).id == "night" and Weather.band(db, 7).id == "day", "시간대: %s" % names)
+	var c := Weather.condition(db, {"hour": 23, "weather": "fog"})
+	check(c.name == "밤 · 안개" and c.vision == 0.5 and c.light == 0.5 and c.dark and not c.rain, "밤안개: 시야는 나쁜 쪽 하나만")
+	c = Weather.condition(db, {"hour": 12, "weather": "clear"})
+	check(["vision", "enemy_vision", "enemy_hearing", "light"].all(func(k): return c[k] == 1.0) and not c.dark, "맑은 낮은 그대로")
+	c = Weather.condition(db, {"hour": 21, "weather": "rain"})
+	check(c.dark and c.rain and is_equal_approx(c.enemy_hearing, 0.66), "비 오는 밤: 어둡고 덜 들림")
+	var got := {}
+	for i in 600:
+		var w: String = Weather.at(db, 3, i / 600.0).weather
+		got[w] = got.get(w, 0) + 1
+	check(absi(got.clear - 300) < 3 and absi(got.rain - 200) < 3 and absi(got.fog - 100) < 3, "날씨가 뽑히는 비율 %s" % got)
+
+	var p := SaveCodec.new_profile(db)
+	check(p.sky == {"hour": 8, "weather": "clear"}, "처음은 맑은 아침 8시")
+	var r := Weather.sleep(p, db, 22, 0.6)
+	check(r.ok and r.profile.sky == {"hour": 22, "weather": "rain"} and p.sky.hour == 8, "22시까지 잠")
+	check(not Weather.sleep(p, db, 24, 0.0).ok and not Weather.sleep(p, db, -1, 0.0).ok, "없는 시각은 거부")
+	var back: Dictionary = SaveCodec.decode(SaveCodec.encode(r.profile), db).profile
+	check(back.sky == r.profile.sky, "저장 왕복")
+	for raw in [null, 5, {"hour": "x", "weather": "snow"}, {}]:
+		check(Weather.clean(raw, db) == {"hour": 8, "weather": "clear"}, "옛 세이브나 틀린 값은 처음 값: %s" % [raw])
+	var out := RaidRules.deploy(r.profile, db, "factory")
+	var home: Dictionary = RaidRules.settle(out.profile, db, "died", out.loadout, 0.99).profile
+	check(home.sky == {"hour": 2, "weather": "fog"}, "출격에서 돌아오면 4시간 뒤, 날씨는 새로")
+
+	# 침대 화면: 시계판을 돌려 고르고, 바늘이 돈 뒤에 잔다
+	var page := SleepPage.new()
+	root.add_child(page)
+	page.size = Vector2(1200, 560)
+	page.show_sky(p, db)
+	var slept := []
+	page.sleep_pressed.connect(func(h: int): slept.append(h))
+	check(page._dial.pick == 20 and page._wake.text == "20:00" and page._now.text == "08:00" and page._now_name.text == "낮 · 맑음", "처음 고른 시각은 반나절 뒤")
+	page._dial.size = Vector2(700, 480)
+	for k in [[Vector2(0, -100), 12], [Vector2(0, 100), 0], [Vector2(-100, 0), 6], [Vector2(100, 0), 18], [Vector2(5, 5), 18]]:
+		var ev := InputEventMouseButton.new()
+		ev.pressed = true
+		ev.position = page._dial.size / 2.0 + k[0]
+		page._dial._gui_input(ev)
+		check(page._dial.pick == k[1], "시계판의 %s = %d시" % k)
+	page._sleep()
+	page._spin.custom_step(SleepPage.SPIN_SEC / 2.0)
+	page._pick(3)
+	check(slept.is_empty() and page._dial.pick == 18 and page._dial.hour > 9.0 and page._dial.hour < 18.0 and page._go.disabled, "바늘이 도는 동안은 바꾸지 못함: %.1f시" % page._dial.hour)
+	page._spin.custom_step(SleepPage.SPIN_SEC)
+	check(slept == [18], "다 돌면 잠")
+	page.show_sky(p, db)
+	page._pick(8)
+	page._sleep()
+	page._spin.custom_step(SleepPage.SPIN_SEC / 2.0)
+	check(absf(page._dial.hour - 20.0) < 0.1, "같은 시각이면 하루를 잠")
+	page.hide()
+	page.show()
+	page.show_sky(p, db)
+	check(not page._spin.is_valid() and slept == [18] and page._now.text == "08:00" and not page._go.disabled, "도는 중에 나가면 자지 않은 것")
+	page.free()
 
 
 func test_architecture() -> void:
@@ -2987,9 +3064,7 @@ func _test_raid_017() -> void:
 	seen = _run(sim, 9.0)
 	check(seen.count("beep") == 7 and sim.throws.is_empty(), "유인기는 8초 동안만 울림")
 
-	# 시간·날씨: 출격 횟수대로 차례로, 시야와 소리에 곱해진다
-	var names: Array = [0, 1, 2, 3, 4].map(func(n): return RaidRules.condition(db, "factory", n).id)
-	check(names == ["day", "rain", "night", "fog", "day"], "시간·날씨는 출격마다 차례로 %s" % [names])
+	# 시간·날씨: 시야와 소리에 곱해진다 (고르고 뽑는 것은 _test_sky_060)
 	var night: Dictionary = db.conditions.night
 	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L, {}, night)
 	sim.player.pos = Vector2(5.5, 10.5)
@@ -3038,11 +3113,11 @@ func _test_raid_017() -> void:
 	bad.items.throw_smoke["throw"].erase("sec")
 	bad.items.throw_frag["throw"].kind = "nuke"
 	bad.conditions.fog.enemy_vision = 1.5
-	bad.maps.factory.conditions = ["snow"]
+	bad.conditions.rain["from"] = 3.0
 	bad.maps.factory.vault.key = "gold_watch"
 	bad.enemies.scrapper.callouts.spot = []
 	var errs := _errs(bad)
-	for want in ["throw_smoke: throw.sec", "throw_frag: throw.kind", "conditions/fog: enemy_vision", "conditions 'snow'", "vault.key", "callouts.spot"]:
+	for want in ["throw_smoke: throw.sec", "throw_frag: throw.kind", "conditions/fog: enemy_vision", "conditions/rain: from", "vault.key", "callouts.spot"]:
 		check(want in errs, "검증기: " + want)
 
 
@@ -5439,7 +5514,7 @@ func _test_new_data_033() -> void:
 	d.items.gun_new = d.items.smg_v9.duplicate(true).merged({"id": "gun_new", "name": "새 총", "short": "새총"}, true)
 	d.items.gun_new.weapon.ammo = "ammo_new"
 	d.enemies.boss = d.enemies.rifleman.duplicate(true).merged({"id": "boss", "name": "새 적", "weapon": "gun_new", "hp": 400.0}, true)
-	d.maps.small = d.maps.factory.duplicate(true).merged({"id": "small", "name": "작은 지역", "size": [60.0, 50.0], "enemies": ["boss"], "conditions": ["fog"],
+	d.maps.small = d.maps.factory.duplicate(true).merged({"id": "small", "name": "작은 지역", "size": [60.0, 50.0], "enemies": ["boss"],
 		"large": {"count": [0.0, 0.0], "floors": 2.0, "length": [28.0, 28.0]}}, true)
 	d.maps.small.erase("under")
 	d.maps.small.erase("vault")
@@ -5451,7 +5526,7 @@ func _test_new_data_033() -> void:
 	var p := SaveCodec.new_profile(d)
 	p.equipment.primary = Inventory.new_stack(d.items, "gun_new", 1)
 	p.backpack = [Inventory.new_stack(d.items, "ammo_new", 30)]
-	var sim = RaidSim.new(d, "small", RaidRules.deploy(p, d, "small").loadout, 3, {}, {}, RaidRules.condition(d, "small", 0))
+	var sim = RaidSim.new(d, "small", RaidRules.deploy(p, d, "small").loadout, 3, {}, {}, d.conditions.fog)
 	check(sim.layout.size == Vector2i(60, 100) and sim.doors.all(func(x): return x.key == "") and sim.under_row == INF, "지하와 잠긴 방이 없는 작은 지역")
 	check(not sim.enemies.is_empty() and sim.enemies.all(func(e): return e.id == "boss" and e.hp == 400.0), "새 적만 나옴")
 	sim.tick(1.0 / 30.0, {"reload": true})

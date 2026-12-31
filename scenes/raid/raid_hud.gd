@@ -32,7 +32,7 @@ var calm := false:       # 거점의 사격장 밖: 무기 정보와 무기를 �
 			c.visible = not v
 var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
 var mate := false        # 동료와 함께 나왔는지 (add_child 전에 넣는다)
-var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
+var condition := ""      # 시간·날씨 이름
 var settings := {}       # 조작키 설정: left_hand, button_scale, controls (add_child 전에 넣는다)
 var fx: FxOverlay        # 히트마커·데미지 숫자·피격 방향·화면 밖 화살표 (raid.gd가 채운다)
 var stage := Rect2()     # 캐릭터의 발이 머물 화면 영역: 조작키와 위쪽 정보에 가리지 않는 안쪽 (raid.gd가 카메라를 밀 때 쓴다)
@@ -122,7 +122,6 @@ func _ready() -> void:
 	mid.position = Vector2(view.x / 2.0 - 100, m.top - 4)
 	mid.size = Vector2(200, 80)
 	_caption = _center_label(mid, 15)
-	_caption.visible = not home
 	_time = _center_label(mid, 30)
 
 	# 오른쪽 위: 무기·탄약·배낭
@@ -292,7 +291,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 		_order.modulate.a = 1.0 if s.ally.up else 0.4
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = place if home else "%02d:%02d" % [t / 60, t % 60]
-	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
+	_caption.text = condition if home else "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
 	window.time = "" if home else ("⚠ " if s.time_left <= STORM_SEC else "") + _time.text
 	_weapon.text = s.weapon
 	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]

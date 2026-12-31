@@ -16,6 +16,7 @@ const Facilities = preload("res://core/facilities.gd")
 const Crafting = preload("res://core/crafting.gd")
 const Progress = preload("res://core/progress.gd")
 const Skills = preload("res://core/skills.gd")
+const Weather = preload("res://core/weather.gd")
 
 var base_db: Dictionary = {}  # 데이터 그대로
 var db: Dictionary = {}       # 연 스킬과 난이도 직접 설정까지 반영한 데이터 (Skills.tune). 거점과 레이드는 이것을 쓴다
@@ -41,7 +42,7 @@ func setup(p_db: Dictionary, p_save_path: String) -> void:
 	notices.clear()
 	profile = _load_profile()
 	if profile.raid != null:
-		profile = RaidRules.settle(profile, db, "abandoned", {}).profile
+		profile = RaidRules.settle(profile, db, "abandoned", {}, randf()).profile
 		notices.append("지난 레이드가 비정상 종료되어 사망으로 처리했습니다.")
 	var starter := Loadout.ensure_starter(profile, db)
 	if starter.granted:
@@ -112,6 +113,10 @@ func unlock_skill(id: String) -> Dictionary:
 
 func pick_ally(id: String) -> Dictionary:
 	return _apply(RaidRules.pick_ally(profile, db, id))
+
+
+func sleep(hour: int) -> Dictionary:
+	return _apply(Weather.sleep(profile, db, hour, randf()))
 
 
 func craft(id: String) -> Dictionary:
@@ -217,7 +222,7 @@ func deploy(map_id: String) -> Dictionary:
 
 ## report: {map, kills: {적 id: 수}} -> 의뢰 진행도와 경험치 (정산과 같은 저장 한 번에 반영)
 func finish_raid(outcome: String, loadout: Dictionary, report := {}) -> Dictionary:
-	var settled := RaidRules.settle(profile, db, outcome, loadout)
+	var settled := RaidRules.settle(profile, db, outcome, loadout, randf())
 	if settled.ok:
 		report = report.merged({"outcome": outcome})
 		settled = Quests.on_raid(settled.profile, db, report)

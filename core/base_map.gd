@@ -34,18 +34,17 @@ static func build(db: Dictionary) -> Dictionary:
 					Grid.put_side(walls, size, c, dir, Grid.WALL)
 				elif dir in [Vector2i.LEFT, Vector2i.UP]:
 					gaps.append({"cell": c, "dir": dir})
-			elif base.partitions.any(func(s): return _on(s, c, dir)):
-				Grid.put_side(walls, size, c, dir, Grid.WALL)
-	var stations := []  # {name, page, rect: 차지한 자리, pos: 그 가운데 (계단은 끝의 문 앞)}
+	var stations := []  # {name, page, rect: 차지한 자리, pos: 그 가운데 (계단은 끝의 문 앞)}. page가 ""면 아직 쓸 수 없다
 	for s in base.stations:
-		Grid.put(walls, size, _cell(s.cell), Grid.COVER)
-		var rect := Rect2(_cell(s.cell), Vector2.ONE)
+		var rect := Rect2(_rect(s.area))
+		for k in int(rect.get_area()):
+			Grid.put(walls, size, _cell(s.area) + Vector2i(k % int(rect.size.x), k / int(rect.size.x)), Grid.COVER)
 		stations.append({"name": s.name, "page": s.page, "rect": rect, "pos": rect.get_center()})
 	var ramps := []  # 끝까지 곧게 오르내리는 계단 {rect, dir, rise(m)}
 	for s in base.stairs:
 		var rect := Rect2(_rect(s.area))
 		var dir := Vector2(_cell(s.dir))
-		stations.append({"name": s.name, "page": s.page, "rect": rect, "pos": rect.get_center() + dir * (absf(rect.size.dot(dir)) - 1.0) / 2.0})
+		stations.append({"name": s.name, "page": s.get("page", ""), "rect": rect, "pos": rect.get_center() + dir * (absf(rect.size.dot(dir)) - 1.0) / 2.0})
 		ramps.append({"rect": _rect(s.area), "dir": _cell(s.dir), "rise": float(s.rise) * Grid.STORY})
 	return {
 		"inside": true, "size": size, "walls": walls, "rooms": rooms, "gaps": gaps, "ramps": ramps, "stations": stations, "map": MAP,

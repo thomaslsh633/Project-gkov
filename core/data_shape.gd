@@ -72,9 +72,8 @@ const SHAPE := {
 		"under?": {"stairs": "range", "crates": "range", "enemies": "range", "crate_tables": ["text"]},  # 지하 시설
 		"vault?": {"key": "text", "table": "text"},  # 잠긴 방
 		"npcs?": ["text"],  # 출발점 근처에 서 있다
-		"conditions": ["text"],
 	}},
-	"conditions": {"*": {"id": "text", "name": "text", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},
+	"conditions": {"*": {"id": "text", "name": "text", "from?": "int>=0", "weight?": "num>0", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},
 	"difficulty": {"*": {
 		"id": "text", "name": "text",
 		"enemy_count": "num>0", "enemy_hp": "num>0", "enemy_damage": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0",
@@ -95,9 +94,9 @@ const SHAPE := {
 	"base": {  # 거점의 평면도 (core/base_map.gd)
 		"legend?": "text", "spawn": ["int>=0", 2],
 		"rooms": [{"id": "text", "name": "text", "areas": [["int>=0", 4]]}],
-		"openings": [["int>=0", 4]], "partitions": [["int>=0", 4]],
-		"stations": [{"name": "text", "page": "text", "cell": ["int>=0", 2]}],
-		"stairs": [{"name": "text", "page": "text", "area": ["int>=0", 4], "dir": ["num", 2], "rise": "num"}],
+		"openings": [["int>=0", 4]],
+		"stations": [{"name": "text", "page": "text", "area": ["int>=0", 4]}],
+		"stairs": [{"name": "text", "page?": "text", "area": ["int>=0", 4], "dir": ["num", 2], "rise": "num"}],
 		"npcs": [{"id": "text", "cell": ["int>=0", 2]}],
 		"range": {"room": "text", "target": "text", "free_ammo_stacks": "int>=0", "targets": [["int>=0", 3]]},
 	},
@@ -128,6 +127,7 @@ const SHAPE := {
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
 		"me": {"gun": "num>0", "head": "num>0", "melee": "num>0", "blast": "num>0", "range": "num>0", "bullet_speed": "num>0", "spread": "num>0", "reload": "num>0",
 			"heal_time": "num>0", "heal": "num>0", "bleed": "num>0", "wear": "num>0", "drone": "num>0", "search": "num>0", "extract": "num>0", "bag_slots": "int>=0"},  # 내 능력치의 처음 값: 배율과 더하는 배낭 칸
+		"sky": {"start_hour": "int>=0", "raid_hours": "int>=0"},  # 처음 시각과 출격 한 번에 흐르는 시간
 		"interact_range": "num>0", "extract_radius": "num>0",
 		"headshot_chance": "num>=0", "bleed_dps": "num>=0", "falloff_from": "num>0", "falloff_mult": "num>=0", "armor_curve": "num>0", "armor_wear_per_damage": "num>=0",
 		"weapon_wear_per_shot": "num>=0", "worn_spread_max": "num>=0", "blast_edge_mult": "num>=0", "cover_block": "num>=0", "cover_block_above": "num>=0",  # 낮은 엄폐물에 막히는 총알의 비율. 위층에서 내려 쏘면 뒤의 값
