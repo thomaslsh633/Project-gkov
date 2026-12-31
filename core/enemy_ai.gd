@@ -271,7 +271,7 @@ static func lob(sim, e: Dictionary, at: Vector2) -> void:
 	e.act = "lob"
 	e.act_t = float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction)
 	e.path = []
-	e.spot = [at, at]
+	e.spot = [Throwables.course(sim, sim.db.enemies[e.id].grenade, e.pos, at)[-1].pos, at]  # [튕겨서 터질 자리, 던지는 자리]
 	e.last_known = at
 	_say(sim, e, "frag")
 
@@ -349,7 +349,7 @@ static func _from_cover(sim, e: Dictionary, w: Dictionary, speed: float, me: boo
 			if e.act_t <= 0.0:
 				e.act = ""
 				e.frags -= 1
-				Throwables.toss(sim, sim.db.enemies[e.id].grenade, e.pos, e.spot[0], float(ai.frag_warn_sec) * float(sim.diff.enemy_reaction))
+				Throwables.toss(sim, sim.db.enemies[e.id].grenade, e.pos, e.spot[1], float(ai.frag_warn_sec) * float(sim.diff.enemy_reaction))
 		"pin":
 			face(sim, e, to, dt)
 			if me or e.act_t <= 0.0 or e.reload_left > 0.0:

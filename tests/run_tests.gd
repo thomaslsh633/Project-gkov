@@ -18,6 +18,7 @@ const Hideout = preload("res://scenes/hideout/hideout.gd")
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Throwables = preload("res://core/throwables.gd")
+const Flight = preload("res://core/flight.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const Lift = preload("res://core/lift.gd")
 const BaseLayout = preload("res://core/base_layout.gd")
@@ -114,6 +115,7 @@ func _initialize() -> void:
 		_test_dodge_047()
 		_test_sill_049()
 		_test_heights_051()
+		_test_throw_054()
 		_test_skills_052()
 		_test_stats_in_raid_052()
 		_test_custom_ends_052()
@@ -2274,7 +2276,7 @@ func _test_raid_017() -> void:
 	sim.player.pos = Vector2(5.5, 10.5)
 	sim.player.facing = Vector2.RIGHT
 	sim.loadout.quick = ["throw_frag", "", ""]
-	check(sim.hud().quick[0].label == "수류탄 2" and Throwables.spot(sim, "throw_frag").pos.is_equal_approx(Vector2(19.5, 10.5)) and Throwables.spot(sim, "throw_frag", 0.0).pos.is_equal_approx(Vector2(8.5, 10.5)), "투척물 버튼 이름·개수, 떨어질 자리 3~14m 앞")
+	check(sim.hud().quick[0].label == "수류탄 2" and Throwables.spot(sim, "throw_frag").pos.distance_to(Vector2(19.5, 10.5)) < 0.01 and Throwables.spot(sim, "throw_frag", 0.0).pos.distance_to(Vector2(8.5, 10.5)) < 0.01, "투척물 버튼 이름·개수, 떨어질 자리 3~14m 앞")
 	sim.enemies = [_idle_enemy(Vector2(14.5, 10.5), Vector2.RIGHT), _idle_enemy(Vector2(14.5, 13.5), Vector2.RIGHT), _idle_enemy(Vector2(16.5, 8.5), Vector2.RIGHT)]
 	for e in sim.enemies:
 		e.hp = 500.0
@@ -2299,9 +2301,9 @@ func _test_raid_017() -> void:
 		took.append(1000.0 - sim.player.hp)
 	check(absf(took[1] / took[0] - float(db.rules.enemy_ai.frag_damage_mult)) < 0.06, "적이 던진 수류탄은 덜 아픔 %s" % [took])
 
-	# 벽 앞에서는 벽 앞에 떨어진다
+	# 벽에 던지면 튕겨 돌아온다
 	sim.player.pos = Vector2(25.0, 10.5)
-	check(Throwables.spot(sim, "throw_frag").pos.x < 29.0 and Throwables.spot(sim, "throw_frag").pos.x > 28.0, "벽 너머로는 못 던짐")
+	check(Throwables.spot(sim, "throw_frag").pos.x < 28.0 and Throwables.spot(sim, "throw_frag").pos.x > 24.0, "벽 너머로는 못 던짐: %s" % Throwables.spot(sim, "throw_frag").pos)
 
 	# 연막: 나도 적도 못 본다. 바로 앞은 보인다
 	sim = RaidSim.new(db, "factory", _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_fcs"}), 1, L)
@@ -2329,7 +2331,7 @@ func _test_raid_017() -> void:
 	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.RIGHT)]
 	sim.loadout.quick = ["throw_lure", "", ""]
 	sim.tick(1.0 / 60.0, {"quick": 0})
-	seen = _run(sim, 1.0)
+	seen = _run(sim, 1.3)
 	check("beep" in seen and sim.enemies[0].state == "search" and sim.enemies[0].last_known.distance_to(Vector2(17.5, 3.5)) < 0.1 and sim.enemies[0].say == "hear", "유인기 소리를 듣고 찾아옴")
 	sim.enemies = []
 	seen = _run(sim, 9.0)
@@ -3048,6 +3050,82 @@ func _tower_layout(wide := 24) -> Dictionary:
 	return L
 
 
+## 0.54 위층에서 창 너머 아래층으로 던지기와 튕김
+func _test_throw_054() -> void:
+	var T := _tower_layout(44)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	Grid.put_side(T.walls, T.size, Vector2i(14, 48 + 11), Vector2i.RIGHT, Grid.WINDOW)
+	T.buildings.append({"kind": "house", "rect": Rect2i(24, 5, 8, 9), "floors": 2, "stairs": []})  # 옆 건물: 두 층의 창이 마주 본다
+	for f in 2:
+		MapGen._shell(T.walls, T.size, Rect2i(24, 5 + 24 * f, 8, 9))
+		Grid.put_side(T.walls, T.size, Vector2i(24, 24 * f + 11), Vector2i.LEFT, Grid.WINDOW)
+	var sim := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
+	sim.player.facing = Vector2.RIGHT
+	var land := func(at: Vector2, far: float) -> Vector2:  # at에서 far미터를 겨누면 터질 자리
+		sim.player.pos = at
+		return Throwables.spot(sim, "throw_frag", inverse_lerp(3.0, 14.0, far)).pos
+	for f in [1, 2]:
+		for back in [0.5, 2.5]:
+			var from := Vector2(15.0 - back, 24 * f + 11.5)
+			var hits: Array = [4.0, 6.0, 8.0].map(func(d): return land.call(from, d))
+			check(range(3).all(func(i): return sim.floor_of(hits[i]) == 0 and absf(hits[i].x - from.x - [4.0, 6.0, 8.0][i]) < (0.1 if back < 1.0 else 2.6 if i == 0 else 0.6)) and hits[0].x < hits[1].x + 0.3, "%d층 창에서 %.1fm: 창 너머 땅에 떨어짐 %s" % [f + 1, back, hits])
+	check(sim.floor_of(land.call(Vector2(9.5, 35.5), 4.0)) == 1 and land.call(Vector2(9.5, 35.5), 4.0).x < 15.0, "창에 못 미치면 내 층에 떨어짐")
+	check(sim.floor_of(land.call(Vector2(14.0, 24 + 9.5), 10.0)) == 1, "창이 없는 벽 너머로는 못 던짐")
+	var over := []
+	for story in [1, 0]:
+		sim.player.aim_story = story
+		over.append(land.call(Vector2(14.5, 48 + 11.5), 14.0))
+	check(over.map(func(p): return sim.floor_of(p)) == [1, 0] and over.all(func(p): return p.x > 24.0), "3층에서 옆 건물의 겨눈 층으로: %s" % [over])
+
+	# 실제로 던지면 창을 깨고 보여 준 자리에서 터져 그 층의 적만 다친다. 창가의 나는 안전하다
+	sim.loadout.backpack.append(Inventory.new_stack(db.items, "throw_frag", 3))
+	var up := Vector2(14.5, 24 + 11.5)
+	sim.player.aim_story = 0
+	var goal: Vector2 = land.call(up, 6.0)
+	sim.enemies = [_idle_enemy(goal + Vector2(1.5, 0), Vector2.RIGHT), _idle_enemy(Vector2(13.5, 11.5), Vector2.LEFT)]
+	for e in sim.enemies:
+		e.merge({"hp": 500.0, "hp_max": 500.0}, true)
+	Throwables.launch(sim, "throw_frag", 3.0 / 11.0)
+	var g: Dictionary = sim.throws[0]
+	var track := []
+	var bang := Vector2.INF
+	for i in 60:
+		sim.tick(1.0 / 30.0, {})
+		if not sim.throws.is_empty():
+			track.append(sim.floor_of(g.pos) * Grid.STORY + g.y)
+		for ev in sim.events:
+			if ev.type == "explosion":
+				bang = ev.at
+	check(bang.distance_to(goal) < 0.05 and sim.enemies[0].hp < 400.0 and sim.enemies[1].hp == 500.0 and sim.player.hp == float(db.rules.player.hp), "보여 준 자리에서 터져 그 층의 가까운 적만 다침: %s %s" % [bang, goal])
+	check(Grid.side(T.walls, T.size, Vector2i(14, 24 + 11), Vector2i.RIGHT) == Grid.SILL and Grid.side(T.walls, T.size, Vector2i(14, 48 + 11), Vector2i.RIGHT) == Grid.WINDOW, "지나간 창만 깨짐")
+	var peak: int = track.find(track.max())
+	var floor_at: int = range(1, track.size() - 1).filter(func(i): return i > peak and track[i + 1] > track[i])[0]  # 처음 튀어 오르기 직전
+	check(track[0] > 3.4 and track.max() > track[0] + 0.05 and peak > 1 and floor_at > peak and range(peak + 1, floor_at + 1).all(func(i): return track[i] < track[i - 1]) and track.slice(floor_at).max() > track[floor_at] + 0.15 and track[-1] < 0.25, "올랐다가 떨어져 바닥에서 튕기고 잦아듦 %s" % [track.slice(floor_at - 1)])
+
+	# 튕김: 벽에 비스듬히 던지면 거울처럼 꺾이고, 낮게 구르면 엄폐물에 막히고, 높으면 넘어간다. 창턱 밑과 옆 건물 벽에도 튕긴다
+	var L := _room_layout(40, 30)
+	sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.player.pos = Vector2(33.0, 10.5)
+	sim.player.facing = Vector2(1, 1).normalized()
+	var way: Array = Throwables.spot(sim, "throw_frag").way
+	var turn: int = range(1, way.size() - 1).filter(func(i): return way[i + 1].flat.x < way[i].flat.x)[0]
+	check(way.all(func(q): return q.flat.x < 39.0) and way[turn].flat.x > 38.8 and way[-1].flat.x < 38.0 and way[-1].flat.y > way[turn].flat.y + 1.0, "벽에 튕겨 옆으로 꺾임 %s -> %s" % [way[turn].flat, way[-1].flat])
+	sim.player.pos = Vector2(5.5, 20.5)
+	sim.player.facing = Vector2.RIGHT
+	for x in [11, 17]:
+		_set_cell(L, x, 20, Grid.COVER)
+	check(Throwables.spot(sim, "throw_frag", 0.7).pos.x > 12.0 and Throwables.spot(sim, "throw_frag", 0.7).pos.x < 17.0, "높이 날면 엄폐물을 넘고, 구르다가는 막힘: %s" % Throwables.spot(sim, "throw_frag", 0.7).pos)
+	Grid.put_side(L.walls, L.size, Vector2i(9, 5), Vector2i.LEFT, Grid.SILL)
+	var shot := {"v": Vector2(4, 0), "up": 0.0, "sec": 1.0}
+	check(Flight.path(sim, Vector2(8.0, 5.5), {"v": Vector2(1.5, 0), "up": 0.0, "sec": 1.0}, INF)[-1].flat.x < 9.0 and Flight.path(sim, Vector2(8.8, 5.5), shot, INF)[-1].flat.x > 9.0, "창턱 밑에서는 되돌아오고 위로는 넘어감")
+	for i in 300:  # 어디서 어떻게 던져도 벽을 뚫지 않고 바닥에서 멈춘다
+		var a := Vector2(5.5 + i % 7 * 4.0, 3.5 + i % 5 * 4.0)
+		way = Flight.path(sim, a, Flight.aim(db.rules.player, Vector2.from_angle(i * 0.7) * 14.0), INF)
+		if way.size() > Flight.MAX_STEPS or way[-1].y > 1.2 or way.any(func(q): return q.flat.x < 1.0 or q.flat.y < 1.0 or q.flat.x > 39.0 or q.flat.y > 29.0 or q.y < 0.1):
+			check(false, "길이 벽을 뚫거나 멈추지 않음: %s -> %s" % [a, way[-1]])
+			break
+
+
 ## 0.49 위층에서 내려다보는 땅: 눈과 창턱을 잇는 선이 땅에 닿는 곳부터 보인다. 창에 붙으면 가까운 땅까지, 물러나면 먼 땅만, 더 물러나면 아무것도
 func _test_sill_049() -> void:
 	var T := _tower_layout()
@@ -3395,8 +3473,11 @@ func _test_stats_in_raid_052() -> void:
 	check(boom.call({}, 0.0) > 1.0 and boom.call({"blast": 2.0}, 0.0) == boom.call({}, 0.0), "적의 수류탄은 그대로")
 
 	var far: Dictionary = Skills.tune(db, [], {"throw": 3.0}).rules.player
-	check(db.items.values().all(func(i): return not i.has("throw") or far.throw_range[1] / far.throw_speed <= float(i["throw"].fuse_sec)) and is_equal_approx(Skills.tune(db, ["survive_7"]).rules.player.throw_speed, float(db.rules.player.throw_speed)),
-		"투척 거리 300%%: %.0fm도 떨어진 뒤에 터짐" % far.throw_range[1])
+	var wide_yard := _room_layout(60, 24)
+	var long_ = RaidSim.new(Skills.tune(db, [], {"throw": 3.0}), "factory", _raid_loadout(), 1, wide_yard)
+	long_.player.pos = Vector2(5.5, 12.5)
+	long_.player.facing = Vector2.RIGHT
+	check(far.throw_range[1] == 42.0 and absf(Throwables.spot(long_, "throw_frag").pos.x - 47.5) < 0.1, "투척 거리 300%%: %.0fm도 떨어진 뒤에 터짐" % far.throw_range[1])
 
 	# 드론 배터리
 	var drain := func(scale: Dictionary) -> float:
@@ -4106,7 +4187,8 @@ func _test_combat_fx_029() -> void:
 	check(absf(hud.controls.reach() - 0.5) < 0.01 and absf(mark.call() - 8.5) < 0.2, "반쯤 끌면 반쯤 %.2f, 표시 %.1fm" % [hud.controls.reach(), mark.call()])
 	_touch(hud, 0, pad.call("throw") + Vector2(TouchControls.STICK_RADIUS * 0.7, 0), false)
 	raid._physics_process(1.0 / 60.0)
-	check(absf(sim.throws[1].dist - 8.5) < 0.2, "끈 만큼 날아감 %.1fm" % sim.throws[1].dist)
+	var went: float = sim.throws[1].way[-1].pos.distance_to(sim.player.pos)
+	check(absf(went - 8.5) < 0.2, "끈 만큼 날아감 %.1fm" % went)
 	check(sim.throws.size() == 2 and sim.throws[1].id == "throw_smoke" and not hud.controls.pads["throw"].visible, "투척 버튼으로 던지고, 던질 것이 없으면 숨음")
 	sim.throws.clear()
 
@@ -5896,7 +5978,7 @@ func _test_traits_046() -> void:
 					log_.hurt = sim.events.filter(func(ev): return ev.type == "player_hit" and ev.damage > 20.0).size()
 					break
 			var lead := float(ai.frag_warn_sec) * float(db.difficulty[level].enemy_reaction) + float(db.items.throw_frag["throw"].fuse_sec)
-			check(log_.say == "frag" and log_.spot == Vector2(10.5, 12.5) and log_.at.distance_to(log_.spot) < 0.01 and absf(log_.bang - log_.warn - lead) < 0.1, "%s: 외치고 보여 준 자리에서 %.1f초 뒤에 터짐 (%.2f)" % [level, lead, log_.bang - log_.warn])
+			check(log_.say == "frag" and log_.spot.distance_to(Vector2(10.5, 12.5)) < 0.01 and log_.at.distance_to(log_.spot) < 0.01 and absf(log_.bang - log_.warn - lead) < 0.1, "%s: 외치고 보여 준 자리에서 %.1f초 뒤에 터짐 (%.2f)" % [level, lead, log_.bang - log_.warn])
 			check(log_.k[0] < 0.05 and log_.k[-1] > 0.95 and range(1, log_.k.size()).all(func(i): return log_.k[i] > log_.k[i - 1]), "%s: 표시가 고르게 차오름" % level)
 			check((log_.hurt > 0) == stay, "%s: 가만히 있으면 맞고 0.5초 뒤에 걸어 나가면 안 맞음 %s" % [level, stay])
 			check(sim.enemies[0].frags == 0, "한 개를 다 씀")
@@ -6857,7 +6939,8 @@ func _test_raid_window_027() -> void:
 		_touch(hud, 0, hud.controls.pads.cancel.get_global_rect().get_center() if cancel else drag.position, false)
 		raid._physics_process(1.0 / 30.0)
 		check(sim.throws.size() == (0 if cancel else 1) and hud.controls.throwing() == "", "투척 " + ("취소" if cancel else "던지기"))
-	check(sim.throws[0].dir.is_equal_approx(Vector2.UP.rotated(-Raid.CAMERA_YAW)), "끈 쪽으로 던짐: %s" % sim.throws[0].dir)
+	var went: Vector2 = sim.throws[0].way[0].pos.direction_to(sim.throws[0].way[1].pos)
+	check(went.distance_to(Vector2.UP.rotated(-Raid.CAMERA_YAW)) < 0.001, "끈 쪽으로 던짐: %s" % went)
 	raid.queue_free()
 
 

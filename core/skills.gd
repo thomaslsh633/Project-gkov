@@ -64,9 +64,6 @@ static func tune(db: Dictionary, owned: Array, scale := {}) -> Dictionary:
 	p.roll_stamina = minf(p.roll_stamina, p.stamina)  # 스태미나를 아주 낮춰도 구르고, 지쳤다가 다시 달릴 수 있게
 	p.sprint_recover = minf(p.sprint_recover, p.stamina)
 	p.throw_range[0] = minf(p.throw_range[0], p.throw_range[1])
-	for id in db.items:  # 멀리 던져도 떨어진 뒤에 터지게
-		if db.items[id].has("throw"):
-			p.throw_speed = maxf(p.throw_speed, p.throw_range[1] / float(db.items[id]["throw"].fuse_sec))
 	r.vision.deg = minf(r.vision.deg, 360.0)
 	r.vision.near_radius = minf(r.vision.near_radius, r.vision.range)
 	out.rules = r

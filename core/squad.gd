@@ -128,9 +128,12 @@ static func _lob(sim, s: Dictionary, team: Array) -> void:
 				or Grid.ray(sim.layout.walls, sim.layout.size, e.pos, e.pos.direction_to(s.known), far) < far:
 			continue
 		var frag: Dictionary = sim.db.items[sim.db.enemies[e.id].grenade]["throw"]
+		var land: Vector2 = Throwables.course(sim, sim.db.enemies[e.id].grenade, e.pos, s.known)[-1].pos
+		if land.distance_to(s.known) > float(frag.radius) / 2.0:  # 창턱이나 벽에 튕겨 빗나간다
+			continue
 		var steps := int((float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction) + float(frag.fuse_sec) - REACT) * float(sim.rules.player.move_speed))
 		if sim.enemies.any(func(o): return o.hp > 0.0 and o.pos.distance_to(s.known) < float(frag.radius) + EnemyAI.CLEAR) \
-				or Throwables.way_out(sim, s.known, s.known, float(frag.radius), steps).is_empty():
+				or Throwables.way_out(sim, s.known, land, float(frag.radius), steps).is_empty():
 			return
 		s.still = 0.0
 		EnemyAI.lob(sim, e, s.known)

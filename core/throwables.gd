@@ -1,5 +1,5 @@
-## 투척물: 던질 자리, 날아가기, 폭발·연막·유인기. sim = RaidSim (throws, smokes, events를 바꾼다).
-## 수치는 아이템의 throw 블록과 rules.json의 player.throw_range·throw_speed에 있다.
+## 투척물: 던질 자리, 날아가기, 폭발·연막·유인기. sim = RaidSim (throws, smokes, events를 바꾼다). 날아가고 튕기는 길은 flight.gd가 계산한다.
+## 수치는 아이템의 throw 블록과 rules.json의 player.throw_*에 있다.
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -9,7 +9,10 @@ const Gunplay = preload("res://core/gunplay.gd")
 const Ally = preload("res://core/ally.gd")
 const Interact = preload("res://core/interact.gd")
 const Supplies = preload("res://core/supplies.gd")
+const Heights = preload("res://core/heights.gd")
+const Flight = preload("res://core/flight.gd")
 
+const SILL := 0.3  # 창 너머로 던지면 벽에서 적어도 이만큼 밖에 떨어진다 (m)
 const EDGES := [Vector2.ZERO, Vector2(0.3, 0.3), Vector2(-0.3, 0.3), Vector2(0.3, -0.3), Vector2(-0.3, -0.3)]  # 칸 안 어디에 서도 벽 뒤인지 볼 때
 
 
@@ -21,28 +24,85 @@ static func next(sim) -> String:
 	return ""
 
 
-## 투척물 id가 떨어질 자리: 바라보는 쪽으로 throw_range 안의 거리(reach 0 가까이 ~ 1 멀리), 벽 앞에서 멈춘다. {pos, dist, radius}
+## 투척물 id를 바라보는 쪽으로 throw_range 안의 거리(reach 0 가까이 ~ 1 멀리)에 던지면 갈 길: {pos: 터질 자리, y: 그 높이, radius, way: Flight.path}. 위층에서 창 너머면 아래로 떨어진다
 static func spot(sim, id: String, reach := 1.0) -> Dictionary:
-	var far := lerpf(sim.rules.player.throw_range[0], sim.rules.player.throw_range[1], reach)
-	var d := Grid.ray(sim.layout.walls, sim.layout.size, sim.player.pos, sim.player.facing, far)
-	d = far if d >= far else maxf(0.0, d - 0.3)
-	return {"pos": sim.player.pos + sim.player.facing * d, "dist": d, "radius": float(sim.db.items[id]["throw"].radius)}
+	var go: Vector2 = sim.player.facing * lerpf(sim.rules.player.throw_range[0], sim.rules.player.throw_range[1], reach)
+	var shot := _over(sim, go) if sim.floor_of(sim.player.pos) > 0 else {}
+	var way := _way(sim, id, sim.player.pos, shot if not shot.is_empty() else Flight.aim(sim.rules.player, go))
+	return {"pos": way[-1].pos, "y": way[-1].y - Flight.R, "radius": float(sim.db.items[id]["throw"].radius), "way": way}
+
+
+## 위층에서 창 너머로 던지는 속도 (Flight.aim). 옆 건물 안이면 그 건물의 같은 층·아래층(겨누는 층 먼저)에 바로 떨어지는 것, 아니면 땅으로. 창이 멀어 못 넘으면 더 멀리 던지고, 그래도 안 되면 {}
+static func _over(sim, go: Vector2) -> Dictionary:
+	var pr: Dictionary = sim.rules.player
+	var from: Vector2 = sim.flat(sim.player.pos)
+	var dir := go.normalized()
+	var story: int = sim.floor_of(sim.player.pos)
+	var out := Heights.through(Rect2(Heights.house(sim, from).rect), from, dir).y
+	if go.length() < out + SILL:
+		return {}
+	var stories := range(mini(story, Heights.house(sim, from + go).get("floors", 1) - 1), 0, -1)
+	if sim.player.aim_story in stories:
+		stories.push_front(sim.player.aim_story)
+	for k in stories if sim.player.aim_story > 0 else []:
+		for hump in Flight.HUMPS:
+			var shot := Flight.aim(pr, go, (story - k) * Grid.STORY, hump)
+			if Flight.clears(pr, shot, out):
+				var end: Dictionary = Flight.path(sim, sim.player.pos, shot, shot.sec - 0.01)[-1]
+				if end.flat.distance_to(from + shot.v * shot.sec) < SILL and sim.floor_of(end.pos) == k and not end.roof:
+					return shot
+	for i in 12:
+		for hump in Flight.HUMPS:
+			var shot := Flight.aim(pr, go + dir * i * 0.5, story * Grid.STORY, hump)
+			if shot.v.length() * shot.sec > out + SILL and Flight.clears(pr, shot, out):
+				return shot
+	return {}
+
+
+## 파편 수류탄은 시간이 되면 날아가는 중에도 터지고, 나머지는 멈춘 뒤에 터진다
+static func _way(sim, id: String, from: Vector2, shot: Dictionary) -> Array:
+	var d: Dictionary = sim.db.items[id]["throw"]
+	return Flight.path(sim, from, shot, float(d.fuse_sec) if d.kind == "frag" else INF)
 
 
 static func launch(sim, id: String, reach := 1.0) -> void:
 	var s := spot(sim, id, reach)
 	Supplies.remove_carried(sim, id, 1)
 	sim.player.search = -1
-	toss(sim, id, sim.player.pos, s.pos)
+	_send(sim, id, s.way, -1.0)
+
+
+## from에서 던져 at에 멈출 물건이 실제로 갈 길 (Flight.path)
+static func course(sim, id: String, from: Vector2, at: Vector2) -> Array:
+	return _way(sim, id, from, Flight.aim(sim.rules.player, sim.toward(from, at), Heights.feet(sim, from) - Heights.feet(sim, at)))
 
 
 ## from에서 at으로 던진다. warned: 적이 던지기 전에 떨어질 자리를 보여 준 시간 (내가 던진 것은 -1)
 static func toss(sim, id: String, from: Vector2, at: Vector2, warned := -1.0) -> void:
+	_send(sim, id, course(sim, id, from, at), warned)
+
+
+static func _send(sim, id: String, way: Array, warned: float) -> void:
 	var d: Dictionary = sim.db.items[id]["throw"]
-	var far := from.distance_to(at)
-	sim.throws.append({"id": id, "pos": from, "dir": from.direction_to(at), "left": far, "dist": far,
-		"t": float(d.fuse_sec), "beeps": int(d.get("sec", 0)), "warned": warned})
+	sim.throws.append({"id": id, "pos": way[0].pos, "y": way[0].y, "way": way, "k": 0, "age": 0.0,
+		"t": maxf(float(d.fuse_sec), way[-1].t), "beeps": int(d.get("sec", 0)), "warned": warned})
 	sim.events.append({"type": "throw"})
+
+
+## 던진 물건 g를 길을 따라 dt만큼 옮긴다. 지나간 창유리는 깨진다
+static func _fly(sim, g: Dictionary, dt: float) -> void:
+	g.age += dt
+	while g.k < g.way.size() - 1 and g.way[g.k + 1].t <= g.age:
+		var was: Dictionary = g.way[g.k]
+		g.k += 1
+		var go: Vector2 = g.way[g.k].flat - was.flat
+		if go != Vector2.ZERO and sim.floor_of(g.pos) >= 0:
+			Heights.break_glass(sim, was.flat, was.alt, go.normalized(), (g.way[g.k].alt - was.alt) / go.length(), go.length(), true)
+	var a: Dictionary = g.way[g.k]
+	var b: Dictionary = g.way[mini(g.k + 1, g.way.size() - 1)]
+	var x := clampf((g.age - a.t) / maxf(b.t - a.t, 0.0001), 0.0, 1.0)
+	g.pos = a.pos + (b.flat - a.flat) * x
+	g.y = a.y + (b.alt - a.alt) * x
 
 
 ## 곧 터질 파편 수류탄들 {pos: 떨어질 자리, at: 지금 있는 자리, radius, k: 0 방금 ~ 1 터짐, foe: 적의 것}. 적이 던지려고 겨눈 자리도 든다
@@ -52,12 +112,12 @@ static func _blasts(sim) -> Array:
 		var d: Dictionary = sim.db.items[g.id]["throw"]
 		if d.kind == "frag":
 			var lead := maxf(0.0, g.warned)
-			out.append({"pos": g.pos + g.dir * g.left, "radius": float(d.radius), "k": (lead + float(d.fuse_sec) - g.t) / (lead + float(d.fuse_sec)), "foe": g.warned >= 0.0, "at": g.pos})
+			out.append({"pos": g.way[-1].pos, "y": g.way[-1].y - Flight.R, "radius": float(d.radius), "k": (lead + float(d.fuse_sec) - g.t) / (lead + float(d.fuse_sec)), "foe": g.warned >= 0.0, "at": g.pos})
 	for e in sim.enemies:
 		if e.act == "lob" and e.hp > 0.0:
 			var d: Dictionary = sim.db.items[sim.db.enemies[e.id].grenade]["throw"]
 			var lead := float(sim.rules.enemy_ai.frag_warn_sec) * float(sim.diff.enemy_reaction)
-			out.append({"pos": e.spot[0], "radius": float(d.radius), "k": (lead - e.act_t) / (lead + float(d.fuse_sec)), "foe": true, "at": e.pos})
+			out.append({"pos": e.spot[0], "y": 0.0, "radius": float(d.radius), "k": (lead - e.act_t) / (lead + float(d.fuse_sec)), "foe": true, "at": e.pos})
 	return out
 
 
@@ -67,10 +127,7 @@ static func update(sim, dt: float) -> void:
 	sim.smokes = sim.smokes.filter(func(s): return s.left > 0.0)
 	var live := []
 	for g in sim.throws:
-		var step := minf(float(sim.rules.player.throw_speed) * dt, g.left)
-		Interact.break_glass(sim, g.pos, g.pos + g.dir * step, true)
-		g.pos += g.dir * step
-		g.left -= step
+		_fly(sim, g, dt)
 		g.t -= dt
 		if g.t > 0.0:
 			live.append(g)
@@ -83,8 +140,12 @@ static func update(sim, dt: float) -> void:
 					d.damage *= float(sim.rules.enemy_ai.frag_damage_mult)
 				else:
 					d.damage *= float(sim.rules.me.blast)
-				explode(sim, g.pos, d, g.warned >= 0.0)
-			"smoke":
+				if g.way[g.k].roof:  # 지붕 위에서는 아무도 다치지 않는다
+					sim.events.append({"type": "explosion", "at": g.pos, "y": g.y, "radius": float(d.radius)})
+					EnemyAI.hear_shot(sim, g.pos, INF, g.pos)
+				else:
+					explode(sim, g.pos, d, g.warned >= 0.0)
+			"smoke" when not g.way[g.k].roof:
 				sim.smokes.append({"pos": g.pos, "r": float(d.radius), "left": float(d.sec)})
 			"lure":  # 1초마다 총소리만큼 큰 소리를 낸다
 				EnemyAI.hear(sim, g.pos)

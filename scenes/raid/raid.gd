@@ -37,6 +37,7 @@ const HOLE_CRATE := 1.2
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
 const LOOK_IDLE := 2.0   # 카메라가 바라보는 쪽으로 늘 앞서 나가는 거리(m)
 const LOOK_AIM := 4.5    # 겨누거나 쏘는 동안. 배율 조준경은 여기에 더한다 (mod.look_ahead)
+const LOOK_THROW := 0.6  # 던지려고 겨누는 동안: 터질 자리까지 거리의 이만큼
 const LOOK_RATE := 4.0   # 바라보는 쪽을 바꿀 때 따라 도는 빠르기
 const GLIDE_SEC := 0.5    # 드론을 띄우거나 회수할 때 카메라가 드론과 나 사이를 옮겨 가는 시간
 const STORY_SEC := 0.7    # 스토리 연출: 카메라가 얼굴 앞까지 다가가고 돌아오는 시간
@@ -308,6 +309,10 @@ func _process(dt: float) -> void:
 	_update_fog(dt, story, eye)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
+	var held: String = hud.controls.throwing()
+	var spot := Throwables.spot(sim, held, hud.controls.reach()) if held != "" else {}
+	if not spot.is_empty():  # 터질 자리가 화면에 들어오게
+		far = maxf(far, sim.toward(sim.player.pos, spot.pos).length() * LOOK_THROW)
 	_lead = _lead.lerp(Vector2.ZERO if _flying else _on_stage(sim.player.facing * far), minf(1.0, dt * LOOK_RATE))
 	var home := _focus + CAMERA_OFFSET.rotated(Vector3.UP, CAMERA_YAW)
 	var target := home + Vector3(_lead.x, 0, _lead.y)
@@ -332,12 +337,11 @@ func _process(dt: float) -> void:
 			"story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story != maxi(sim.floor_of(sim.player.pos), 0) or (sim.top_story > 0 and sim.player.story_pick >= 0) else "",
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
-	var held: String = hud.controls.throwing()
-	var spot := Throwables.spot(sim, held, hud.controls.reach()) if held != "" else {}
 	_throw_mark.visible = not spot.is_empty()
 	if not spot.is_empty():
-		_throw_mark.position = _at(spot.pos, 0.04)
+		_throw_mark.position = _at(spot.pos, spot.y + 0.04)
 		_throw_mark.scale = Vector3(spot.radius, 1.0, spot.radius)
+	_fx.draw_way(spot.get("way", []))
 	var i: int = _state.get("interact_index", -1)
 	if _state.get("ally", {}).get("help", false):
 		hud.show_ring(_cam.unproject_position(_mate.to_global(Vector3(0, 0.9, 0))), sim.player.help_t / Ally.raise_sec(sim) if sim.player.help_t > 0.0 else -1.0)

@@ -8,6 +8,7 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Quests = preload("res://core/quests.gd")
 const Drone = preload("res://core/drone.gd")
+const Flight = preload("res://core/flight.gd")
 const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot", "drone"]
 const TOOL_USES := ["weapon", "armor", "battery", "drone"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
@@ -75,8 +76,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			for k in THROW_KINDS.get(it["throw"].get("kind"), ["kind(%s 중 하나)" % [THROW_KINDS.keys()]]):
 				if not it["throw"].has(k):
 					e.append("items/%s: throw.%s 없음" % [id, k])
-			if float(db.rules.player.throw_range[1]) / float(db.rules.player.throw_speed) > float(it["throw"].fuse_sec):
-				e.append("items/%s: 가장 멀리(throw_range) 던져도 떨어진 뒤에 터져야 함" % id)
+			if Flight.air(db.rules.player) > float(it["throw"].fuse_sec):
+				e.append("items/%s: 떨어진 뒤에 터져야 함 (rules의 player.throw_gravity: %.2f초 날아감)" % [id, Flight.air(db.rules.player)])
 		if it.category == "mod":
 			if not it.mod.get("slot") in MOD_SLOTS:
 				e.append("items/%s: mod.slot은 %s 중 하나" % [id, MOD_SLOTS])
@@ -124,8 +125,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			var reach: Array = db.rules.enemy_ai.frag_range
 			if frag.get("kind") != "frag":
 				e.append("enemies/%s: grenade는 파편 수류탄이어야 함" % id)
-			elif float(reach[0]) <= float(frag.radius) or float(reach[1]) / float(db.rules.player.throw_speed) > float(frag.fuse_sec):
-				e.append("enemies/%s: frag_range는 수류탄의 범위보다 멀고, 터지기 전에 닿는 거리여야 함" % id)
+			elif float(reach[0]) <= float(frag.radius):
+				e.append("enemies/%s: frag_range는 수류탄의 범위보다 멀어야 함" % id)
 		if en.has("gear_dur") != en.has("spare_ammo") or en.has("gear_dur") != en.has("drops"):
 			e.append("enemies/%s: gear_dur, spare_ammo, drops는 함께 있어야 함" % id)
 		if en.get("drops", {}).values().any(func(p): return float(p) > 1.0):

@@ -114,7 +114,8 @@ const SHAPE := {
 			"hp": "num>0", "stamina": "num>0", "stamina_regen": "num>=0", "radius": "num>0",
 			"move_speed": "num>0", "walk_mult": "num>0", "heal_move_mult": "num>=0", "step_noise_range": "num>=0",
 			"sprint_mult": "num>0", "sprint_stamina": "num>=0", "sprint_recover": "num>=0", "sprint_noise_range": "num>=0",
-			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "range>0", "throw_speed": "num>0"},
+			"roll_sec": "num>0", "roll_speed": "num>0", "roll_stamina": "num>=0", "throw_range": "range>0",
+			"throw_gravity": "num>0", "throw_bounce": "num>=0", "throw_rebound": "num>=0", "throw_slide": "num>=0"},  # 던진 물건: 떨어지는 빠르기, 바닥에서 튀는 비율, 벽에서 되튀는 비율, 바닥에 닿을 때마다 남는 빠르기
 		"controls": {
 			"move_dead": "num>=0", "walk_zone": "num>0", "sprint_zone": "num>0", "aim_dead": "num>0",
 			"focus_sec": "num>0", "move_spread_mult": "num>=0", "still_spread_mult": "num>=0", "recoil_focus": "num>=0", "kick_spread": "num>=0", "kick_decay": "num>0",

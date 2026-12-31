@@ -34,6 +34,7 @@ const SPLAT_Y := 0.015     # 시야 안개 판(0.03) 아래: 시야 밖에서는
 const SWING_SEC := 0.12    # 근접 궤적이 보이는 시간
 const PULSE_SEC := 0.22    # 폭발·유인기 빛이 퍼지는 시간
 const MAX_THROWS := 8
+const MAX_DOTS := 80       # 던지려는 길에 찍는 점
 const MAX_BLASTS := 6
 const MAX_SMOKES := 4
 const PUFFS := 16          # 연막 하나를 이루는 블록 수
@@ -72,6 +73,7 @@ var _waves: MultiMeshInstance3D
 var turn := 0.0  # 카메라가 돌아간 각도. 비와 파형의 세모를 화면에 맞춘다
 var _wave_list: Array = []  # {at: Vector3, r, t, color, up}
 var _throws: MultiMeshInstance3D
+var _dots: MultiMeshInstance3D
 var _blasts: MultiMeshInstance3D  # 곧 터질 수류탄마다 테두리, 옅은 바닥, 터질 때까지 차오르는 원
 var _rims: MultiMeshInstance3D
 var _smokes: MultiMeshInstance3D
@@ -165,6 +167,10 @@ func setup(p_low: bool) -> void:
 	rim.outer_radius = 1.0
 	rim.ring_segments = 4
 	_rims = _many(rim, MAX_BLASTS, zone, true)
+	var dot: StandardMaterial3D = zone.duplicate()
+	dot.vertex_color_use_as_albedo = false
+	dot.albedo_color = Color(1, 1, 1, 0.55)
+	_dots = _cubes(0.08, MAX_DOTS, dot)
 	var puff := StandardMaterial3D.new()
 	puff.albedo_color = Color(SMOKE, 0.42)
 	puff.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -332,7 +338,7 @@ func prewarm(at: Vector2) -> void:
 	_pulse(at, 0.1)
 	_pulses[0].position = under
 	_wave_list.append({"at": under, "r": 0.1, "t": 0.0, "color": Color.BLACK, "up": 0})
-	for m in [_throws, _smokes, _blasts, _rims]:
+	for m in [_throws, _smokes, _blasts, _rims, _dots]:
 		m.multimesh.set_instance_transform(0, Transform3D(Basis(), under))
 		m.multimesh.visible_instance_count = 1
 
@@ -364,7 +370,7 @@ func consume(events: Array, sim) -> void:
 			"swing":
 				_show_swing(e.from, e.dir, e.arc, e.reach)
 			"explosion":
-				_pulse(e.at, e.radius)
+				_pulse(e.at, e.radius, e.get("y", 0.0))
 				for k in 4:
 					_burst(e.at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.2, 1.0), Vector2.ZERO, "ground")
 				if _light:
@@ -420,10 +426,18 @@ func draw_throws(throws: Array) -> void:
 	var n := mini(throws.size(), MAX_THROWS)
 	for i in n:
 		var g: Dictionary = throws[i]
-		var x: float = 1.0 if g.dist <= 0.0 else 1.0 - g.left / g.dist
-		var y := 0.12 + (1.0 - x) * 1.0 + 4.0 * 1.3 * x * (1.0 - x)
-		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), x * 9.0), place.call(g.pos, y)))
+		_throws.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3(1, 0, 0), minf(g.age, g.way[-1].t) * 13.0), place.call(g.pos, g.y)))
 	_throws.multimesh.visible_instance_count = n
+
+
+## 던지려는 물건이 날아가고 튕길 길(Flight.path)을 점으로
+func draw_way(way: Array) -> void:
+	if _warm > 0:
+		return
+	var n := mini(way.size(), MAX_DOTS)
+	for i in n:
+		_dots.multimesh.set_instance_transform(i, Transform3D(Basis(), place.call(way[i].pos, way[i].y)))
+	_dots.multimesh.visible_instance_count = n
 
 
 ## 곧 터질 수류탄의 범위(sim.blasts). 안쪽 원이 테두리까지 차오르면 터진다. 적의 것은 적 총알과 같은 주황
@@ -435,11 +449,11 @@ func draw_blasts(blasts: Array) -> void:
 		var b: Dictionary = blasts[i]
 		var color := TRACER_ENEMY if b.foe else Color.WHITE
 		var r: float = b.radius
-		_rims.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r, 1.0, r)), place.call(b.pos, 0.05)))
+		_rims.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r, 1.0, r)), place.call(b.pos, b.y + 0.05)))
 		_rims.multimesh.set_instance_color(i, Color(color, 0.9))
 		for k in 2:
 			var s: float = maxf(0.01, r * (1.0 if k == 0 else b.k))
-			_blasts.multimesh.set_instance_transform(i * 2 + k, Transform3D(Basis().scaled(Vector3(s, 1.0, s)), place.call(b.pos, 0.04 + 0.01 * k)))
+			_blasts.multimesh.set_instance_transform(i * 2 + k, Transform3D(Basis().scaled(Vector3(s, 1.0, s)), place.call(b.pos, b.y + 0.04 + 0.01 * k)))
 			_blasts.multimesh.set_instance_color(i * 2 + k, Color(color, 0.16 if k == 0 else 0.22))
 	_rims.multimesh.visible_instance_count = n
 	_blasts.multimesh.visible_instance_count = n * 2
@@ -514,8 +528,8 @@ func _flash(from: Vector2, dir: Vector2, mine: bool) -> void:
 
 
 ## 바닥에 퍼지는 빛 (폭발, 유인기)
-func _pulse(at: Vector2, radius: float) -> void:
-	_pulses[_next_pulse].position = place.call(at, 0.25)
+func _pulse(at: Vector2, radius: float, y := 0.0) -> void:
+	_pulses[_next_pulse].position = place.call(at, y + 0.25)
 	_pulses[_next_pulse].visible = true
 	_pulse_t[_next_pulse] = PULSE_SEC
 	_pulse_r[_next_pulse] = radius

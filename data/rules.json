@@ -25,7 +25,7 @@
               "move_speed": 4.0, "walk_mult": 0.5, "heal_move_mult": 0.5, "step_noise_range": 6.0,
               "sprint_mult": 1.5, "sprint_stamina": 35, "sprint_recover": 50, "sprint_noise_range": 10.0,
               "roll_sec": 0.35, "roll_speed": 9.0, "roll_stamina": 30,
-              "throw_range": [3.0, 14.0], "throw_speed": 20.0 },
+              "throw_range": [3.0, 14.0], "throw_gravity": 20.0, "throw_bounce": 0.35, "throw_rebound": 0.3, "throw_slide": 0.4 },
   "controls": { "move_dead": 0.15, "walk_zone": 0.55, "sprint_zone": 0.95, "aim_dead": 0.2,
                 "focus_sec": 0.6, "move_spread_mult": 2.0, "still_spread_mult": 0.4, "recoil_focus": 0.3,
                 "kick_spread": 1.5, "kick_decay": 8.0, "assist_deg": 5, "assist_rate": 10 },

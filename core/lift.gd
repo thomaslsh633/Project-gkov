@@ -139,6 +139,8 @@ static func _arrive(sim, l: Dictionary) -> void:
 	for a in sim.everyone() + sim.crates + sim.throws + sim.smokes + sim.bullets:
 		if inside(sim, l, a.pos):
 			a.pos.y += (l.goal - l.at) * sim.rows
+			for p in a.get("way", []):  # 던진 물건의 길
+				p.pos.y += (l.goal - l.at) * sim.rows
 			if a.has("path"):
 				a.path = []
 	l.at = l.goal
