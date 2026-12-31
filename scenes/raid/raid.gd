@@ -346,7 +346,7 @@ func _process(dt: float) -> void:
 	else:
 		hud.show_aim({
 			"origin": _screen(sim.player.pos), "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
-			"foot": _cam.unproject_position(Vector3(aim.pos.x, 0.0, sim.flat(aim.pos).y)),
+			"foot": _cam.unproject_position(Vector3(aim.pos.x, Heights.feet(sim, sim.enemies[aim.enemy].pos) if aim.enemy >= 0 and sim.player.aim_in else 0.0, sim.flat(aim.pos).y)),
 			"story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story != maxi(sim.floor_of(sim.player.pos), 0) or (sim.top_story > 0 and sim.player.story_pick >= 0) else "",
 		})
 	_lamp.visible = Senses.lit(sim) and not _opts.get("fx_low", false)
@@ -392,7 +392,9 @@ func _process(dt: float) -> void:
 		var mark: String = "" if e.act == "flee" else "reload" if e.reload_left > 0.0 else "?" if e.glimpse else {"search": "?", "attack": "!"}.get(e.state, "")
 		var lines: Array = sim.db.enemies[e.id].get("callouts", {}).get(e.say, []) if e.say_t > 0.0 else []
 		var aimed: bool = aim.get("enemy", -1) == k and (aim.aiming or sim.player.trigger)  # 겨누는 적은 사격각의 층 표시가 대신한다
-		var up: String = "▲%d층" % (sim.floor_of(e.pos) + 1) if sim.floor_of(e.pos) > maxi(story, 0) and not aimed else ""
+		var level: int = sim.floor_of(e.pos)
+		var under: bool = level < story and not _flying and is_same(Heights.house(sim, e.pos), Heights.house(sim, sim.player.pos))  # 계단 너머의 아래층
+		var up: String = "" if aimed else "▲%d층" % (level + 1) if level > maxi(story, 0) else "▼%d층" % (level + 1) if under else ""
 		if e.hp < e.hp_max or mark != "" or up != "" or not lines.is_empty():
 			bars.append({"id": k, "pos": _cam.unproject_position(_enemies[k].position + Vector3(0, HEAD_HEIGHT, 0)),
 				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "story": up, "fill": e.sus if e.glimpse else 1.0, "say": "" if lines.is_empty() else lines[k % lines.size()]})
@@ -465,7 +467,7 @@ func _hole(p: Vector2, radius: float) -> Vector4:
 ## 위층을 겨누고 있으면 조준선이 처음 닿는 건물의 그 층 (RaidBlocks.update의 tops)
 func _aimed_floor() -> Array:
 	var p: Dictionary = sim.player
-	if _flying or p.aim_story < 1 or not (p.aiming or p.trigger):
+	if _flying or p.aim_story < 1 or p.aim_in or not (p.aiming or p.trigger):
 		return []
 	var far := Heights.front(sim, p.pos, p.facing, p.aim_story)
 	var at: Vector2 = sim.flat(p.pos) + p.facing * (far + 0.05)

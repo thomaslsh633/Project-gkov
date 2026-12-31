@@ -82,7 +82,7 @@ static func _windows(sim) -> void:
 			if e.window != keep:
 				continue
 			e.window = false
-			if e.hp <= 0.0 or e.state != "attack" or e.aerial or sim.floor_of(e.pos) <= maxi(sim.floor_of(e.last_known), 0) or sim.db.enemies[e.id].behavior != "ranged":
+			if e.hp <= 0.0 or e.state != "attack" or e.aerial or sim.floor_of(e.pos) <= 0 or not Heights.overlooks(sim, e.pos, e.last_known) or sim.db.enemies[e.id].behavior != "ranged":
 				continue
 			var b: Rect2i = Heights.house(sim, e.pos).get("rect", Rect2i())
 			room[b] = room.get(b, int(sim.rules.enemy_ai.window_shooters)) - 1

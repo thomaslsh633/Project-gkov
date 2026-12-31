@@ -53,7 +53,7 @@ static func _fan(sim, dir: Vector2, deg: float, reach_at: Callable) -> PackedVec
 
 
 ## 자동 조준: 겨눈 방향 dir에서 적 쪽으로 부드럽게 당기고, 겨누는 층(aim_story)의 높이로 총을 기울인다. 적이 사라지면 같은 빠르기로 풀린다
-## 위층에서 창밖을 겨누는데 같은 높이에 아무것도 없으면 땅을 겨눈다. 땅에 닿는 거리는 스틱을 민 만큼(push)이다
+## 겨눌 적이 없으면 창밖의 땅이나 계단 너머의 위아래층을 겨눈다 (Heights.aim_at). 거기에 닿는 거리는 스틱을 민 만큼(push)이다
 ## 직접 고른 층(story_pick)은 겨누는 동안 그대로고, 스틱과 사격 버튼을 모두 놓으면 자동(-1)으로 돌아간다
 static func assist(sim, dt: float, on: bool) -> void:
 	var p: Dictionary = sim.player
@@ -68,28 +68,32 @@ static func assist(sim, dt: float, on: bool) -> void:
 	var far := reach(loaded(sim, p.slot))
 	var target := auto_target(sim, far, dir) if on else -1
 	var goal := 0.0
-	var mine: int = maxi(sim.floor_of(p.pos), 0)
-	p.aim_story = p.story_pick if p.story_pick >= 0 else mine
+	var rise := 0.0
+	p.aim_story = maxi(sim.floor_of(p.pos), 0)
+	p.aim_in = false
 	if target >= 0:
 		var to: Vector2 = sim.toward(p.pos, sim.enemies[target].pos)
 		goal = dir.angle_to(to)
 		far = to.length()
+		rise = _high(sim, sim.enemies[target]) - Heights.feet(sim, p.pos)
 		p.aim_story = _story_of(sim, sim.enemies[target])
-	else:
-		if on and mine > 0 and p.story_pick < 0 and Heights.over_ground(sim, p.pos, dir, far):
-			p.aim_story = 0
-		if p.aim_story != mine:
-			far = Heights.toward_story(sim, p.pos, dir, p.aim_story, far, p.push)
+		p.aim_in = is_same(Heights.house(sim, p.pos), Heights.house(sim, sim.enemies[target].pos))
+	elif on:
+		var to := Heights.aim_at(sim, p.pos, dir, p.story_pick, far, p.push)
+		far = to.far
+		rise = to.rise
+		p.aim_story = to.story
+		p.aim_in = to.inside
 	var k := 1.0 - exp(-dt * float(sim.ctl.assist_rate))
 	p.assist = lerpf(p.assist, goal, k)
-	p.slope = lerpf(p.slope, (p.aim_story - mine) * Grid.STORY / maxf(far, 0.5), k)
-	if p.aim_story == mine and absf(p.slope) < LEVEL:
+	p.slope = lerpf(p.slope, rise / maxf(far, 0.5), k)
+	if rise == 0.0 and absf(p.slope) < LEVEL:
 		p.slope = 0.0
 	p.facing = dir.rotated(p.assist)
 
 
 ## 겨눈 방향 dir에서 자동 조준 폭(기본 rules.controls.assist_deg, 자동 사격통제 장치를 달면 그 값) 안에 보이는 가장 가까운 적.
-## 층을 직접 골랐으면 그 층의 적만. 다른 층의 적은 지금 보일 때만(e.seen) 겨누고, 한 층 높이에 닿지 않는 무기(칼)는 겨누지 않는다
+## 층을 직접 골랐으면 그 층의 적만. 다른 층이나 계단의 적은 지금 보일 때만(e.seen) 겨누고, 한 층 높이에 닿지 않는 무기(칼)는 다른 층을 겨누지 않는다
 static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 	var best := -1
 	var high := aim_top(sim)
@@ -102,7 +106,7 @@ static func auto_target(sim, max_range: float, dir: Vector2) -> int:
 		var level: bool = e.perch == 0 and not Heights.split(sim, sim.player.pos, e.pos)
 		var d: float = sim.toward(sim.player.pos, e.pos).length()
 		if d < best_d and absf(dir.angle_to(_on_screen(sim, e) - sim.flat(sim.player.pos))) <= half \
-				and (Heights.sight(sim, sim.player.pos, e.pos) if level else e.seen and max_range >= Grid.STORY):
+				and (Heights.sight(sim, sim.player.pos, e.pos) if level else e.seen and (max_range >= Grid.STORY or _story_of(sim, e) == maxi(sim.floor_of(sim.player.pos), 0))):
 			best = i
 			best_d = d
 	return best
@@ -118,10 +122,15 @@ static func _story_of(sim, e: Dictionary) -> int:
 	return maxi(sim.floor_of(e.pos), 0) + e.perch
 
 
+## 적이 딛고 선 높이
+static func _high(sim, e: Dictionary) -> float:
+	return Heights.feet(sim, e.pos) + e.perch * Grid.STORY
+
+
 ## 적이 화면에서 있는 것처럼 보이는 평면 자리. 나보다 높은 적은 카메라(sim.lens)에서 먼 쪽으로, 낮은 적은 가까운 쪽으로 밀려 보이고, 스틱은 화면을 보고 미니 방향은 이것으로 잰다
 static func _on_screen(sim, e: Dictionary) -> Vector2:
 	var at: Vector2 = sim.flat(e.pos)
-	var up: float = _story_of(sim, e) * Grid.STORY - Heights.feet(sim, sim.player.pos)
+	var up: float = _high(sim, e) - Heights.feet(sim, sim.player.pos)
 	var over: float = sim.lens.y - Heights.feet(sim, sim.player.pos) - Heights.CHEST
 	if up == 0.0 or over <= maxf(up, 0.0):
 		return at
@@ -165,9 +174,9 @@ static func reach(ws: Dictionary) -> float:
 	return float(ws.range) + (EnemyAI.RADIUS if melee(ws) else 0.0)
 
 
-## at에서 기울기 slope로 겨눈 총구 {pos, alt, slope, lofty} (sim.bullets와 같은 뜻). 층을 넘거나 위층에서 쏘면 높이로 난다
+## at에서 기울기 slope로 겨눈 총구 {pos, alt, slope, lofty} (sim.bullets와 같은 뜻). 층을 넘거나 위층이나 계단에서 쏘면 높이로 난다
 static func muzzle(sim, at: Vector2, slope: float) -> Dictionary:
-	var lofty: bool = not sim.sky.is_empty() and (slope != 0.0 or sim.floor_of(at) > 0)
+	var lofty: bool = not sim.sky.is_empty() and (slope != 0.0 or sim.floor_of(at) > 0 or Heights.on_stairs(sim, at))
 	return {"pos": sim.flat(at) if lofty else at, "alt": Heights.CHEST + (Heights.feet(sim, at) if lofty else 0.0), "slope": slope, "lofty": lofty}
 
 

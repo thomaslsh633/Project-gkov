@@ -82,7 +82,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 		if e.reload_left <= 0.0:
 			e.mag = int(w.mag_size)
 
-	var above: bool = sim.floor_of(e.pos) > sim.floor_of(sim.player.pos)
+	var above := Heights.overlooks(sim, e.pos, sim.player.pos)
 	var me: bool = not (above and e.state == "patrol") and sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim) * _alert(sim, e))  # 위층에서 순찰하는 적은 아래의 나를 지나친다: 들킨 뒤에만 창에서 쏜다
 	if e.act != "flee":
 		_mind_grenade(sim, e, dt)
@@ -94,7 +94,7 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 		return false
 	var seen := person or aerial
 	if mate:
-		above = sim.floor_of(e.pos) > sim.floor_of(target)
+		above = Heights.overlooks(sim, e.pos, target)
 	var to: Vector2 = sim.toward(e.pos, target)
 	var split := Heights.split(sim, e.pos, target)
 	var dist := to.length()
@@ -414,7 +414,7 @@ static func _dash(sim, e: Dictionary) -> void:
 ## 내가 못 본 적의 첫 발과 순번(Squad)이 아닌 적의 견제 사격은 일부러 내가 지나온 쪽으로 빗나가 쏘는 방향만 알린다.
 ## pin: 보이지 않는 나 대신 마지막으로 본 자리에 넓게 쏜다. 위층의 적은 창가를 맡았고(e.window) 그 창이 내 화면에 있을 때만 쏘며, 첫 발은 내가 보고 있었어도 빗나간다
 static func _fire(sim, e: Dictionary, w: Dictionary, to: Vector2, pin := false) -> bool:
-	var above: bool = not e.aerial and sim.floor_of(e.pos) > sim.floor_of(e.last_known)
+	var above: bool = not e.aerial and Heights.overlooks(sim, e.pos, e.last_known)
 	if above and not (e.window and e.shown):
 		return false
 	if e.reload_left > 0.0 or e.fire_cd > 0.0 or to.length() > float(w.range) or absf(e.facing.angle_to(to)) > AIMED \

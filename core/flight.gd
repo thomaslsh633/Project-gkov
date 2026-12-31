@@ -1,6 +1,6 @@
 ## 던진 물건의 길: 포물선으로 날아가 벽·바닥·천장·엄폐물에 튕기고 멈출 때까지. sim = RaidSim (읽기만 한다).
 ## 길을 미리 다 계산한다: 던지기 전에 보여 주는 길과 실제로 날아가는 길이 늘 같다. 수치는 rules.json의 player.throw_*에 있다.
-## shortcut: 날아가는 동안(1~2초) 여닫힌 문은 길을 바꾸지 않고, 계단은 그 층의 바닥으로 친다. 더 오래 구르는 물건이 생기면 tick마다 다시 계산한다
+## shortcut: 날아가는 동안(1~2초) 여닫힌 문은 길을 바꾸지 않고, 계단의 단은 평평한 바닥처럼 튕긴다. 더 오래 구르는 물건이 생기면 tick마다 다시 계산한다
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -114,6 +114,11 @@ static func _bounce(sim, under: bool, room: Dictionary, p: Vector2, alt: float, 
 
 ## p의 물건이 갇혀 있는 곳 {story, base: 바닥, low·high: 물건의 가운데가 오르내리는 높이, inside: 건물 안인지, roof: 지붕 위인지}
 static func _room(sim, under: bool, p: Vector2, alt: float) -> Dictionary:
+	var w: Dictionary = {} if under else sim.wells.get(Grid.cell_of(p), {})
+	if not w.is_empty() and alt < w.floors * Grid.STORY:  # 계단실: 바로 아래의 계단 판에 떨어진다
+		var at := Heights.on_map(sim, p, alt)
+		var tread := Heights.feet(sim, at)
+		return {"story": sim.floor_of(at), "lift": 0.0, "base": tread, "low": tread + R, "high": minf(tread + Grid.STORY, w.floors * Grid.STORY) - CEILING, "inside": true, "roof": false}
 	var floors: int = 0 if under else Heights.house(sim, p).get("floors", 0)
 	var inside := under or (floors > 0 and alt < Heights.base(floors))
 	var story := int(alt / Grid.STORY) if inside and not under else 0
@@ -137,4 +142,4 @@ static func _map(sim, under: bool, p: Vector2, story: int) -> Vector2:
 
 
 static func _point(sim, under: bool, room: Dictionary, p: Vector2, alt: float, t: float) -> Dictionary:
-	return {"t": t, "flat": p, "alt": alt, "pos": _map(sim, under, p, room.story), "y": alt - room.story * Grid.STORY + room.lift, "roof": room.roof}
+	return {"t": t, "flat": p, "alt": alt, "pos": _map(sim, under, p, room.story), "y": alt - (room.base if room.inside else 0.0) + room.lift, "roof": room.roof}

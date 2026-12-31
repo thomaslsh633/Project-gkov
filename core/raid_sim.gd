@@ -72,6 +72,8 @@ var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
+var stairs: Array = []   # 위아래층이 보이는 계단실 {rect: 층을 뺀 자리, floors: 건물의 층수}
+var wells := {}          # 그 계단실의 칸 (층을 뺀 자리) -> stairs의 항목
 var corners: Array = []  # 층마다 벽 그림자가 시작될 수 있는 격자점 (Senses.corners)
 var throws: Array = []   # 던진 물건 {id, pos, dir, left(더 날아갈 거리), dist(던진 거리), t(터지기까지), beeps, warned(적의 것: 미리 보여 준 시간, 내 것: -1)}
 var blasts: Array = []   # 곧 터질 파편 수류탄 {pos, radius, k(0~1), foe} (Throwables가 tick마다 채운다)
@@ -110,6 +112,12 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		under_row = layout.size.y - rows
 	_build_paths()
 	corners = Senses.corners(layout.walls, layout.size, rows)
+	for b in layout.get("buildings", []):
+		if b.floors > 1:  # 지하 입구는 뺀다
+			for p in b.stairs:
+				stairs.append({"rect": Rect2(p, MapGen.WELL), "floors": b.floors})
+				for i in MapGen.WELL.x * MapGen.WELL.y:
+					wells[p + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x)] = stairs[-1]
 	lifts = layout.get("buildings", []).filter(func(b): return b.has("lift")).map(func(b): return Lift.make(b, rows))
 
 	var pr: Dictionary = rules.player
@@ -117,7 +125,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"pos": center(layout.spawn), "facing": Vector2.DOWN, "moving": false,
 		"hp": float(pr.hp), "stamina": float(pr.stamina), "walking": false, "sprinting": false, "tired": false, "step_t": 0.0,
 		"roll_left": 0.0, "roll_dir": Vector2.DOWN, "aiming": false, "trigger": false, "semi_done": false, "burst_left": 0, "focus": 0.0, "kick": 0.0, "assist": 0.0,
-		"slope": 0.0, "aim_story": 0, "story_pick": -1, "push": 1.0,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동), 조준 스틱을 민 정도(0~1)
+		"slope": 0.0, "aim_story": 0, "story_pick": -1, "push": 1.0, "aim_in": false,  # 총의 기울기, 지금 겨누는 층, 직접 고른 층(-1 자동), 조준 스틱을 민 정도(0~1), 내가 있는 건물 안을 겨누는지
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "help_t": 0.0, "extract_t": 0.0,  # help_t: 쓰러진 동료를 일으킨 시간
 	}

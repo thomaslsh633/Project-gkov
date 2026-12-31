@@ -127,6 +127,7 @@ func _initialize() -> void:
 		_test_ally_report_056()
 		_test_blast_corner_0561()
 		_test_aim_down_057()
+		_test_stairs_058()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
 		_test_ally_gear_055()
@@ -3913,6 +3914,82 @@ func _test_heights_screen_051() -> void:
 
 
 ## 0.57 위층에서 아래로 겨누기: 창밖에 같은 높이의 것이 없으면 저절로 땅을, 스틱을 민 만큼 멀리. 올려 겨누는 것은 3층까지, 내려 겨누는 것은 몇 층에서든 땅까지
+func _test_stairs_058() -> void:
+	var sim := RaidSim.new(db, "factory", _raid_loadout(), 1, _tower_layout())  # 계단실은 (6, 5)부터 4 × 5칸, 서쪽 두 줄이 오르는 계단
+	sim.enemies = [_idle_enemy(Vector2(1.5, 20.5), Vector2.LEFT)]
+	var foe: Dictionary = sim.enemies[0]
+	foe.merge({"id": "target_dummy", "hp": 1e6, "hp_max": 1e6}, true)
+	var hits := func(a: Vector2, b: Vector2) -> bool:
+		foe.pos = b
+		return Gunplay.trace(sim, Gunplay.muzzle(sim, a, Heights.slope(sim, a, b)), sim.toward(a, b).normalized(), 40.0, -1).hit == 0
+	# 보이면 맞고, 어느 쪽에서 보나 같다
+	var odd := []
+	for q in [["2층 계단 앞 - 아래 층계참", Vector2(9.5, 34.5), Vector2(7.5, 5.5), true], ["2층 계단 - 아래 계단", Vector2(8.5, 32.5), Vector2(7.0, 8.0), true],
+			["2층으로 오르는 계단 - 1층 방", Vector2(8.3, 31.5), Vector2(7.2, 10.8), true], ["층계참 - 층계참", Vector2(8.7, 29.7), Vector2(6.8, 5.7), true],
+			["2층 방 - 1층 방", Vector2(8.5, 36.5), Vector2(8.5, 11.5), false], ["2층 방 안쪽 - 아래 계단", Vector2(13.5, 32.5), Vector2(7.0, 8.0), false],
+			["3층 계단 앞 - 1층 계단", Vector2(7.0, 58.5), Vector2(7.0, 8.0), false], ["3층 뚫린 곳 앞 - 2층 계단", Vector2(7.0, 58.4), Vector2(7.0, 32.0), true],
+			["3층 뚫린 곳 앞 - 2층 방", Vector2(7.0, 58.4), Vector2(7.0, 35.5), false], ["2층 방 - 내려가는 층계참", Vector2(8.5, 35.5), Vector2(8.5, 29.6), true]]:
+		var seen: bool = Heights.sight(sim, q[1], q[2])
+		if seen != q[3] or Heights.sight(sim, q[2], q[1]) != seen or hits.call(q[1], q[2]) != seen or hits.call(q[2], q[1]) != seen:
+			odd.append(q[0])
+	check(odd.is_empty(), "계단실로 위아래층이 보이고 맞음. 어긋난 곳: %s" % [odd])
+	foe.pos = Vector2(8.5, 53.5)  # 2층에서 3층으로 오르는 계단
+	check(absf(Heights.feet(sim, foe.pos) - 1.5 * Grid.STORY) < 0.01 and Heights.on_map(sim, Vector2(8.5, 8.0), Heights.feet(sim, Vector2(8.5, 32.0)) + 0.1) == Vector2(8.5, 32.0)
+			and Heights.on_map(sim, Vector2(6.5, 8.0), Heights.feet(sim, Vector2(6.5, 32.0)) + 0.1) == Vector2(6.5, 32.0), "계단에 선 높이와 그 높이의 지도 자리")
+
+	# 난간과 뚫린 곳은 지나다닐 수 없다
+	sim.player.pos = Vector2(8.5, 32.5)
+	_run(sim, 0.6, {"move": Vector2.LEFT})
+	check(sim.floor_of(sim.player.pos) == 1 and sim.player.pos.x > 8.0, "계단 사이의 난간은 못 넘음")
+	check(sim.astar.get_id_path(sim.point_id(Vector2i(6, 58)), sim.point_id(Vector2i(6, 34))).size() > 8, "3층에서 2층으로는 계단으로 돌아감")
+
+	# 겨눌 적이 없을 때: 계단에서는 계단을 따라, 바로 막히면 그 너머의 층, 직접 고르면 그 층의 스틱을 민 거리
+	var look := func(at: Vector2, dir: Vector2, push := 1.0, raise := 0) -> Array:
+		foe.pos = Vector2(1.5, 20.5)
+		sim.tick(0.03, {})
+		sim.player.pos = at
+		sim.player.facing = dir
+		for i in 40:
+			sim.tick(0.03, {"aim": dir.normalized() * lerpf(float(db.rules.controls.aim_dead), 1.0, push), "raise": raise if i == 5 else 0})
+		var far: float = Gunplay.aim(sim).pos.distance_to(at)
+		return [sim.player.aim_story, snappedf(sim.player.slope, 0.01), snappedf(far, 0.1)]
+	var north := Vector2(8.5, 34.5)
+	var flat: Array = look.call(north, Vector2.UP)
+	check(flat[0] == 1 and flat[1] < -0.1 and look.call(Vector2(11.5, 34.5), Vector2.UP)[1] == 0.0, "2층에서 내려가는 계단을 겨누면 계단을 따라 기움: %s" % [flat])
+	var across: Array = look.call(Vector2(8.8, 29.8), Vector2(-1, 0.3))
+	check(across[0] == 0 and sim.player.aim_in, "층계참에서 맞은편을 겨누면 저절로 아래층: %s" % [across])
+	check(look.call(Vector2(6.8, 5.8), Vector2(1, 0.3))[0] == 1, "아래 층계참에서 맞은편을 겨누면 저절로 위층")
+	var over: Array = look.call(Vector2(7.0, 58.4), Vector2.UP)
+	check(over[0] == 1 and over[1] < -0.2, "3층의 뚫린 곳 너머로는 저절로 2층: %s" % [over])
+	var slopes := [0.02, 1.0].map(func(push): return look.call(Vector2(8.3, 31.5), Vector2(-0.35, 1), push, -1))
+	check(slopes.all(func(q): return q[0] == 0) and slopes[0][1] < slopes[1][1], "직접 고르면 스틱을 민 만큼 멀리: %s" % [slopes])
+
+	# 실제로 쏴서 맞히기: 자동 조준이 계단 아래의 적으로 기운다. 아래에서 위로도 같다
+	for pair in [[Vector2(8.5, 32.5), Vector2(7.0, 8.5)], [Vector2(7.0, 8.5), Vector2(8.5, 32.5)]]:
+		look.call(pair[0], sim.toward(pair[0], pair[1]))
+		foe.pos = pair[1]
+		foe.hp = 1e6
+		for i in 40:
+			sim.tick(0.03, {"aim": sim.toward(pair[0], pair[1]).normalized(), "fire": true})
+		check(foe.seen and foe.hp < 1e6 - 50.0 and sim.player.aim_story == sim.floor_of(pair[1]), "계단으로 %s 사격: %.0f" % ["아래층" if pair[0].y > pair[1].y else "위층", 1e6 - foe.hp])
+
+	# 적도 똑같이: 위층에서 순찰하던 적이 계단의 나를 알아보고, 창가를 맡지 않아도 쏜다
+	var hall := RaidSim.new(db, "factory", _raid_loadout(), 1, _tower_layout())
+	hall.enemies = [_idle_enemy(Vector2(8.5, 33.0), Vector2(-0.3, -1).normalized())]
+	hall.enemies[0].id = "guard" if db.enemies.has("guard") else hall.enemies[0].id
+	hall.enemies[0].shown = true
+	hall.player.pos = Vector2(7.0, 6.5)
+	var shot := false
+	for i in 200:
+		hall.tick(0.03, {})
+		shot = shot or hall.events.any(func(e): return e.type == "shot" and e.by == 0 and hall.floor_of(e.from) == 1 and hall.floor_of(hall.player.pos) == 0)
+	check(hall.enemies[0].state == "attack" and shot, "위층의 적이 계단으로 나를 쏨: %s" % hall.enemies[0].state)
+
+	# 뚫린 곳으로 던진 수류탄은 아래 계단에 놓인다
+	var way := Flight.path(sim, Vector2(7.0, 58.4), Flight.aim(db.rules.player, Vector2(0, -2.0), 1.0), INF)
+	check(sim.floor_of(way[-1].pos) == 1 and absf(way[-1].y - Flight.R) < 0.01 and sim.flat(way[-1].pos).y < 10.0, "뚫린 곳으로 던지면 아래층 계단에: %s" % way[-1])
+
+
 func _test_aim_down_057() -> void:
 	var T := _tower_layout(60, 5)
 	for f in range(1, 5):
@@ -4356,6 +4433,7 @@ func _test_under_024() -> void:
 		blocks._rows = m.rows
 		blocks._under_row = top
 		blocks._over = m.walls.duplicate()
+		blocks._solid = m.walls
 		var walls: Array = blocks._dig(u).filter(func(q): return q[1] == RaidBlocks.WALL).map(func(q): return _bounds(q[0]))
 		for y in [0.1 - RaidBlocks.STORY, RaidBlocks.CEILING - 0.05]:
 			bare += want.keys().filter(func(k): return not walls.any(func(w): return w.has_point(Vector3(k.x, y, k.y)))).size()

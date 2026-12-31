@@ -1,11 +1,12 @@
 ## 층이 다른 두 자리 사이: 창, 창턱, 담, 바닥판, 낮은 건물을 높이로 따진다. 나와 적의 시야, 총알, 적이 숨을 자리가 모두 이것을 쓴다. sim = RaidSim.
 ## 선은 평면 위치(층을 뺀 자리)와 땅에서 잰 높이로 나아가며, 높이마다 그 층의 하늘 지도(sim.sky, Drone.open_sky)에 부딪힌다. 지하는 지상과 이어지지 않는다
-## shortcut: 계단 한가운데 선 사람도 그 층의 바닥에 선 것으로 친다. 계단실에 창을 내면 MapGen.height로 바꾼다
+## 같은 건물의 위아래층은 계단실로만 이어진다: 그 안에서는 지도 대신 계단 판의 모양으로 따진다 (_climb). shortcut: 지하 입구의 계단은 아직 이어지지 않는다, 지하도 높이로 따지게 되면 함께 연다
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const Senses = preload("res://core/senses.gd")
 const Interact = preload("res://core/interact.gd")
+const MapGen = preload("res://core/map_gen.gd")
 
 const CHEST := 1.2       # 바닥에서 총구까지. 겨누는 가슴의 높이도 같다
 const BODY := 1.9        # 발에서 머리 꼭대기까지: 높이가 있는 총알이 이 안을 지나야 맞는다
@@ -13,12 +14,26 @@ const EYE := 1.6         # 바닥에서 눈까지
 const TOP := 2.0         # 야외의 담과 창의 윗선. 1층의 지도는 여기까지고 그 위로는 넘어간다
 const REST := 0.3        # 창턱에 총을 걸쳐 이만큼 낮게도 넘긴다: 창턱 너머로 보이는 사람은 모두 맞힐 수 있게
 const BELOW := 0.5       # 평면으로 이보다 가까우면 바로 위아래다
+const THICK := 0.2       # 계단 판의 두께
+const STRIDE := 0.5      # 계단 너머로 보이는 곳을 찾는 간격
+const GAP := 0.001       # 계단실의 경계에서 이만큼 비켜 잰다: 지도의 칸이 어느 쪽인지 헷갈리지 않게
 
 
-## 두 자리가 층이 다르거나 위층의 다른 건물이라 높이로 따져야 하는지
+## 두 자리가 층이 다르거나 위층의 다른 건물이거나 계단이라 높이로 따져야 하는지
 static func split(sim, a: Vector2, b: Vector2) -> bool:
 	var f: int = sim.floor_of(a)
-	return f != sim.floor_of(b) or (f > 0 and not is_same(house(sim, a), house(sim, b)))
+	return f != sim.floor_of(b) or (f > 0 and not is_same(house(sim, a), house(sim, b))) \
+			or ((on_stairs(sim, a) or on_stairs(sim, b)) and feet(sim, a) != feet(sim, b))
+
+
+## a가 다른 건물의 위층이라 b를 창밖으로 내려다보는지. 같은 건물의 계단으로 내려다보는 것은 아니다
+static func overlooks(sim, a: Vector2, b: Vector2) -> bool:
+	return sim.floor_of(a) > sim.floor_of(b) and not is_same(house(sim, a), house(sim, b))
+
+
+## 위아래층이 보이는 계단실 안인지
+static func on_stairs(sim, at: Vector2) -> bool:
+	return sim.floor_of(at) >= 0 and sim.wells.has(Grid.cell_of(sim.flat(at)))
 
 
 ## 그 자리를 덮는 건물 (야외면 빈 사전)
@@ -30,9 +45,9 @@ static func house(sim, at: Vector2) -> Dictionary:
 	return {}
 
 
-## 그 자리의 바닥 높이 (층 높이까지만)
+## 그 자리의 바닥 높이. 계단에서는 오르내린 만큼 다르다 (지하는 0)
 static func feet(sim, at: Vector2) -> float:
-	return maxi(sim.floor_of(at), 0) * Grid.STORY
+	return MapGen.height(sim.layout, sim.floor_of(at), sim.flat(at)) if on_stairs(sim, at) else maxi(sim.floor_of(at), 0) * Grid.STORY
 
 
 ## a에 선 사람이 b에 선 사람을 겨눌 때 총의 기울기 (1m마다 오르는 높이)
@@ -70,14 +85,15 @@ static func reaches(sim, a: Vector2, p: Vector2, alt: float) -> bool:
 static func _open(sim, a: Vector2, b: Vector2) -> bool:
 	if sim.floor_of(a) < 0 or sim.floor_of(b) < 0 or sim.sky.is_empty():
 		return false
-	if sim.floor_of(a) < sim.floor_of(b):
+	if feet(sim, a) < feet(sim, b):
 		return _open(sim, b, a)
 	var to: Vector2 = sim.toward(a, b)
 	var d := to.length()
 	if d < BELOW:
 		return false
 	var drop := feet(sim, a) - feet(sim, b)
-	if drop > 0.0 and d < ledge(Rect2(house(sim, a).get("rect", Rect2i())), sim.flat(a), to / d, drop):
+	var home := Rect2(house(sim, a).get("rect", Rect2i()))
+	if drop > 0.0 and not home.has_point(sim.flat(b)) and d < ledge(home, sim.flat(a), to / d, drop):
 		return false
 	return ray(sim, sim.flat(a), feet(sim, a) + CHEST, to / d, -drop / d, d) >= d - 0.01
 
@@ -111,6 +127,75 @@ static func _smoky(sim, a: Vector2, b: Vector2) -> bool:
 ## 평면 자리 from, 높이 alt에서 dir로 기울기 rise로 뻗은 선이 처음 막히는 평면 거리 (없으면 far): 벽, 담, 바닥판과 지붕, 창턱과 창 위의 벽, 땅.
 ## cover_from: 낮게 나는 총알은 여기서부터 낮은 것에 걸린다. 내려가면 몸 높이로 내려온 뒤의 엄폐물, 올라가면 창턱
 static func ray(sim, from: Vector2, alt: float, dir: Vector2, rise: float, far: float, cover_from := INF) -> float:
+	var at := 0.0
+	for w in _wells(sim, from, alt, dir, rise, far):
+		if w.a - GAP > at:
+			var free := _fly(sim, from, alt, dir, rise, at, w.a - GAP, cover_from)
+			if free < w.a - GAP * 2.0:
+				return free
+		at = _climb(w, from, alt, dir, rise, far)
+		if at < w.b or at >= far:
+			return at
+		at += GAP
+	return _fly(sim, from, alt, dir, rise, at, far, cover_from)
+
+
+## 선이 지나는 계단실, 가까운 것부터 {rect, floors, a·b: 들어가고 나오는 평면 거리}
+static func _wells(sim, from: Vector2, alt: float, dir: Vector2, rise: float, far: float) -> Array:
+	var out := []
+	for w in sim.stairs:
+		var t := through(w.rect, from, dir)
+		if t.x < t.y and t.y > 0.0 and t.x < far and alt + rise * maxf(t.x, 0.0) < w.floors * Grid.STORY:
+			out.append({"rect": w.rect, "floors": w.floors, "a": t.x, "b": t.y})
+	if out.size() > 1:
+		out.sort_custom(func(p, q): return p.a < q.a)
+	return out
+
+
+## 계단실 안의 그 자리에서 층마다 반복되는 계단 판의 높이 (층 단위). 서쪽은 층에서 반 층을 오르고, 동쪽은 거기서 다음 층까지 오른다 (MapGen.height와 같은 모양)
+static func _tread(r: Rect2, p: Vector2) -> float:
+	var half := 0.5 * clampf((p.y - r.position.y - MapGen.LANDING) / (MapGen.WELL.y - MapGen.LANDING), 0.0, 1.0)
+	return 0.5 + half if p.x >= r.get_center().x else 0.5 - half
+
+
+## 계단실 w를 지나는 선이 막히는 평면 거리: 계단 판, 지붕, 남쪽을 뺀 세 벽. 막히지 않으면 남쪽으로 나가는 거리(w.b)나 far
+## 난간은 봉이라 총알도 시야도 막지 않는다
+static func _climb(w: Dictionary, from: Vector2, alt: float, dir: Vector2, rise: float, far: float) -> float:
+	var r: Rect2 = w.rect
+	var start := maxf(w.a, 0.0)
+	if w.a > 0.0 and (from + dir * w.a).y < r.end.y - GAP:
+		return maxf(0.0, w.a - Grid.HALF)
+	var cuts := [start, minf(w.b, far)]  # 계단 판의 모양이 바뀌는 곳에서 끊는다: 서쪽과 동쪽 사이, 층계참의 끝
+	for t in [(r.get_center().x - from.x) / dir.x if dir.x != 0.0 else -1.0, (r.position.y + MapGen.LANDING - from.y) / dir.y if dir.y != 0.0 else -1.0]:
+		if t > start and t < cuts[-1]:
+			cuts.insert(1 if cuts.size() == 2 or t < cuts[1] else 2, t)
+	for i in cuts.size() - 1:
+		var a: float = cuts[i]
+		var b: float = cuts[i + 1]
+		var inset := minf(GAP, (b - a) / 2.0)  # 어느 쪽 판인지 헷갈리지 않게
+		var s0 := _tread(r, from + dir * (a + inset))
+		var s1 := _tread(r, from + dir * (b - inset))
+		var g0 := (alt + rise * a) / Grid.STORY - s0
+		var g1 := (alt + rise * b) / Grid.STORY - s1
+		var k := mini(floori(g0 + GAP), w.floors - 2)  # 몇 번째 판 위인지
+		if k < 0:
+			return a
+		for lim in [[g0 - k, g1 - k], [k + 1 - THICK / Grid.STORY - g0, k + 1 - THICK / Grid.STORY - g1] if k < w.floors - 2 else [w.floors - s0 - g0, w.floors - s1 - g1]]:
+			if lim[1] < 0.0:  # 이 사이에서 판이나 천장에 닿는다
+				b = minf(b, lerpf(a, b, maxf(lim[0], 0.0) / (maxf(lim[0], 0.0) - lim[1])))
+		if b < cuts[i + 1]:
+			return b
+	if w.b < far and (from + dir * w.b).y < r.end.y - GAP:
+		return maxf(0.0, w.b - Grid.HALF)
+	return cuts[-1]
+
+
+## ray의 a부터 b까지: 계단실 밖이라 층마다의 지도에 부딪힌다
+static func _fly(sim, from: Vector2, alt: float, dir: Vector2, rise: float, a: float, b: float, cover_from: float) -> float:
+	return a + _cross(sim, from + dir * a, alt + rise * a, dir, rise, b - a, cover_from - a)
+
+
+static func _cross(sim, from: Vector2, alt: float, dir: Vector2, rise: float, far: float, cover_from: float) -> float:
 	var size := Vector2i(sim.layout.size.x, sim.rows)
 	if rise < 0.0:
 		far = minf(far, alt / -rise)
@@ -174,7 +259,53 @@ static func base(k: int) -> float:
 ## 높이 alt에 있는 평면 자리 p의 지도 좌표: 건물 안이면 그 층, 아니면 땅
 static func on_map(sim, p: Vector2, alt: float) -> Vector2:
 	var k := int(alt / Grid.STORY)
+	var w: Dictionary = sim.wells.get(Grid.cell_of(p), {})
+	if not w.is_empty() and k < w.floors:  # 계단실: 바로 아래에 있는 계단 판의 층
+		k = clampi(floori(alt / Grid.STORY - _tread(w.rect, p) + 0.02), 0, w.floors - 2)
+		return p + Vector2(0, (k + int(p.x >= w.rect.get_center().x)) * sim.rows)
 	return p + Vector2(0, k * sim.rows if k < house(sim, p).get("floors", 0) else 0)
+
+
+## 겨눌 적이 없을 때 총이 향할 곳 {story: 겨누는 층, far: 평면 거리, rise: 거기까지 오르는 높이, inside: 내가 있는 건물 안인지}. pick: 직접 고른 층 (-1 자동)
+## 자동이면 내 층(계단이면 계단을 따라)이고, 위층의 창밖에 땅만 있으면 땅, 계단실에서 내 층이 바로 막히면 그 너머로 보이는 위아래층이다
+static func aim_at(sim, from: Vector2, dir: Vector2, pick: int, far: float, push: float) -> Dictionary:
+	var mine := maxi(sim.floor_of(from), 0)
+	if not sim.wells.is_empty() and sim.floor_of(from) >= 0:
+		var go := Grid.ray(sim.layout.walls, sim.layout.size, from, dir, far)
+		var end := from + dir * maxf(go - 0.2, 0.0)
+		if on_stairs(sim, from) or on_stairs(sim, end):
+			var w: Dictionary = sim.wells.get(Grid.cell_of(sim.flat(end)), {})
+			var over: bool = mine == w.get("floors", 0) - 1 and end.x < w.rect.get_center().x  # 맨 위층의 뚫린 곳 너머
+			for by in [-1, 1]:
+				var seen := _through_stairs(sim, from, dir, by, far) if pick < 0 or pick == mine + by else Vector2(1, 0)
+				if seen.x <= seen.y and (pick >= 0 or over or seen.y > go + 0.5):
+					var d := lerpf(seen.x, seen.y, push)
+					return {"story": mine + by, "far": d, "rise": feet(sim, from + dir * d + Vector2(0, by * sim.rows)) - feet(sim, from), "inside": true}
+			if pick < 0 or pick == mine:
+				return {"story": mine, "far": go, "rise": feet(sim, end) - feet(sim, from), "inside": true}
+	var story := pick if pick >= 0 else 0 if mine > 0 and over_ground(sim, from, dir, far) else mine
+	if story != mine:
+		far = toward_story(sim, from, dir, story, far, push)
+	return {"story": story, "far": far, "rise": story * Grid.STORY - feet(sim, from), "inside": story == mine}
+
+
+## from에서 dir 쪽으로 계단실을 지나 바로 위아래(by = ±1)층에 선 사람이 보이는 평면 거리의 처음(x)과 끝(y). 안 보이면 x > y
+static func _through_stairs(sim, from: Vector2, dir: Vector2, by: int, far: float) -> Vector2:
+	var out := Vector2(INF, 0.0)
+	var b := house(sim, from)
+	var row: int = (sim.floor_of(from) + by) * sim.rows
+	if row < 0 or row >= b.get("floors", 0) * sim.rows:
+		return out
+	var d := STRIDE
+	var last := minf(far, through(Rect2(b.rect), sim.flat(from), dir).y)
+	while d < last:
+		var p: Vector2 = sim.flat(from) + dir * d
+		var c := Grid.cell_of(p)
+		var w: Dictionary = sim.wells.get(c, {})  # 계단실 안에서는 서쪽의 아래층과 동쪽의 위층이 마주 본다
+		if (w.is_empty() or (p.x >= w.rect.get_center().x) == (by > 0)) and not Grid.is_wall(sim.layout.walls, sim.layout.size, c + Vector2i(0, row)) and _open(sim, from, p + Vector2(0, row)):
+			out = Vector2(minf(out.x, d), d)
+		d += STRIDE
+	return out
 
 
 ## 층(story)만 고르고 겨눌 적은 없을 때 총이 향할 평면 거리. 땅이면 push(스틱을 민 정도 0~1)만큼: 땅이 보이기 시작하는 곳부터 far까지. 위층이면 dir 쪽에서 그 층이 있는 첫 건물의 창가, 없으면 far

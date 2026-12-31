@@ -194,6 +194,8 @@ static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 	for a in ends:
 		angles.append_array([wrapf(a - BESIDE, -PI, PI), wrapf(a + BESIDE, -PI, PI)])
 	angles.sort()
+	var home: Dictionary = {} if Drone.piloting(sim) else Heights.house(sim, at)  # shortcut: 내가 있는 건물의 계단실만 끝까지 밝힌다, 밖에서 들여다보는 계단실이 어색하면 둘레의 건물도 더한다
+	var wells: Array = sim.stairs.filter(func(w): return Rect2(home.get("rect", Rect2i())).encloses(w.rect)).map(func(w): return Rect2(w.rect.position + at - sim.flat(at), w.rect.size))
 	var pts := PackedVector2Array()
 	for a in angles:
 		var d := Vector2.from_angle(a)
@@ -202,7 +204,12 @@ static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 			var t := 0.0 if at.distance_to(s.pos) < s.r else Grid.ray_circle(at, d, s.pos, s.r)
 			if t >= 0.0:
 				reach = minf(reach, maxf(t, float(sim.rules.vision.smoke_near)))
-		pts.append(at + d * Grid.ray(walls, size, at, d, reach))
+		var go := Grid.ray(walls, size, at, d, reach)
+		for w in wells:  # 계단실 안은 난간과 층계참 너머까지 트여 있다
+			var t := Heights.through(w, at, d)
+			if t.x <= t.y and go > t.x + 0.05 and go < t.y:
+				go = minf(reach, t.y - Grid.HALF)
+		pts.append(at + d * go)
 	return pts
 
 

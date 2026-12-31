@@ -301,7 +301,7 @@ static func _hatch(walls: PackedByteArray, size: Vector2i, b: Dictionary) -> voi
 	var r: Rect2i = b.rect
 	b.stairs = [r.position]
 	_shell(walls, size, r)
-	_stairwell(walls, size, r.position, 1, 2)
+	_stairwell(walls, size, r.position, 1, 2, false)
 	_line(walls, size, Vector2i(r.position.x + 1, r.end.y), Vector2i.RIGHT, 2, Grid.OPEN)
 	_windows(walls, size, b, Vector2i.ZERO)
 
@@ -343,7 +343,7 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 		stairs.append(p)
 		taken.append(Rect2i(p, WELL))
 		_shell(walls, size, Rect2i(p + o, WELL))
-		_stairwell(walls, size, p + o, 0, 2)
+		_stairwell(walls, size, p + o, 0, 2, false)
 
 	var rooms := []
 	for h in halls:
@@ -454,19 +454,23 @@ static func _line(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vect
 		Grid.put_side(walls, size, c + dir * k, Vector2i.UP if dir.x > 0 else Vector2i.LEFT, kind)
 
 
-## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고)
-static func _stairwell(walls: PackedByteArray, size: Vector2i, p: Vector2i, story: int, floors: int) -> void:
+## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고). open: 오르는 계단과 내려가는 계단 사이가 난간이라 위아래층이 보인다 (Heights.ray). 지하 입구는 벽으로 막는다
+static func _stairwell(walls: PackedByteArray, size: Vector2i, p: Vector2i, story: int, floors: int, open := true) -> void:
 	_line(walls, size, p, Vector2i.DOWN, WELL.y)
 	_line(walls, size, p + Vector2i(WELL.x, 0), Vector2i.DOWN, WELL.y)
 	_line(walls, size, p + Vector2i(0, WELL.y), Vector2i.RIGHT, WELL.x, Grid.OPEN)
 	_line(walls, size, p + Vector2i(WELL.x / 2, 0), Vector2i.DOWN, LANDING, Grid.STEP)
-	_line(walls, size, p + Vector2i(WELL.x / 2, LANDING), Vector2i.DOWN, WELL.y - LANDING)
+	_line(walls, size, p + Vector2i(WELL.x / 2, LANDING), Vector2i.DOWN, WELL.y - LANDING, Grid.COVER if open else Grid.WALL)
 	if story == 0:  # 1층의 동쪽 줄은 2층으로 오르는 계단의 아래: 막혀 있다
 		for y in range(LANDING, WELL.y):
 			for x in range(WELL.x / 2, WELL.x):
 				Grid.put(walls, size, p + Vector2i(x, y), Grid.WALL)
-	if story == floors - 1:  # 맨 위층의 서쪽 줄은 오를 곳이 없다: 층계참 위는 난간
-		_line(walls, size, p + Vector2i(0, LANDING), Vector2i.RIGHT, WELL.x / 2, Grid.COVER)
+	if story == floors - 1:  # 맨 위층의 서쪽 줄은 오를 곳이 없다: 아래층 계단이 내려다보이게 뚫려 있고, 지하 입구에는 바닥을 깔고 층계참 위에 난간을 친다
+		if open:
+			for i in (WELL.y - LANDING) * WELL.x / 2:
+				Grid.put(walls, size, p + Vector2i(i % (WELL.x / 2), LANDING + i / (WELL.x / 2)), Grid.COVER)
+		else:
+			_line(walls, size, p + Vector2i(0, LANDING), Vector2i.RIGHT, WELL.x / 2, Grid.COVER)
 
 
 ## 상자를 놓을 만한 칸: 방 안의 벽에 붙은 자리 (복도와 계단실은 비워 둔다)
