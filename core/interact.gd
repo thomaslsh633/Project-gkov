@@ -65,7 +65,12 @@ static func fill(sim, i: int) -> void:
 static func _near_door(sim) -> int:
 	var best := -1
 	var best_d := float(sim.rules.interact_range)
-	for i in sim.doors.size():
+	var reach := Vector2i.ONE * ceili(best_d * 2.0)
+	var from: Vector2i = Vector2i(sim.player.pos * 2.0) - reach
+	for k in (reach.x * 2 + 1) ** 2:
+		var i: int = sim.door_on.get(from + Vector2i(k % (reach.x * 2 + 1), k / (reach.x * 2 + 1)), -1)
+		if i < 0:
+			continue
 		var d: Dictionary = sim.doors[i]
 		var gap: float = d.pos.distance_to(sim.player.pos)
 		if gap > best_d or (d.open and in_doorway(sim, d.pos, d.dir)):
@@ -160,10 +165,8 @@ static func door_pos(sim, d: Dictionary) -> Vector2:
 
 ## 칸 c의 way 쪽 경계에 선 문 (엘리베이터 문은 빼고. 없으면 빈 사전)
 static func door_at(sim, c: Vector2i, way: Vector2i) -> Dictionary:
-	for d in sim.doors:
-		if d.pos.is_equal_approx(sim.center(c) + Vector2(way) * 0.5):
-			return d
-	return {}
+	var i: int = sim.door_on.get(c * 2 + Vector2i.ONE + way, -1)
+	return {} if i < 0 else sim.doors[i]
 
 
 ## 찾으러 갈 자리: at이 문 닫힌 엘리베이터 안이면 그 층의 문 앞 (안쪽은 갈 수 없어 건물을 빙 돌아 외벽 뒤로 간다)

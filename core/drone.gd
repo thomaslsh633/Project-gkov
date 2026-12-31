@@ -383,7 +383,7 @@ static func open_sky(sim) -> void:
 		return
 	var size := Vector2i(sim.layout.size.x, sim.rows)
 	var houses: Array = sim.layout.get("buildings", [])
-	var top: int = houses.reduce(func(n, b): return maxi(n, b.floors), 1)
+	var top: int = houses.reduce(func(n, b): return maxi(n, MapGen.tall(b)), 1)
 	for f in top + 1:
 		var walls: PackedByteArray = sim.layout.walls.slice(0, size.x * size.y)
 		if f == 0:
@@ -396,7 +396,7 @@ static func open_sky(sim) -> void:
 		if f > 0:
 			walls.fill(Grid.OPEN)
 			low = walls.duplicate()
-			for b in houses.filter(func(h): return h.floors > f):
+			for b in houses.filter(func(h): return MapGen.tall(h) > f):
 				for y in range(b.rect.position.y, b.rect.end.y + 1):
 					for x in range(b.rect.position.x, b.rect.end.x + 1):
 						var v: int = sim.layout.walls[(y + f * sim.rows) * size.x + x]

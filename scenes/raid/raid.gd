@@ -344,7 +344,7 @@ func _process(dt: float) -> void:
 		if sim.stations[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["station%d" % i] = _hole(sim.stations[i].pos, HOLE_CRATE)
 	var tops := _aimed_floor() + sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > 0).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
-	_blocks.update(dt, here, story, eye.far if _flying else minf(eye.far, RaidBlocks.NEAR), show, _ride, tops)
+	_blocks.update(dt, here, story, eye.far if _flying else minf(eye.far, RaidBlocks.NEAR), show, _ride, tops, _cam.position, _focus + Vector3(_lead.x, 0, _lead.y))
 	_update_fog(dt, story, eye)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE

@@ -247,7 +247,7 @@ static func _legs(sim, from: Vector2, alt: float, dir: Vector2, rise: float, far
 			break
 		t = edge
 		var slab := maxi(k, k + signi(int(signf(rise))))  # 넘는 것은 이 층의 바닥판 (또는 그 아래 건물의 지붕)
-		if sim.layout.get("buildings", []).any(func(b): return MapGen.covered(b) >= slab and Rect2(b.rect).has_point(from + dir * t)):
+		if sim.layout.get("buildings", []).any(func(b): return MapGen.slab(b, slab) and Rect2(b.rect).has_point(from + dir * t)):
 			break
 		k += int(signf(rise))
 	return out

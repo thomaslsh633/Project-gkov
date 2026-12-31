@@ -36,7 +36,7 @@ static func eye(sim) -> Dictionary:
 static func below_sill(sim, e: Dictionary, pts: PackedVector2Array) -> Array:
 	if not e.has("house"):
 		return []
-	var others: Array = sim.layout.buildings.filter(func(b): return b.floors > e.level and Rect2(b.rect) != e.house).map(func(b): return Rect2(b.rect))
+	var others: Array = sim.layout.buildings.filter(func(b): return MapGen.tall(b) > e.level and Rect2(b.rect) != e.house).map(func(b): return Rect2(b.rect))
 	var from := pts.duplicate()
 	var to := pts.duplicate()
 	for i in pts.size():
@@ -62,7 +62,7 @@ static func shadows(sim, e: Dictionary) -> Array:
 		return []
 	var drop: float = e.level * Grid.STORY
 	var houses: Array = sim.layout.buildings.filter(func(b): return Rect2(b.rect) != e.house)
-	var tall: Array = houses.filter(func(b): return b.floors > e.level).map(func(b): return _corners_of(Rect2(b.rect)))
+	var tall: Array = houses.filter(func(b): return MapGen.tall(b) > e.level).map(func(b): return _corners_of(Rect2(b.rect)))
 	var out := []
 	for it in sim.sky[0].fences.map(func(r): return [r, 1]) + houses.map(func(b): return [Rect2(b.rect), MapGen.covered(b)]):
 		var pts := _corners_of(it[0])
@@ -183,7 +183,8 @@ static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 	for i in rays:
 		angles.append(-PI + TAU * i / rays)
 	var ends := [base - half, base + half]
-	for p in e.corners:
+	var line: PackedVector2Array = e.corners
+	for p in line.slice(line.bsearch(Vector2(at.x - far, -INF)), line.bsearch(Vector2(at.x + far, INF))):
 		var to: Vector2 = p - at
 		var d := to.length_squared()
 		if d < far * far and (d < near * near or absf(angle_difference(base, to.angle())) <= half):
@@ -214,7 +215,7 @@ static func vision_polygon(sim, rays := 72) -> PackedVector2Array:
 	return pts
 
 
-## 그림자가 시작될 수 있는 격자점: 벽이 끝나거나 꺾이거나 문과 만나는 곳. 층(격자의 rows줄)마다 한 묶음. 문이 여닫혀도 같아서 시작할 때 한 번만 찾는다
+## 그림자가 시작될 수 있는 격자점: 벽이 끝나거나 꺾이거나 문과 만나는 곳. 층(격자의 rows줄)마다 한 묶음(x 순서). 문이 여닫혀도 같아서 시작할 때 한 번만 찾는다
 static func corners(walls: PackedByteArray, size: Vector2i, rows: int) -> Array:
 	var out := []
 	for f in size.y / rows:
@@ -230,6 +231,8 @@ static func corners(walls: PackedByteArray, size: Vector2i, rows: int) -> Array:
 		var straight: bool = (up == down and left + right == 0 and up != Grid.DOOR) or (left == right and up + down == 0 and left != Grid.DOOR)
 		if not straight:
 			out[c.y / rows].append(Vector2(c))
+	for line in out:
+		line.sort()  # x 순서: 둘레의 것만 바로 찾는다
 	return out
 
 

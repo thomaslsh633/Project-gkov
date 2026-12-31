@@ -68,6 +68,7 @@ var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 �
 var opened := -1         # 전리품 창에 열린 상자 번호
 var trade := false       # 동료의 인벤토리를 열어 두었는지
 var posts: Array = []    # 적이 순찰하며 들르는 자리: 상자, 문과 창의 앞
+var door_on := {}        # 문의 한가운데 × 2 (정수) -> doors의 번호: 문이 많아도 둘레의 것만 바로 찾는다
 var gates := {}          # 문 앞뒤 칸 -> 그 문의 한가운데. 적끼리 길을 양보한다
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
@@ -155,6 +156,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		if d.key == "":  # 적은 닫힌 문도 열고 다닌다
 			astar.connect_points(point_id(d.cell), point_id(d.cell + d.dir))
 			posts.append(center(d.cell))
+		door_on[Vector2i(doors[-1].pos * 2.0)] = doors.size() - 1
 		gates[d.cell] = doors[-1].pos
 		gates[d.cell + d.dir] = doors[-1].pos
 	posts.append_array(crates.map(func(c): return c.pos))
@@ -171,6 +173,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			for dir in MapGen.SIDES:
 				var row := MapGen.face(b.rect, dir)
 				posts.append_array(range(1, row.size(), MapGen.BAY).map(func(k): return center(row[k] + Vector2i(0, MapGen.covered(b) * rows))))
+	posts = posts.filter(func(p): return astar.has_point(point_id(Grid.cell_of(p))))
 	if loadout.equipment.get(Drone.SLOT) != null or top_story > 0:
 		Drone.open_sky(self)  # 드론을 띄우거나 층 사이로 쏘는 순간 끊기지 않게 로딩 중에
 	if loadout.get("ally", "") != "":
@@ -390,11 +393,31 @@ func _build_paths() -> void:
 			astar.connect_points(point_id(c), point_id(down))
 		for dir in [Vector2i.RIGHT, Vector2i.LEFT]:
 			var side := Grid.walk(w, size, rows, c, dir)
-			if side != c and dir.x > 0:
+			if side != c and dir.x > 0 and Grid.walk(w, size, rows, side, Vector2i.LEFT) == c:  # 지하 계단참에서 위층 바닥으로는 되돌아올 수 없다: 실제로 걷지 못하는 자리
 				astar.connect_points(point_id(c), point_id(side))
 			var corner: Vector2i = c + dir + Vector2i.DOWN
 			if side == c + dir and down != c and Grid.walk(w, size, rows, side, Vector2i.DOWN) == corner and Grid.walk(w, size, rows, down, dir) == corner:
 				astar.connect_points(point_id(c), point_id(corner))
+	# 계단실의 맨 위아래층에는 아무도 못 서는 자리가 있다. 남겨 두면 거기로 가는 길을 찾느라 온 지도를 뒤진다
+	for b in layout.get("buildings", []):
+		for well in b.stairs.map(func(p): return [p, 0, b.floors]) + b.get("cellars", []).map(func(s): return [s.at, -s.deep, 1]):
+			var shut := {}
+			for f in range(well[1], well[2]):
+				for k in MapGen.WELL.x * MapGen.WELL.y:
+					var id := point_id(well[0] + Vector2i(k % MapGen.WELL.x, k / MapGen.WELL.x) + MapGen.origin(size, rows, f))
+					if astar.has_point(id):
+						shut[id] = true
+			var todo: Array = shut.keys().filter(func(id): return Array(astar.get_point_connections(id)).any(func(n): return not shut.has(n)))
+			while not todo.is_empty():
+				var id: int = todo.pop_back()
+				if shut.erase(id):
+					todo.append_array(Array(astar.get_point_connections(id)).filter(func(n): return shut.has(n)))
+			for id in shut:
+				astar.remove_point(id)
+		for k in b.rect.get_area() * maxi(0, MapGen.covered(b) - b.floors):  # 높은 창고의 위쪽은 바닥이 없다
+			var id := point_id(b.rect.position + Vector2i(k % b.rect.size.x, k / b.rect.size.x % b.rect.size.y + (b.floors + k / b.rect.get_area()) * rows))
+			if astar.has_point(id):
+				astar.remove_point(id)
 
 
 # ---------- 화면에 보일 값 ----------

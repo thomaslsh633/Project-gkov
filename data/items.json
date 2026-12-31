@@ -171,7 +171,7 @@
 
   { "id": "drone_scout", "name": "정찰 드론", "short": "드론", "category": "drone", "rarity": 4, "weight": 1.5, "price": 3400, "max_stack": 1,
     "desc": "담 너머를 먼저 살피는 네 날개 드론. 장착한 뒤 배터리 셀로 충전하고 드론 수리 키트로 고친다.",
-    "drone": { "speed": 8.4, "climb_speed": 3.0, "climb_drain": 1.5, "alt_max": 12.0, "signal": 50.0, "battery_sec": 90, "vision": 18.0,
+    "drone": { "speed": 8.4, "climb_speed": 3.0, "climb_drain": 1.5, "alt_max": 21.0, "signal": 50.0, "battery_sec": 90, "vision": 18.0,
       "hp": 100, "noise": 14.0, "spot_mult": 0.6, "spread_mult": 2.5 } },
 
   { "id": "kit_weapon", "name": "총기 수리 키트", "short": "총수리", "category": "tool", "rarity": 2, "weight": 0.8, "price": 320, "max_stack": 2,

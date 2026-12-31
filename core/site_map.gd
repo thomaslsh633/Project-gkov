@@ -14,8 +14,7 @@ const TREE_SEED := 4
 const TREE_AREA := 60.0   # 숲과 잔디밭의 이 넓이(㎡)마다 나무를 한 번 심어 본다
 const TREE_GAP := 4.0     # 나무끼리, 나무와 길·건물 사이 (m)
 const KEEP_CLEAR := 8.0   # 출발·탈출 자리 둘레는 비워 둔다 (m)
-const HIGHEST := 3        # 적은 처음에 이 층까지만 선다: 땅에서 올려 쏠 수 있는 높이(rules.controls.aim_up)
-const POST := 150         # 지하 벙커의 이 넓이(㎡)마다 적이 설 자리를 건물 한 동만큼으로 친다
+const POST := 150         # 건물과 벙커의 층마다 이 넓이(㎡)에 적이 설 자리를 하나로 친다
 const AROUND := 12        # 적은 건물 안이나 이 거리(m) 안의 둘레에 선다
 
 
@@ -25,11 +24,12 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	for b in site.buildings:
 		for p in b.parts:
 			var at := _cell(b.at) + _cell(p.area)
-			buildings.append({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
-				"doors": p.doors, "blind": b.get("blind", false), "plan": p.plan, "goods": _goods(at, p.plan)})
+			var more := {"high": int(p.high)} if p.has("high") else {}
+			buildings.append(more.merged({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
+				"doors": p.doors, "blind": b.get("blind", false), "plan": p.plan, "goods": _goods(at, p.plan)}))
 	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물
 	var under := _bury(site.under, buildings) if site.has("under") else {}
-	var stories: int = houses.reduce(func(n, b): return maxi(n, b.floors), 1)
+	var stories: int = houses.reduce(func(n, b): return maxi(n, MapGen.tall(b)), 1)
 	var size := Vector2i(ground.x, ground.y * (stories + under.get("depth", 0)))
 	var walls := PackedByteArray()
 	walls.resize(size.x * size.y)
@@ -89,24 +89,19 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 
 	var enemies := []
 	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1])) * enemy_mult
-	var lairs: Array = under.get("halls", []).map(func(h): return Rect2i(h.position + MapGen.origin(size, ground.y, -1), h.size))  # 지하의 적이 설 구역
-	for b in under.get("bunkers", []):
-		for f in range(b.low, 0):
-			for k in ceili(b.rect.get_area() / float(POST)):
-				lairs.append(Rect2i(b.rect.position + MapGen.origin(size, ground.y, f), b.rect.size))
+	var posts := []  # 적이 설 구역: 넓은 층일수록 여러 번
+	for b in houses + under.get("bunkers", []):
+		for f in range(b.get("low", 0), b.floors):
+			var r: Rect2i = b.rect if f != 0 else b.rect.grow(AROUND).intersection(Rect2i(Vector2i.ZERO, ground).grow(-1))
+			for k in ceili(b.rect.get_area() / float(POST)) * (1 if f > 0 else 2):  # 1층은 둘레의 야외까지, 지하는 숨을 곳이 많아 두 배로
+				posts.append(Rect2i(r.position + MapGen.origin(size, ground.y, f), r.size))
 	var spot := func(_i: int) -> Vector2i:
-		var pick := rng.randi_range(0, houses.size() + lairs.size() - 1)
-		if pick >= houses.size():
-			var h: Rect2i = lairs[pick - houses.size()]
-			return h.position + Vector2i(rng.randi_range(0, h.size.x - 1), rng.randi_range(0, h.size.y - 1))
-		var b: Dictionary = houses[pick]
-		var story := rng.randi_range(0, mini(b.floors, HIGHEST) - 1)
-		var r: Rect2i = b.rect if story > 0 else b.rect.grow(AROUND).intersection(Rect2i(Vector2i.ZERO, ground).grow(-1))
-		return r.position + Vector2i(rng.randi_range(0, r.size.x - 1), rng.randi_range(0, r.size.y - 1) + ground.y * story)
+		var r: Rect2i = posts[rng.randi_range(0, posts.size() - 1)]
+		return r.position + Vector2i(rng.randi_range(0, r.size.x - 1), rng.randi_range(0, r.size.y - 1))
 	var bad := func(c: Vector2i) -> bool:
 		var flat := Vector2i(c.x, c.y % ground.y)
 		return flat.distance_to(spawn) < float(map.spawn_safe_radius) or buildings.any(func(b): return MapGen.in_well(b, flat)) \
-				or c.y >= ground.y * stories and under.stairs.any(func(s): return Rect2i(s.at, MapGen.WELL).grow(6).has_point(flat))
+				or c.y >= ground.y * stories and under.stairs.any(func(s): return Rect2i(s.at, MapGen.WELL).grow(3).has_point(flat))
 	MapGen.post(map, walls, size, maxi(1, roundi(ground.x * ground.y * density / 1000.0)), 0, spot, bad, enemies, rng)
 
 	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": exits.slice(2), "crates": crates, "enemies": enemies, "npcs": [], "doors": doors, "buildings": buildings, "under": under,  # 가장 가까운 길 끝으로는 못 나간다
@@ -177,12 +172,12 @@ static func _raise(walls: PackedByteArray, size: Vector2i, rows: int, buildings:
 			_windows(walls, size, rows, b, buildings)
 
 
-## 벽 r에 낸 구멍: 면마다 count개를 고르게. 폭 1은 여닫는 문, 그보다 넓으면 트인 자리
+## 벽 r에 낸 구멍: 면마다 count개를 고르게, at이 있으면 그 칸부터 하나. 폭 1은 여닫는 문, 그보다 넓으면 트인 자리
 static func _gaps(walls: PackedByteArray, size: Vector2i, r: Rect2i, holes: Array, doors: Array, rng: RandomNumberGenerator) -> void:
 	for d in holes:
 		var row := MapGen.face(r, SIDE[d.side])
 		for i in int(d.count):
-			var from := roundi(row.size() * (2 * i + 1) / (2.0 * d.count) - d.width / 2.0)
+			var from: int = d.get("at", roundi(row.size() * (2 * i + 1) / (2.0 * d.count) - d.width / 2.0))
 			if d.width == 1:
 				MapGen.door(walls, size, doors, row[from], SIDE[d.side], rng)
 				continue
@@ -197,7 +192,7 @@ static func _windows(walls: PackedByteArray, size: Vector2i, rows: int, b: Dicti
 		for k in range(0, row.size(), MapGen.BAY):
 			var bay := row.slice(k, k + MapGen.BAY)
 			var next: Array = buildings.filter(func(o): return bay.any(func(c): return o.rect.has_point(c + dir)))
-			for f in MapGen.covered(b):
+			for f in mini(b.floors, MapGen.covered(b)):  # 높은 창고의 위쪽 벽에는 없다
 				var o := Vector2i(0, rows * f)
 				if bay.all(func(c): return Grid.side(walls, size, c + o, dir) == Grid.WALL and not MapGen.in_well(b, c)) \
 						and Grid.side(walls, size, bay[1] + o, bay[2] - bay[1]) == Grid.OPEN and not next.any(func(n): return MapGen.covered(n) > f):
@@ -269,7 +264,8 @@ static func _stock(walls: PackedByteArray, size: Vector2i, rows: int, buildings:
 						if Grid.at(walls, size, c) == Grid.OPEN and not doorway.has(c) and not MapGen.in_well(b, c - at + b.rect.position) and not (i < 0 and rooms.any(func(r): return r.has_point(c))) \
 								and MapGen.SIDES.any(func(d): return Grid.side(walls, size, c, d) == Grid.WALL or Grid.at(walls, size, c + d) == Grid.WALL):
 							cells.append(c)
-					out.append([zone.loot, cells])
+					if cells:  # 가구로 꽉 찬 방에는 놓을 자리가 없다
+						out.append([zone.loot, cells])
 	return out
 
 

@@ -124,9 +124,9 @@ static func _room(sim, under: int, p: Vector2, alt: float) -> Dictionary:
 	var floors: int = 0 if b.is_empty() else MapGen.covered(b)
 	var deck := MapGen.has_deck(b) and alt >= floors * Grid.STORY
 	var inside := under < 0 or deck or (floors > 0 and alt < Heights.base(floors))
-	var story := floors if deck else int(alt / Grid.STORY) if inside and under == 0 else 0
+	var story := floors if deck else mini(int(alt / Grid.STORY), b.floors - 1) if inside and under == 0 else 0
 	var base := story * Grid.STORY if inside else Heights.base(floors) if floors > 0 else 0.0
-	var top := base + Grid.STORY if under < 0 or story + 1 < floors else Heights.base(floors)
+	var top := base + Grid.STORY if under < 0 or story + 1 < mini(floors, b.get("floors", 0)) else Heights.base(floors)
 	var roof := floors > 0 and not inside
 	var cover := not roof and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(_map(sim, under, p, story))) == Grid.COVER
 	return {"story": story, "lift": floors * Grid.STORY + Drone.ROOF + MapGen.pitch(b, p) - base if roof else 0.0, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside and not deck else INF, "inside": inside, "roof": roof}

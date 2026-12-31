@@ -265,7 +265,7 @@ static func _tallest(db: Dictionary, m: Dictionary) -> float:
 	var out := Drone.over_roof(int(m.get("large", {}).get("floors", 1)))
 	for b in db.sites.get(m.site, {}).get("buildings", []) if m.has("site") else []:
 		for p in b.parts:
-			out = maxf(out, Drone.over_roof(int(p.floors)) + MapGen.ridge(Rect2i(0, 0, int(p.area[2]), int(p.area[3])), p.get("roof", "")))
+			out = maxf(out, Drone.over_roof(int(p.get("high", p.floors))) + MapGen.ridge(Rect2i(0, 0, int(p.area[2]), int(p.area[3])), p.get("roof", "")))
 	return out
 
 
@@ -353,6 +353,8 @@ static func _validate_plan(e: PackedStringArray, who: String, p: Dictionary, siz
 	var roof: String = p.get("roof", "")
 	if not roof in ["", "deck", "gable", "pyramid"]:
 		e.append("%s의 roof는 deck, gable, pyramid 중 하나" % who)
+	if p.has("high") and (int(p.high) < int(p.floors) or roof == "deck"):
+		e.append("%s의 high(벽의 높이)는 floors 이상이고 옥상이 없을 때만" % who)
 	if (int(p.floors) > 1 or roof == "deck") and wells.is_empty():
 		e.append("%s은 위층이나 옥상이 있는데 stairs가 없음" % who)
 	var stories := []
@@ -385,6 +387,8 @@ static func _validate_doors(e: PackedStringArray, who: String, doors: Array, siz
 			e.append("%s의 doors.side는 N, S, W, E 중 하나" % who)
 		elif int(d.count) * int(d.width) > (size.x if d.side in ["N", "S"] else size.y):
 			e.append("%s의 %s쪽 출입구가 벽보다 넓음" % [who, d.side])
+		elif d.has("at") and (int(d.count) != 1 or int(d.at) + int(d.width) > (size.x if d.side in ["N", "S"] else size.y)):
+			e.append("%s의 %s쪽 출입구의 at은 count가 1이고 벽 안일 때만" % [who, d.side])
 
 
 static func _validate_base(e: PackedStringArray, db: Dictionary) -> void:

@@ -589,7 +589,7 @@ static func _shout(sim, e: Dictionary, kind: String) -> void:
 static func path_to(sim, e: Dictionary, goal: Vector2) -> bool:
 	e.repath_t = REPATH_SEC
 	e.path = []
-	if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)):
+	if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)) or not sim.astar.has_point(sim.point_id(Grid.cell_of(goal))):
 		return false
 	e.path = route(sim, e.pos, goal)
 	return true

@@ -175,9 +175,19 @@ static func in_well(b: Dictionary, c: Vector2i) -> bool:
 			or b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c)) or b.get("cellars", []).any(func(s): return Rect2i(s.at, WELL).has_point(c))
 
 
-## 지붕이 덮는 층수. 옥상(roof = "deck")이 있는 건물의 맨 위층은 지붕 위의 트인 층이다
+## 지붕까지의 높이 (층 단위). 옥상(roof = "deck")이 있는 건물의 맨 위층은 지붕 위의 트인 층이고, 창고는 한 층의 벽이 여러 층 높이(high)다
 static func covered(b: Dictionary) -> int:
-	return b.floors - int(has_deck(b))
+	return b.get("high", b.floors - int(has_deck(b)))
+
+
+## 옥상까지 친 높이 (층 단위)
+static func tall(b: Dictionary) -> int:
+	return maxi(b.floors, covered(b))
+
+
+## 건물 b에서 높이 k층에 바닥판이나 지붕이 있는지. 높은 창고의 가운데 높이에는 없다
+static func slab(b: Dictionary, k: int) -> bool:
+	return k < b.floors or k == covered(b)
 
 
 static func has_deck(b: Dictionary) -> bool:

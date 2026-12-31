@@ -162,6 +162,7 @@ func _initialize() -> void:
 		_test_site_data_061()
 		_test_bunkers_062()
 		_test_fences_062()
+		_test_halls_063()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -2751,22 +2752,24 @@ func _test_site_data_061() -> void:
 		[func(d): d.maps.depot.erase("site"), "maps/depot: site가 없으면"],
 		[func(d): d.maps.factory.erase("large"), "maps/factory: site가 없으면 [\"large\"]가 있어야 함"],
 		[func(d): d.sites.depot.buildings[6].parts[0].area = [0.0, 0.0, 18.0, 44.0], "'차량 정비고'의 가로와 세로는 4의 배수"],
-		[func(d): d.sites.depot.buildings[7].at = [262.0, 150.0], "'생활관'이 지도를 벗어나거나"],
-		[func(d): d.sites.depot.buildings[8].at = [147.0, 114.0], "'생활관'이 지도를 벗어나거나 다른 건물과 겹침"],
-		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].side = "동", "'생활관'의 doors.side는"],
-		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].count = 11.0, "'생활관'의 E쪽 출입구가 벽보다 넓음"],
-		[func(d): d.sites.depot.buildings[7].parts[0].erase("stairs"), "'생활관'은 위층이나 옥상이 있는데 stairs가 없음"],
-		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[0].area = [3.0, 0.0, 5.0, 5.0], "'생활관'의 방 '화장실'이 건물을 벗어나거나 다른 방·계단과 겹침"],
-		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[1].loot = "gold", "'생활관': loot 'gold' 없음"],
-		[func(d): d.sites.depot.buildings[7].parts[0].plan[1].floors = [2.0], "'생활관'의 plan은 1~3층을 한 번씩"],
-		[func(d): d.sites.depot.buildings[7].parts[0].roof = "dome", "'생활관'의 roof는 deck, gable, pyramid 중 하나"],
+		[func(d): d.sites.depot.buildings[7].at = [262.0, 150.0], "'교육대 생활관'이 지도를 벗어나거나"],
+		[func(d): d.sites.depot.buildings[8].at = [147.0, 114.0], "'취사대 생활관'이 지도를 벗어나거나 다른 건물과 겹침"],
+		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].side = "동", "'교육관'의 doors.side는"],
+		[func(d): d.sites.depot.buildings[0].parts[0].doors[0].count = 11.0, "'식량 창고'의 N쪽 출입구가 벽보다 넓음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].at = 19.0, "'교육관'의 N쪽 출입구의 at은 count가 1이고 벽 안일 때만"],
+		[func(d): d.sites.depot.buildings[2].parts[0].high = 6.0, "'보급 사무실'의 high(벽의 높이)는 floors 이상이고 옥상이 없을 때만"],
+		[func(d): d.sites.depot.buildings[7].parts[0].erase("stairs"), "'교육관'은 위층이나 옥상이 있는데 stairs가 없음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].area = [0.0, 0.0, 5.0, 5.0], "'교육관'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.buildings[7].parts[0].plan[0].rooms[-1].name],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[1].loot = "gold", "'교육관': loot 'gold' 없음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[1].floors = [1.0], "'교육관'의 plan은 1~5층을 한 번씩"],
+		[func(d): d.sites.depot.buildings[7].parts[0].roof = "dome", "'교육관'의 roof는 deck, gable, pyramid 중 하나"],
 		[func(d): d.sites.depot.under.hatches[0] = [22.0, 24.0], "아래(y = 29)에서 시작하는 복도가 없음"],
-		[func(d): d.sites.depot.under.rooms[0].area = [46.0, 89.0, 8.0, 8.0], "'탄약 이송실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
+		[func(d): d.sites.depot.under.rooms.append({"name": "저장실", "area": [70.0, 50.0, 8.0, 8.0], "doors": [], "loot": "crate_common"}), "'저장실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
 		[func(d): d.sites.depot.under.bunkers[0].area[0] = 70.0, "'지하 비축 창고' 계단 (70, 44) 위에 건물 1층의 빈자리(4×5칸)가 없음"],
 		[func(d): d.sites.depot.under.bunkers[0].area[1] = 160.0, "'지하 비축 창고'이 지도를 벗어나거나"],
 		[func(d): d.sites.depot.under.bunkers[0].stairs = [], "'지하 비축 창고'에 stairs가 없음"],
 		[func(d): d.sites.depot.under.bunkers[0].depth = 2.0, "'지하 비축 창고'의 plan은"],
-		[func(d): d.sites.depot.under.bunkers[2].plan[1].rooms[2].area = [0.0, 0.0, 6.0, 8.0], "'지휘 벙커'의 방 '문서고'이 건물을 벗어나거나 다른 방·계단과 겹침"],
+		[func(d): d.sites.depot.under.bunkers[2].plan[1].rooms[2].area = [0.0, 0.0, 6.0, 8.0], "'지하 정비창'의 방 '%s'이 건물을 벗어나거나 다른 방·계단과 겹침" % db.sites.depot.under.bunkers[2].plan[1].rooms[2].name],
 		[func(d): d.sites.depot.fences[0] = [[4.0, 4.0]], "sites/depot: 담은 지도 안의 점 2개 이상"],
 		[func(d): d.sites.depot.fences[0][0] = [300.0, 4.0], "sites/depot: 담은 지도 안의 점 2개 이상"],
 		[func(d): d.sites.depot.exits = [[4.0, 101.0]], "sites/depot: exits는 지도 안에 4곳 이상"],
@@ -2828,6 +2831,97 @@ func _test_bunkers_062() -> void:
 	check(sim.hud().extract_vec.is_equal_approx(Vector2(41, 24) - Vector2(40.5, 25.5)), "지하 1층에서는 가까운 지하도 입구 %s" % sim.hud().extract_vec)
 	sim.player.pos = Vector2(34.5, 22.5) + Vector2(MapGen.origin(L.size, L.rows, -2))
 	check(sim.hud().extract_vec.is_equal_approx(p + Vector2(1, 5) - Vector2(34.5, 22.5)), "지하 2층에서는 벙커의 계단 %s" % sim.hud().extract_vec)
+
+
+## 0.63: 한 층이지만 벽이 두 층 높이인 창고, 카메라를 가리는 높은 건물, 많은 문
+func _test_halls_063() -> void:
+	var site: Dictionary = db.sites.depot.duplicate(true)
+	var tower := {"area": [0.0, 0.0, 12.0, 12.0], "floors": 5.0, "roof": "deck", "stairs": [[0.0, 0.0]], "doors": [{"side": "S", "count": 1.0, "width": 2.0, "at": 7.0}], "plan": [{"floors": [1.0, 2.0, 3.0, 4.0, 5.0]}]}
+	site.merge({"size": [64.0, 64.0], "exits": [[4.0, 4.0], [60.0, 4.0], [4.0, 60.0], [60.0, 60.0]], "roads": [], "rails": [], "paths": [], "fences": [], "lawns": [], "groves": [], "yards": [], "helipads": [], "tanks": [], "chimneys": [], "towers": [], "stands": [],
+		"buildings": [{"name": "높은 창고", "at": [8.0, 24.0], "parts": [{"area": [0.0, 0.0, 16.0, 12.0], "floors": 1.0, "high": 2.0, "roof": "gable", "doors": [{"side": "E", "count": 1.0, "width": 4.0}], "plan": [{"floors": [1.0]}]}]},
+			{"name": "5층 건물", "at": [40.0, 24.0], "parts": [tower]}]}, true)
+	site.erase("under")
+	var L := SiteMap.build(site, db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0], "crate_count": [0, 0]}, true), RandomNumberGenerator.new())
+	var sim = RaidSim.new(db, "depot", _raid_loadout(), 1, L)
+	sim.enemies = []
+	var hall: Dictionary = L.buildings[0]
+	check(hall.floors == 1 and hall.stairs.is_empty() and MapGen.covered(hall) == 2 and MapGen.tall(hall) == 2, "높은 창고는 한 층, 벽은 두 층")
+	check(MapGen.SIDES.all(func(d): return MapGen.face(hall.rect, d).all(func(c): return Grid.side(L.walls, L.size, c + Vector2i(0, 64), d) != Grid.WINDOW)), "위쪽 벽에는 창이 없음")
+	var south := range(12).filter(func(k): return Grid.side(L.walls, L.size, Vector2i(40 + k, 35), Vector2i.DOWN) == Grid.OPEN)
+	check(south == [7, 8], "at은 출입구의 첫 칸 %s" % [south])
+	# 총알과 던진 것: 안에서는 가운데 높이에 바닥이 없고 지붕에서 막힌다. 밖에서는 위쪽 벽이 막는다
+	var mid := Vector2(12.5, 30.5)
+	check(is_equal_approx(1.0 + Heights.ray(sim, mid, 1.0, Vector2.RIGHT, 1.0, 8.0), 2.0 * Grid.STORY), "안에서 올려 쏘면 두 층 높이의 지붕에서 막힘")
+	check(Heights.ray(sim, Vector2(4.5, 30.5), 4.5, Vector2.RIGHT, 0.0, 10.0) < 4.0 and Heights.ray(sim, Vector2(4.5, 30.5), 6.5, Vector2.RIGHT, 0.0, 3.6) == 3.6, "밖에서는 4.5m 높이도 벽")
+	# 높은 층의 적은 내가 마주 쏠 수 있는 층에서만 창밖으로 쏜다
+	sim.player.pos = Vector2(46.5, 44.5)
+	var shoots := range(1, 5).map(func(f):
+		sim.enemies = [_idle_enemy(Vector2(46.5, 34.5 + 64 * f), Vector2.DOWN)]
+		sim.enemies[0].merge({"id": "rifleman", "state": "attack", "last_known": sim.player.pos}, true)
+		Squad.update(sim, 0.03)
+		return sim.enemies[0].window)
+	check(shoots == [true, true, false, false], "3층까지만 창밖으로 쏨 %s" % [shoots])
+	sim.enemies = []
+
+	# 화면: 창고는 안에 들어가면 지붕과 앞쪽 위 벽이 걷힌다. 닫힌 높은 건물은 나와 카메라 사이에 설 때만 위층이 걷히고 판이 덮는다
+	var blocks := RaidBlocks.new()
+	root.add_child(blocks)
+	blocks.setup(L, sim.doors, sim.lifts)
+	var shed: Dictionary = blocks._houses[0]
+	blocks.update(1.0, mid, 0, RaidBlocks.NEAR, {})
+	check(shed.layers.map(func(l): return l.visible) == [true, false, false], "창고 안: 위 벽과 지붕이 걷힘")
+	var tall: Dictionary = blocks._houses[1]
+	var look := func(at: Vector2) -> Array:  # 게임과 같은 자리의 카메라로 한참 본 뒤
+		var focus := Vector3(at.x, 0, at.y)
+		for i in 40:
+			blocks.update(0.05, at, 0, RaidBlocks.NEAR, {}, -1, [], focus + Raid.CAMERA_OFFSET.rotated(Vector3.UP, Raid.CAMERA_YAW), focus)
+		return tall.layers.map(func(l): return l.visible)
+	check(look.call(Vector2(46, 48)) == [true, true, true, true, true, true, true] and not tall.lid.visible, "건물 앞(남쪽)에서는 그대로 다 보임")
+	var cut: Array = look.call(Vector2(45, 15.5))
+	check(cut[0] and not cut[-1] and tall.lid.visible and not tall.open and is_equal_approx(tall.lid.position.y, cut.count(true) * RaidBlocks.STORY), "건물 뒤(북쪽)에서는 위층이 걷히고 판이 덮음 %s" % [cut])
+	check(look.call(Vector2(46, 50))[-1] and not tall.lid.visible, "비켜나면 다시 섬")
+	blocks.free()
+
+	# 이어 붙인 건물은 한쪽에만 들어가도 함께 열린다
+	var big = RaidSim.new(db, "depot", _raid_loadout(), 1)
+	var whole := RaidBlocks.new()
+	root.add_child(whole)
+	whole.setup(big.layout, big.doors, big.lifts)
+	var part := func(name: String) -> Dictionary: return whole._houses[big.layout.buildings.find_custom(func(b): return b.name == name)]
+	var bay: Rect2 = part.call("정비고").rect
+	whole.update(1.0, Vector2(bay.position.x + 6, bay.end.y - 4), 0, RaidBlocks.NEAR, {})
+	check(part.call("정비고").open and part.call("세차·도장동").open and whole._houses.filter(func(h): return h.open).size() == 2, "정비고 끝에 있어도 이어진 세차동까지 열림")
+	whole.free()
+
+	# 문이 천 개 넘어도 둘레의 문만 바로 찾는다
+	check(big.doors.size() > 1000 and range(0, big.doors.size(), 7).all(func(i): return is_same(Interact.door_at(big, big.doors[i].cell, big.doors[i].dir), big.doors[i]) and is_same(Interact.door_at(big, big.doors[i].cell + big.doors[i].dir, -big.doors[i].dir), big.doors[i])), "문 %d개를 양쪽에서 찾음" % big.doors.size())
+	# 갈 수 없는 칸이 길 지도에 남으면, 적이 그리로 가려고 온 지도를 뒤지다 화면이 멈칫한다
+	var got := {big.point_id(big.layout.spawn): true}
+	var todo: Array = got.keys()
+	while not todo.is_empty():
+		for n in big.astar.get_point_connections(todo.pop_back()):
+			if not got.has(n):
+				got[n] = true
+				todo.append(n)
+	var lost: Array = big.posts.filter(func(p): return not got.has(big.point_id(Grid.cell_of(p))))
+	for w in big.stairs:
+		for i in w.floors * MapGen.WELL.x * MapGen.WELL.y:
+			var c := Vector2i(w.rect.position) + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x % MapGen.WELL.y + i / (MapGen.WELL.x * MapGen.WELL.y) * big.rows)
+			if big.astar.has_point(big.point_id(c)) and not got.has(big.point_id(c)):
+				lost.append(c)
+	check(lost.is_empty() and got.size() == big.astar.get_point_count(), "순찰 자리와 계단실은 물론 길 지도의 모든 칸에 걸어서 닿음 %s (%d/%d)" % [lost.slice(0, 5), got.size(), big.astar.get_point_count()])
+	big.enemies = []
+	big.crates = []
+	var hits := range(0, big.doors.size(), 97).map(func(i):
+		big.player.pos = big.doors[i].pos + Vector2(big.doors[i].dir) * 0.7
+		return Interact.target(big).door == i)
+	check(hits.count(true) >= hits.size() * 0.9, "문 앞에 서면 그 문을 고름 (%d/%d)" % [hits.count(true), hits.size()])
+	var stories: Dictionary = {}
+	for b in db.sites.depot.buildings:
+		stories[b.name] = b.parts.map(func(p): return int(p.floors)).max()
+	check(stories["차량 정비고"] == 6 and ["보급 사무실", "교육대 생활관", "취사대 생활관", "기지 본부"].all(func(n): return stories[n] == 5) and stories["차고·부대 클럽"] == 3, "표시한 층수대로 %s" % stories)
+	check(["식량 창고", "피복 창고", "부속품 창고", "공구 창고", "통신 장비 창고"].all(func(n): return db.sites.depot.buildings.any(func(b): return b.name == n and b.parts.all(func(p): return p.floors == 1 and p.high == 2))), "보급 창고는 모두 한 층에 두 층 높이의 벽")
+	check(db.sites.depot.under.bunkers.size() == 7 and db.sites.depot.under.bunkers.all(func(b): return b.depth == 3 and b.plan.all(func(p): return p.rooms.size() >= 8)), "벙커 일곱 모두 지하 3층, 층마다 방 8개 이상")
 
 
 ## 0.62: 사선으로 그리는 담. 막는 것은 담을 따라가는 칸의 변이다
@@ -6258,10 +6352,10 @@ func _test_drone_040() -> void:
 	sim.drone.pos = body
 	_run(sim, 1.5, {"move": Vector2.UP})
 	check(absf(sim.drone.pos.y - 14.42) < 0.05, "벽 앞에서 멈춤: %.2f" % sim.drone.pos.y)
-	_run(sim, 4.0, {"climb": 1.0})
+	_run(sim, float(def.alt_max) / float(def.climb_speed) + 0.5, {"climb": 1.0})
 	check(is_equal_approx(sim.drone.alt, float(def.alt_max)), "최고 고도에서 멈춤")
 	_run(sim, 0.6, {"move": Vector2.UP})
-	_run(sim, 4.0, {"climb": -1.0})
+	_run(sim, float(def.alt_max) / float(def.climb_speed) + 0.5, {"climb": -1.0})
 	check(sim.drone.pos.y < 13.0 and is_equal_approx(sim.drone.alt, Drone.over_roof(3)), "지붕 위까지만 내려감: %.2f" % sim.drone.alt)
 
 	# 담은 1층 높이에서만 막고, 바로 위로는 내려앉지 못한다

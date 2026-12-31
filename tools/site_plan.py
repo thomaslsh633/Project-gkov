@@ -20,7 +20,7 @@ MX, MT = 80, 190
 GAP, ROAD_GAP = 6.0, 1.0  # 건물 사이, 건물과 도로 사이의 최소 간격(m)
 X, Y, Q = (lambda x: MX + x * C), (lambda y: MT + y * C), (lambda k: MX + k * 12)  # Q: 그림 아래 설명글의 가로 자리
 INK, GROUND, LAWN, ROAD, EDGE = "#111", "#f3f3ee", "#dbe7cf", "#c6c6c6", "#8c8c8c"
-FLOOR = {1: "#ffffff", 2: "#ece5d6", 3: "#d8ccb4"}
+FLOOR = {1: "#ffffff", 2: "#ece5d6", 3: "#dfd2b8", 5: "#cdb98f", 6: "#b89d6a"}
 
 
 # ---------- 모양 ----------
@@ -170,7 +170,7 @@ def holes(area, doors, floor=1):  # 벽에 난 구멍들 (처음, 끝, 폭). cor
     x, y, w, h = area
     for d in doors:
         for i in range(d["count"]) if floor in d.get("floors", [1]) else ():
-            k = math.floor((w if d["side"] in "NS" else h) * (2 * i + 1) / (2 * d["count"]) - d["width"] / 2 + .5)
+            k = d["at"] if "at" in d else math.floor((w if d["side"] in "NS" else h) * (2 * i + 1) / (2 * d["count"]) - d["width"] / 2 + .5)
             a, c = {"N": ((x + k, y), (1, 0)), "S": ((x + k, y + h), (1, 0)), "W": ((x, y + k), (0, 1)), "E": ((x + w, y + k), (0, 1))}[d["side"]]
             yield a, (a[0] + c[0] * d["width"], a[1] + c[1] * d["width"]), d["width"]
 
@@ -262,8 +262,8 @@ text(dr, (Q(156), top + 101), "건물 안에서 벙커로 내려가는 계단", 
 dr.line((Q(214), top + 101, Q(222), top + 101), fill=INK, width=9)
 text(dr, (Q(224), top + 101), "콘크리트 담", 30, anchor="lm")
 for k, f in enumerate(FLOOR):
-    dr.rectangle((Q(k * 20), top + 84, Q(k * 20 + 6), top + 118), fill=FLOOR[f], outline=INK, width=4)
-    text(dr, (Q(k * 20 + 8), top + 101), "%d층" % f, 30, anchor="lm")
+    dr.rectangle((Q(k * 12), top + 84, Q(k * 12 + 5), top + 118), fill=FLOOR[f], outline=INK, width=4)
+    text(dr, (Q(k * 12 + 6), top + 101), "%d층" % f, 30, anchor="lm")
 rows = {}
 for b in B:
     rows.setdefault(b["name"], []).append(b)
@@ -272,7 +272,7 @@ for i, (n, group) in enumerate(rows.items()):
     px, py = Q((i // per) * 175), top + 170 + (i % per) * 60
     text(dr, (px, py), "%d. %s" % (NUMBER[n], n), 34, anchor="lm", bold=1)
     size = ["%d × %d" % (max(a[0] + a[2] for a in b["areas"]) - min(a[0] for a in b["areas"]), max(a[1] + a[3] for a in b["areas"]) - min(a[1] for a in b["areas"])) for b in group]
-    roof = {"deck": ", 옥상", "gable": ", ∧자 지붕", "pyramid": ", 피라미드 지붕"}.get(max((p.get("roof", "") for p in group[0]["parts"]), key=len), "") if len(group[0]["parts"]) == 1 else ", 옥상"
+    roof = {"deck": ", 옥상", "gable": ", ∧자 지붕", "pyramid": ", 피라미드 지붕"}.get(max((p.get("roof", "") for p in group[0]["parts"]), key=len), "") + (", 벽은 %d층 높이" % group[0]["parts"][0]["high"] if "high" in group[0]["parts"][0] else "")
     text(dr, (px + 42 * 12, py), "%s m, %s층%s%s" % (size[0], "%d~%d" % (min(group[0]["floors"]), max(group[0]["floors"])) if len(set(group[0]["floors"])) > 1 else group[0]["floors"][0], roof, " × %d동" % len(group) if len(group) > 1 else ""), 30, "#444", "lm")
 x0, y0 = X(W - 34), top + 50  # 같은 축척의 게임 화면
 dr.rectangle((x0, y0, x0 + 34 * C, y0 + 19 * C), outline=INK, width=4)
@@ -358,16 +358,15 @@ def sheet(blocks, wide, name, title):  # 그림들을 왼쪽부터 줄지어 놓
 
 def stories(b, p):
     title = "%d. %s" % (NUMBER[b["name"]], b["name"] if len(b["parts"]) == 1 else p["name"])
-    floors = sorted((q["floors"] for q in p["plan"]), key=min)
+    floors = sorted((q["floors"] for q in p["plan"] if min(q["floors"]) <= p["floors"]), key=min)
     p["at"] = PLACE(b["at"], p["area"])
     return [story(p, f[0], "%s %s" % (title, "옥상" if f[0] > p["floors"] else "·".join(map(str, f)) + "층")) for f in floors]
 
 
-FIRST = 6  # 앞의 여섯 동(보급 창고들과 사무실)은 따로 한 장에
-sheet([q for b in B[:FIRST] for p in b["parts"] for q in stories(b, p)], 3700, "depot-rooms-1.png", "%s 방 도면 ① 보급 창고와 사무실 (서쪽부터)" % NAME)
-once = {b["name"]: b for b in B[FIRST:]}
-rest = [stories(b, p) for b in once.values() for p in b["parts"]]
-sheet([q for g in sorted(rest, key=lambda g: -g[0].height) for q in g], 4000, "depot-rooms-2.png", "%s 방 도면 ② 그 밖의 건물" % NAME)
+once = {b["name"]: b for b in B}
+high = [b for b in once.values() if max(b["floors"]) >= 3]  # 높은 건물은 따로 한 장에, 옥상은 비어 있어 뺀다
+sheet([q for g in sorted((stories(b, p) for b in once.values() if b not in high for p in b["parts"]), key=lambda g: -g[0].height) for q in g], 3700, "depot-rooms-1.png", "%s 방 도면 ① 창고와 낮은 건물" % NAME)
+sheet([q for g in sorted((stories(b, p) for b in high for p in b["parts"]), key=lambda g: -g[0].height) for q in g], 4400, "depot-rooms-2.png", "%s 방 도면 ② 3~6층 건물" % NAME)
 dug = U["halls"] + [r["area"] for r in U["rooms"] + U["bunkers"]]
 x0, y0 = min(h[0] for h in dug) - 4, min(h[1] for h in dug) - 4
 x1, y1 = max(h[0] + h[2] for h in dug) + 4, max(h[1] + h[3] for h in dug) + 4
@@ -386,23 +385,23 @@ for a in U["tables"]:
     box(a, fill="#cfcfcf", outline="#999", width=2)
 for x, y in U["hatches"]:
     box((x, y, 4, 5), fill="#3a6ea5", outline=INK, width=5)
-    text(d, ((x + 2 - x0) * K, (y - 1.4 - y0) * K), "입구", 28)
+    text(d, ((x + 2 - x0) * K, (y + 2.5 - y0) * K), "입구", 28, "#ffffff")
 for r in U["bunkers"]:
     box(r["area"], fill="#dfe8f2", outline=INK, width=10)
     for a, b, wide in holes(r["area"], r["doors"], -1):
         d.line(((a[0] - x0) * K, (a[1] - y0) * K, (b[0] - x0) * K, (b[1] - y0) * K), fill="#ffd9a8", width=12)
+    for x, y in r["stairs"]:
+        box((r["area"][0] + x, r["area"][1] + y, 4, 5), fill="#7fa8d1", outline=INK, width=5)
     x, y, w, h = r["area"]
-    label(d, x - x0, y - y0 + h / 3, w, 5, r["name"], 1)
-    text(d, ((x - x0 + w / 2) * K, (y - y0 + h / 3 + 6) * K), "지하 1~%d층 (도면 ④)" % r["depth"], 30)
-for x, y in WELLS:
-    box((x, y, 4, 5), fill="#7fa8d1", outline=INK, width=5)
+    label(d, x - x0, y - y0 + 6, w, 5, r["name"], 1)
+    text(d, ((x - x0 + w / 2) * K, (y - y0 + 10.7) * K), "지하 1~%d층, 방 %d개" % (r["depth"], sum(len(q["rooms"]) for q in r["plan"])), 30)
 for r in U["rooms"]:
     box(r["area"], fill=KIND[r["loot"]][0], outline=INK, width=6)
     for a, b, wide in holes(r["area"], r["doors"]):
         d.line(((a[0] - x0) * K, (a[1] - y0) * K, (b[0] - x0) * K, (b[1] - y0) * K), fill="#c8641e" if wide == 1 else "#ffd9a8", width=10)
     x, y, w, h = r["area"]
     label(d, x - x0, y - y0, w, h, r["name"])
-sheet([low], low.width + 40, "depot-rooms-3.png", "%s 방 도면 ③ 지하도 (회색은 땅 위의 건물)" % NAME)
+sheet([low], low.width + 40, "depot-rooms-3.png", "%s 방 도면 ③ 지하 벙커가 이어진 모습 (회색은 땅 위의 건물)" % NAME)
 for b in U["bunkers"]:
     b["floors"], b["at"] = 0, b["area"]
 sheet([story(b, -k, "%s 지하 %d층" % (b["name"], k)) for b in U["bunkers"] for k in range(1, b["depth"] + 1)], 3200, "depot-rooms-4.png", "%s 방 도면 ④ 지하 비축 창고와 벙커" % NAME)

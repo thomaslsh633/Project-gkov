@@ -7,6 +7,7 @@ const Cover = preload("res://core/cover.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Throwables = preload("res://core/throwables.gd")
 const Heights = preload("res://core/heights.gd")
+const Gunplay = preload("res://core/gunplay.gd")
 
 const STILL := 4.0     # 아는 자리가 이만큼(m) 안에서만 바뀌면 한곳에 있는 것으로 본다
 const BODY := 0.7      # 적끼리 이보다 가까우면 서로 밀어낸다
@@ -74,7 +75,7 @@ static func _turns(sim, dt: float) -> void:
 		holding.append(e)
 
 
-## 위층에서 아래의 나를 쏘는 적(e.window)은 한 건물에 window_shooters명까지. 나머지는 계단으로 내려온다
+## 위층에서 아래의 나를 쏘는 적(e.window)은 한 건물에 window_shooters명까지, 내가 마주 쏠 수 있는 층에서만. 나머지는 계단으로 내려온다
 static func _windows(sim) -> void:
 	var room := {}
 	for keep in [true, false]:  # 이미 맡은 적이 먼저
@@ -82,7 +83,7 @@ static func _windows(sim) -> void:
 			if e.window != keep:
 				continue
 			e.window = false
-			if e.hp <= 0.0 or e.state != "attack" or e.aerial or sim.floor_of(e.pos) <= 0 or not Heights.overlooks(sim, e.pos, e.last_known) or sim.db.enemies[e.id].behavior != "ranged":
+			if e.hp <= 0.0 or e.state != "attack" or e.aerial or sim.floor_of(e.pos) <= 0 or sim.floor_of(e.pos) > Gunplay.aim_top(sim) or not Heights.overlooks(sim, e.pos, e.last_known) or sim.db.enemies[e.id].behavior != "ranged":
 				continue
 			var b: Rect2i = Heights.house(sim, e.pos).get("rect", Rect2i())
 			room[b] = room.get(b, int(sim.rules.enemy_ai.window_shooters)) - 1
