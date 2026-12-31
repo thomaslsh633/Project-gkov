@@ -123,7 +123,8 @@ func _initialize() -> void:
 		_test_ally_rules_053()
 		_test_ally_follow_053()
 		_test_ally_fight_053()
-		_test_ally_engage_0551()
+		_test_ally_engage_056()
+		_test_ally_report_056()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
 		_test_ally_gear_055()
@@ -1736,59 +1737,153 @@ func _test_ally_follow_053() -> void:
 		check(up.floor_of(up.ally.pos) == 2, "3층까지 따라옴 (%s)" % ("함께 타고" if ride else "계단으로"))
 
 
-## 0.55.1 내가 들키지 않았어도 동료와 적은 서로 알아보고 쏜다. 나는 숨어 있고 동료만 앞에 세워 둔다
-func _test_ally_engage_0551() -> void:
-	var near := float(db.allies.scout.engage_range)
-	var stand := func(gap: float, dir: Vector2, L: Dictionary) -> RefCounted:
+## 0.56 동료는 알아본 적만 쏘고, 적은 동료를 알아본다. 내가 교전 중이면 내 눈에 보이는 적을 함께 상대한다
+func _test_ally_engage_056() -> void:
+	var stand := func(at: Vector2, dir: Vector2, L: Dictionary) -> RefCounted:  # 나는 벽 뒤, 동료만 앞에
 		var sim = _with_ally(L, Vector2(2.5, 2.5))
 		sim.ally.pos = Vector2(10.5, 12.5)
 		sim.ally.order = "hold"
 		sim.ally.post = sim.ally.pos
-		var e := _idle_enemy(Vector2(10.5 + gap, 12.5), dir)
+		var e := _idle_enemy(at, dir)
 		e.merge({"hp": 500.0, "hp_max": 500.0, "gaze": dir}, true)
 		sim.enemies = [e]
 		return sim
-	var by := func(sim, sec: float) -> Dictionary:  # 쏜 쪽 -> 발 수. 나와 동료는 안 죽는다
+	var by := func(sim, sec: float, input := {}) -> Dictionary:  # 쏜 쪽 -> 발 수. 나와 동료는 안 죽는다
 		var out := {}
 		for i in int(sec * 30):
 			sim.player.hp = 200.0
 			sim.ally.hp = sim.ally.hp_max
-			sim.tick(1.0 / 30.0, {})
+			sim.tick(1.0 / 30.0, input)
 			for ev in sim.events.filter(func(ev): return ev.type == "shot"):
 				out[ev.by] = out.get(ev.by, 0) + 1
 		return out
-	var room := _room_layout(40, 24)
+	var room := _room_layout(50, 24)
 	for y in range(1, 8):
-		_set_cell(room, 6, y, Grid.WALL)  # 나는 벽 뒤
+		_set_cell(room, 6, y, Grid.WALL)
 	for x in range(1, 7):
 		_set_cell(room, x, 7, Grid.WALL)
 
-	var sim = stand.call(near - 1.0, Vector2.RIGHT, room)
-	var shots: Dictionary = by.call(sim, 4.0)
-	check(shots.get(Gunplay.ALLY, 0) > 5 and shots.get(0, 0) > 0 and sim.enemies[0].mate and sim.enemies[0].hp < 500.0, "등 돌린 적에게 먼저 쏘고, 맞은 적은 동료에게 쏨: %s" % shots)
-	sim = stand.call(near + 2.0, Vector2.RIGHT, room)
-	check(by.call(sim, 3.0).is_empty() and sim.enemies[0].state == "patrol", "멀리서 등 돌린 적은 건드리지 않음")
-	sim = stand.call(near + 2.0, Vector2.LEFT, room)
-	sim.ally.gun = sim.ally.gun.duplicate()
-	sim.ally.gun.range = 1.0  # 동료는 못 쏜다: 적이 스스로 알아보는지만 본다
+	# 서로 알아보기 전과 뒤
+	var sim = stand.call(Vector2(15.5, 12.5), Vector2.RIGHT, room)
+	check(by.call(sim, 3.0).is_empty() and sim.enemies[0].state == "patrol", "등 돌린 적은 가까워도 먼저 쏘지 않음")
+	sim = stand.call(Vector2(24.5, 12.5), Vector2.LEFT, room)
 	sim.tick(1.0 / 30.0, {})
 	check(sim.enemies[0].glimpse and sim.enemies[0].last_known == sim.ally.pos, "적은 동료를 보면 먼저 의심")
-	shots = by.call(sim, 6.0)
-	check(sim.enemies[0].state == "attack" and shots.get(0, 0) > 0 and shots.get(Gunplay.ALLY, 0) == 0, "순찰하던 적이 동료를 알아보고 쏨: %s" % shots)
-	sim = stand.call(near + 2.0, Vector2.UP, room)
-	sim.enemies[0].state = "search"
-	sim.enemies[0].wait_t = 99.0
-	shots = by.call(sim, 2.0)
-	check(shots.get(Gunplay.ALLY, 0) > 3, "찾으러 다니는 적은 총이 닿으면 쏨: %s" % shots)
+	var shots: Dictionary = by.call(sim, 6.0)
+	check(sim.enemies[0].state == "attack" and shots.get(0, 0) > 0 and shots.get(Gunplay.ALLY, 0) > 5, "순찰하던 적이 알아보면 서로 쏨: %s" % shots)
 
 	# 풀숲에 가만히 있는 동료는 가까워야 보인다
 	var bush := room.duplicate(true)
 	_set_cell(bush, 10, 12, Grid.GRASS)
-	sim = stand.call(near + 2.0, Vector2.LEFT, bush)
+	sim = stand.call(Vector2(24.5, 12.5), Vector2.LEFT, bush)
 	sim.ally.moving = false
 	check(not EnemyAI._picks_mate(sim, sim.enemies[0], false), "풀숲의 동료는 안 보임")
 	sim.enemies[0].pos.x = 13.5
 	check(EnemyAI._picks_mate(sim, sim.enemies[0], false), "가까우면 풀숲에서도 보임")
+
+	# 벽에 가려 나에게만 보이는 적: 내가 싸우면 쏠 자리로 나와 함께 쏘고, 안 싸우면 가만히 있는다
+	for busy in [true, false]:
+		var L := _room_layout(50, 24)
+		for y in range(13, 23):
+			_set_cell(L, 13, y, Grid.WALL)
+		sim = _with_ally(L, Vector2(12.5, 11.5))
+		sim.player.facing = Vector2.RIGHT
+		sim.ally.pos = Vector2(11.5, 14.0)
+		var e := _idle_enemy(Vector2(26.5, 13.5), Vector2.RIGHT)
+		e.merge({"hp": 5000.0, "hp_max": 5000.0, "state": "search", "wait_t": 99.0, "gaze": Vector2.RIGHT, "gaze_t": 99.0}, true)  # 등을 돌리고 찾는 적
+		sim.enemies = [e]
+		check(not Ally._spots(sim, sim.ally, e), "동료에게는 가려 있음")
+		var told := false
+		shots = {}
+		for i in 30 * 5:
+			if busy:
+				sim.ally.join_t = 0.0
+			sim.enemies[0].merge({"pos": e.pos, "facing": Vector2.RIGHT}, true)
+			shots.merge(by.call(sim, 1.0 / 30.0), true)
+			told = told or sim.ally.told
+		check(told == busy and shots.has(Gunplay.ALLY) == busy, "내가 싸우는 중 %s: 앎 %s, 쏨 %s" % [busy, told, shots])
+
+	# 아직 모르는 적은 내가 겨눈 적만. 조준을 거두면 놓아준다
+	sim = _with_ally(_room_layout(50, 24), Vector2(10.5, 12.5))
+	sim.ally.pos = Vector2(9.0, 13.5)
+	sim.enemies = [_idle_enemy(Vector2(20.5, 12.5), Vector2.RIGHT), _idle_enemy(Vector2(17.5, 16.5), Vector2.RIGHT)]
+	for e in sim.enemies:
+		e.seen = true
+	sim.ally.gun = sim.ally.gun.duplicate()
+	sim.ally.reload_left = 99.0  # 누구를 고르는지만 본다
+	var pick := func(aim: Vector2, busy: bool) -> int:
+		for i in 10:
+			sim.ally.join_t = 0.0 if busy else INF
+			sim.tick(1.0 / 30.0, {"aim": aim} if aim != Vector2.ZERO else {})
+		return sim.ally.foe
+	check(pick.call(Vector2.RIGHT, false) == -1, "교전 전에는 겨누기만 해서는 쏘지 않음")
+	check(sim.enemies.all(func(e): return e.seen and e.state == "patrol"), "두 적이 다 보이고 아직 모름")
+	check(pick.call(Vector2.RIGHT, true) == 0, "교전 중에는 내가 겨눈 적만: %d" % sim.ally.foe)
+	check(pick.call(Vector2.ZERO, true) == -1 and not Ally.fighting(sim), "조준을 거두면 놓아줌: %d" % sim.ally.foe)
+	sim.enemies[1].state = "search"
+	check(pick.call(Vector2.ZERO, true) == 1, "찾으러 다니는 적은 겨누지 않아도")
+
+	# 내가 보고 있는 적에게는 자기 시야가 아니라 총이 닿는 데까지
+	sim = _with_ally(_room_layout(50, 24), Vector2(10.5, 12.5))
+	sim.ally.pos = Vector2(10.5, 13.5)
+	sim.ally.gun = sim.ally.gun.merged({"range": 36.0}, true)
+	var far := _idle_enemy(Vector2(37.5, 12.5), Vector2.LEFT)
+	far.merge({"state": "attack", "seen": true}, true)
+	sim.enemies = [far]
+	check(not Ally._spots(sim, sim.ally, far), "혼자서는 27m 밖을 못 봄")
+	sim.ally.join_t = 0.0
+	check(Ally._spots(sim, sim.ally, far), "내가 싸우며 보고 있으면 총의 사거리까지")
+
+	# 동료의 시야: 둘레 25m
+	sim.ally.join_t = INF
+	sim.ally.facing = Vector2.RIGHT
+	sim.ally.pos = Vector2(24.5, 12.5)
+	for c in [[24.0, 0.0, true], [26.0, 0.0, false], [8.0, 80.0, true], [22.0, 180.0, true]]:
+		far.pos = sim.ally.pos + Vector2.from_angle(deg_to_rad(c[1])) * c[0]
+		check(Ally._spots(sim, sim.ally, far) == c[2], "%dm, 앞에서 %d도: %s" % c)
+
+
+## 0.56 동료에게만 보이는 적을 한 번 알린다
+func _test_ally_report_056() -> void:
+	var L := _room_layout(50, 24)
+	for y in range(1, 20):
+		_set_cell(L, 14, y, Grid.WALL)
+	var sim = _with_ally(L, Vector2(4.5, 4.5))
+	sim.ally.pos = Vector2(18.5, 8.5)
+	sim.ally.order = "hold"
+	sim.ally.post = sim.ally.pos
+	sim.player.facing = Vector2.RIGHT
+	sim.ally.facing = Vector2.RIGHT
+	sim.enemies = [_idle_enemy(Vector2(30.5, 8.5), Vector2.RIGHT), _idle_enemy(Vector2(8.5, 4.5), Vector2.RIGHT)]
+	sim.enemies[1].hp = 0.0
+	var tell := func(sec: float) -> Array:
+		var out := []
+		for i in int(sec * 30):
+			sim.tick(1.0 / 30.0, {})
+			sim.enemies[0].facing = Vector2.RIGHT
+			out.append_array(sim.events.filter(func(ev): return ev.type == "spotted"))
+		return out
+	var got: Array = tell.call(3.0)
+	check(got.size() == 1 and got[0].index == 0 and got[0].at.distance_to(sim.enemies[0].pos) < 0.5, "동료만 본 적을 한 번 알림: %s" % [got])
+	check(sim.ally.say in db.allies.scout.lines.spot and sim.enemies[0].state == "patrol", "말도 하고, 들키지는 않음: %s" % sim.ally.say)
+	sim.enemies[0].pos = Vector2(47.5, 8.5)  # 25m 밖
+	check(tell.call(5.0).is_empty(), "안 보이면 말이 없음")
+	sim.enemies[0].pos = Vector2(30.5, 8.5)
+	check(tell.call(2.0).is_empty(), "금방 다시 보인 적은 또 알리지 않음")
+	sim.enemies[0].pos = Vector2(47.5, 8.5)
+	tell.call(0.5)
+	sim.time_left -= Ally.AGAIN
+	sim.enemies[0].pos = Vector2(30.5, 8.5)
+	check(tell.call(1.0).size() == 1, "오래 못 본 적은 다시 알림")
+	sim.ally.known = {}
+	sim.enemies[1].hp = 100.0  # 내 앞의 적은 내가 이미 본다
+	sim.enemies[0].hp = 0.0
+	check(tell.call(1.0).is_empty() and sim.ally.known.has(1), "내가 보고 있는 적은 알리지 않음")
+	sim.ally.known = {}
+	sim.enemies[0].hp = 100.0
+	sim.ally.hp = 0.0
+	sim.ally.down = 40.0
+	check(tell.call(1.0).is_empty(), "쓰러져 있으면 알리지 못함")
 
 
 ## 0.53 엄호: 내가 위험하면 엄호하며, 적도 나와 동료 가운데 하나를 고른다
@@ -7068,6 +7163,30 @@ func _test_ally_raid_screen_053() -> void:
 		check(hud._ally.visible and hud._ally_name.text == "소프카" and hud._ally_what.text == "" and hud._order_name.text == "따라오기" and hud._ally_hp.value == 100.0 and raid._mate.visible, "동료 판과 모습")
 		check(raid._mate.position.distance_to(raid._at(sim.ally.pos)) < 0.01 and bar.call().size() == 1, "모습과 체력 막대가 제자리")
 		check(not hud._ally.get_global_rect().intersects(hud._hp.get_parent().get_parent().get_global_rect()) and not hud._ally.get_global_rect().intersects(hud.fx.exit_area), "판은 체력 판과 탈출 표시에 겹치지 않음")
+		# 동료가 알린 적: 화면 안이면 그 자리, 화면 밖이면 가장자리. 내가 보거나 시간이 지나면 사라진다
+		var foe: Dictionary = sim.enemies[0]
+		var was: Dictionary = foe.duplicate()
+		var side: Vector2 = sim.player.facing.rotated(1.13)
+		foe.merge({"hp": 100.0, "facing": side, "gaze": side, "gaze_t": 99.0, "wait_t": 99.0}, true)
+		for far in [7.0, 24.0]:
+			sim.ally.known = {}
+			foe.pos = sim.player.pos + side * far
+			step.call(20)
+			var at: Vector2 = raid._cam.unproject_position(raid._at(foe.pos, 1.2))
+			check(hud.fx.spots.size() == 1 and hud.fx.spots[0][1] == "%dm" % int(far) and hud.fx.spots[0][3] == (far > 20.0), "%dm 앞의 적을 알림: %s" % [far, hud.fx.spots])
+			check(hud.fx.exit_area.grow(1.0).has_point(hud.fx.spots[0][0]) if far > 20.0 else hud.fx.spots[0][0].distance_to(at) < 2.0, "%dm 표시의 자리: %s, 적 %s, 영역 %s" % [far, hud.fx.spots[0][0], at, hud.fx.exit_area])
+			foe.pos = Vector2(1.5, 1.5)
+		step.call(60 * 4)
+		check(hud.fx.spots.is_empty(), "시간이 지나면 사라짐")
+		sim.ally.known = {}
+		foe.pos = sim.player.pos + side * 7.0
+		step.call(20)
+		foe.pos = sim.player.pos + sim.player.facing * 7.0
+		step.call(2)
+		check(foe.seen and hud.fx.spots.is_empty(), "내 눈에 보이면 표시를 거둠")
+		foe.merge(was, true)
+		sim.ally.say_t = 0.0
+		step.call(2)
 		var button: Rect2 = hud._order.get_global_rect()
 		check(not button.intersects(hud._ally.get_global_rect()) and button.position.x - hud._ally.get_global_rect().end.x < 12.0 and absf(button.get_center().y - hud._ally.get_global_rect().get_center().y) < 2.0 \
 				and button.size.y >= 48.0 and not button.intersects(hud.fx.exit_area), "명령 버튼은 체력 막대 바로 옆: %s" % button)

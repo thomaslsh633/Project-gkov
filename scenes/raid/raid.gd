@@ -52,6 +52,7 @@ const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
 const BAR_LINGER := 0.8   # 쓰러진 적의 체력 막대가 마저 깎이는 동안 남아 있는 시간
+const SPOT_SEC := 3.0     # 동료가 알린 적의 자리 표시가 남아 있는 시간
 const BUZZ_GAP := 0.1     # 연사 중 진동 간격
 
 var sim: RaidSim
@@ -87,6 +88,7 @@ var _buzz_t := 0.0
 var _state := {}         # 마지막 sim.hud()
 var _npcs: Array = []    # sim.npcs와 같은 순서
 var _mate: Node3D        # 함께 온 동료 (없으면 null)
+var _spotted := {}       # 동료가 알린 적의 번호 -> [본 자리, 표시가 남아 있을 시간]
 var _mate_seen := []     # 창에 그린 동료의 [닿는 거리인지, 짐의 rev]: 달라지면 다시 그린다
 var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, look: 그때 보던 곳, eye·face: 다가갈 자리와 볼 곳, k: 0~1 다가간 정도}. 비어 있지 않으면 레이드는 멈춰 있다
 
@@ -223,6 +225,9 @@ func _physics_process(dt: float) -> void:
 				_buzz(40)
 			"ally_hit":
 				_mate.flash()
+			"spotted":
+				_spotted[e.index] = [e.at, SPOT_SEC]
+				_buzz(20)
 			"drone_hit":
 				_buzz(30)
 				if _flying:
@@ -368,7 +373,7 @@ func _process(dt: float) -> void:
 	var bars := [] if not (_player.visible and _fx.in_view.call(_player.position)) else [{"id": -1, "pos": _cam.unproject_position(_player.position + Vector3(0, HEAD_HEIGHT, 0)), "ratio": sim.player.hp / float(sim.rules.player.hp)}]
 	if _mate:
 		var a: Dictionary = sim.ally
-		var head := _screen_edge(_mate.position + Vector3(0, HEAD_HEIGHT if a.hp > 0.0 else 0.6, 0), a.hp <= 0.0 and a.down > 0.0)
+		var head := _screen_edge(_mate.position + Vector3(0, HEAD_HEIGHT if a.hp > 0.0 else 0.6, 0), _mate.visible, a.hp <= 0.0 and a.down > 0.0)
 		if head != Vector2.INF:
 			bars.append({"id": Gunplay.ALLY, "pos": head, "ratio": a.hp / a.hp_max, "mark": "reload" if a.reload_left > 0.0 and a.hp > 0.0 else "",
 				"say": "%s %d초" % [_state.ally.name, ceili(a.down)] if a.hp <= 0.0 and a.say_t <= 0.0 else a.say if a.say_t > 0.0 else ""})
@@ -413,6 +418,16 @@ func _process(dt: float) -> void:
 			if not view.has_point(p):
 				away.append(p)
 	hud.fx.set_attackers(away)
+	var spots := []
+	for k in _spotted.keys():
+		var at: Vector2 = _spotted[k][0]
+		_spotted[k][1] -= dt
+		if _spotted[k][1] <= 0.0 or sim.enemies[k].seen or sim.enemies[k].hp <= 0.0:  # 이제 내 눈에 보인다
+			_spotted.erase(k)
+		else:
+			var there := _at(at, AIM_HEIGHT)
+			spots.append([_screen_edge(there, _on_view(at), true), "%dm" % roundi(sim.toward(sim.player.pos, at).length()), minf(1.0, _spotted[k][1]), not (_on_view(at) and _fx.in_view.call(there))])
+	hud.fx.set_spots(spots)
 	if _flying:  # 탈출 지점 대신 내 몸이 있는 쪽
 		var back: Vector2 = _state.drone.body
 		hud.fx.set_exit(Vector2.ZERO if _fx.in_view.call(_player.position) else back.normalized().rotated(CAMERA_YAW), "나 %dm" % int(back.length()))
@@ -457,9 +472,9 @@ func _screen(p: Vector2, perch := 0) -> Vector2:
 	return _cam.unproject_position(_at(p, perch * RaidBlocks.STORY + AIM_HEIGHT))
 
 
-## 머리 위에 뜰 것의 화면 자리. 화면 밖이면 Vector2.INF이고, always면 그쪽 가장자리로 당겨 온다 (쓰러져 기다리는 동료를 찾아갈 수 있게)
-func _screen_edge(at: Vector3, always: bool) -> Vector2:
-	if _mate.visible and _fx.in_view.call(at):
+## 머리 위에 뜰 것의 화면 자리. 화면 밖이거나 다른 층이라 안 그리면(shown) Vector2.INF이고, always면 그쪽 가장자리로 당겨 온다 (쓰러져 기다리는 동료를 찾아갈 수 있게)
+func _screen_edge(at: Vector3, shown: bool, always: bool) -> Vector2:
+	if shown and _fx.in_view.call(at):
 		return _cam.unproject_position(at)
 	if not always:
 		return Vector2.INF

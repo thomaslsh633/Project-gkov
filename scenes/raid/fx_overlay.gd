@@ -1,4 +1,4 @@
-## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 소리 난 방향, 화면 밖 공격자 화살표, 화면 밖 탈출 지점.
+## 레이드 화면 위 2D 연출: 히트마커, 데미지 숫자, 소리 난 방향, 화면 밖 공격자 화살표, 동료가 알린 적, 화면 밖 탈출 지점.
 ## UI라서 무채색만 쓴다. 노드를 만들지 않고 _draw로만 그린다. 좌표는 모두 화면 좌표로 받는다.
 extends Control
 
@@ -14,11 +14,13 @@ const SOUND_LEN := 120.0   # 호의 길이
 const SOUND_MERGE := deg_to_rad(20.0)  # 이보다 가까운 방향의 소리는 하나로 본다
 const SOUND_BLUR := 28.0   # 가장 희미한 소리가 번지는 폭
 const EXIT_GAP := 80.0     # 탈출 표시가 캐릭터와 떨어지는 거리
+const SPOT_R := 11.0       # 동료가 알린 적: 마름모의 크기
 const EDGE := 36.0         # 화면 밖 화살표: 가장자리에서 들어온 거리
 
 var origin := Vector2.ZERO # 캐릭터의 화면 좌표 (매 프레임 갱신). 방향 표시는 모두 여기서 잰다
 var numbers := true        # 데미지 숫자 표시 (설정)
 var attackers := PackedVector2Array()  # 화면 밖 공격자의 화면 좌표 (매 프레임 갱신)
+var spots: Array = []                  # 동료가 알린 적: [화면 좌표(화면 밖이면 가장자리), 거리, 진하기, 화면 밖인지] (매 프레임 갱신)
 var exit_area := Rect2()               # 탈출 표시가 움직이는 영역 (버튼 없는 안쪽)
 var exit_dir := Vector2.ZERO           # 화면 밖 탈출 지점 쪽 (화면에 보이면 0: 바닥 이름표로 충분하다)
 var exit_text := ""
@@ -58,6 +60,13 @@ func set_attackers(points: PackedVector2Array) -> void:
 	if points.is_empty() and attackers.is_empty():
 		return
 	attackers = points
+	queue_redraw()
+
+
+func set_spots(list: Array) -> void:
+	if list.is_empty() and spots.is_empty():
+		return
+	spots = list
 	queue_redraw()
 
 
@@ -134,6 +143,27 @@ func _draw() -> void:
 		var at := p - exit_dir * (16.0 + w / 2.0) + Vector2(-w / 2.0, 5.0)
 		draw_string_outline(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.6))
 		draw_string(font, at, exit_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.9))
+	var named := []
+	for s in spots:  # 속이 빈 마름모 안의 느낌표 + 거리. 붙어 있으면 거리는 하나만. 화면 밖이면 그쪽을 가리키는 꺾쇠를 더한다
+		var d := PackedVector2Array([Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP])
+		for i in d.size():
+			d[i] = s[0] + d[i] * SPOT_R
+		draw_colored_polygon(d.slice(0, 4), Color(0, 0, 0, 0.5 * s[2]))
+		draw_polyline(d, Color(1, 1, 1, 0.95 * s[2]), 2.0, true)
+		draw_line(s[0] - Vector2(0, 5), s[0] + Vector2(0, 1), Color(1, 1, 1, s[2]), 2.0)
+		draw_circle(s[0] + Vector2(0, 4.5), 1.3, Color(1, 1, 1, s[2]))
+		var out: Vector2 = (s[0] - origin).normalized() if s[3] else Vector2.ZERO
+		if s[3]:
+			var tip: Vector2 = s[0] + out * (SPOT_R + 14.0)
+			var side := out.orthogonal() * 9.0
+			draw_polyline(PackedVector2Array([tip - out * 9.0 + side, tip, tip - out * 9.0 - side]), Color(1, 1, 1, 0.95 * s[2]), 3.0, true)
+		if named.any(func(p): return p.distance_to(s[0]) < 48.0):
+			continue
+		named.append(s[0])
+		var w := font.get_string_size(s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var at: Vector2 = s[0] + Vector2(-w / 2.0, SPOT_R + 16.0 if out.y <= 0.3 else -SPOT_R - 6.0)  # 꺾쇠와 겹치지 않는 쪽
+		draw_string_outline(font, at, s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.6 * s[2]))
+		draw_string(font, at, s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.9 * s[2]))
 	for t in attackers:  # 가장자리 삼각형이 공격자 쪽을 가리킨다
 		var p := edge_point(view, origin, t, EDGE)
 		var f := (t - origin).normalized()

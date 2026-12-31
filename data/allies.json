@@ -1,12 +1,12 @@
 [
   { "id": "scout", "name": "소프카", "role": "정찰원", "skin": "npc_scout", "level": 1, "cost": 800,
-    "hp": 120, "regen": 4, "move_speed": 4.0, "turn_deg": 400, "vision_range": 20, "engage_range": 12,
+    "hp": 120, "regen": 4, "move_speed": 4.0, "turn_deg": 400, "vision_range": 25, "join_sec": 4,
     "weapon": "smg_v9", "mods": ["mod_silencer"], "helmet": "helmet_light", "armor": "vest_light", "bag": "bag_small", "carry": 25, "collect_range": 12,
     "react_sec": 0.4, "spread_mult": 1.6, "burst": [5, 8], "rest_sec": [0.8, 1.5], "cover_rest_mult": 0.5,
     "ammo_gifts": 2, "ammo_mags": 2, "med_gifts": 2, "med": "medkit", "med_below": 0.5,
     "down_sec": 45, "raise_sec": 3.0, "raise_hp": 0.3, "raises": 2, "rest_raids": [1, 2],
     "lines": {
-      "cover": ["엄호할게!", "내가 막을게!"], "ammo": ["탄 받아!", "여기, 탄이야!"], "med": ["이거 써!", "약 받아!"],
+      "spot": ["적이야!", "저기 있어!", "적 발견!"], "cover": ["엄호할게!", "내가 막을게!"], "ammo": ["탄 받아!", "여기, 탄이야!"], "med": ["이거 써!", "약 받아!"],
       "follow": ["따라갈게", "바로 뒤에 있어"], "collect": ["내가 챙길게", "쓸 만한 걸 찾아볼게"], "hold": ["여기서 기다릴게", "여긴 맡겨 둬"], "go": ["저기로 갈게", "자리 잡을게"],
       "reload": ["재장전!"], "swap": ["이거 좋은데?", "이걸로 바꿀게"], "dry": ["탄이 없어!", "이 총에 맞는 탄이 없어"], "full": ["더는 못 담아", "무거워서 두고 갈게"], "dodge": ["피해!"], "down": ["으윽…!", "일으켜 줘…"], "up": ["고마워, 살았어", "다시 갈 수 있어"]
     } }

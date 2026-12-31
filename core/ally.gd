@@ -1,7 +1,8 @@
 ## 함께 출격한 동료 한 명(sim.ally)의 한 tick: 따라오기와 명령, 엄호 사격, 탄과 약 건네기, 줍기, 쓰러짐과 일으키기. sim = RaidSim. 수치는 data/allies.json.
 ## 입고 든 것과 짐, 총을 고르고 탄을 채우는 일은 ally_bag.gd에 있다.
 ## 걷기·문·돌기(EnemyAI), 숨을 자리(Cover), 총알(Gunplay), 폭발 피하기(Throwables)는 적과 같은 함수를 쓴다. 그래서 sim.ally는 적과 같은 모양의 사전이다.
-## 적은 동료를 나와 똑같이 알아보고(EnemyAI의 _picks_mate), 동료도 적을 스스로 찾아 쏜다: 낌새를 챈 적은 총이 닿는 데까지, 아직 모르는 적은 engage_range 안에서
+## 적은 동료를 나와 똑같이 알아본다(EnemyAI의 _picks_mate). 동료는 우리를 알아본 적만 쏜다: 먼저 쏴서 들키게 하지 않는다.
+## 내가 교전 중이면(join_t) 내 눈에 보이는 적을 동료도 아는 것으로 치고, 쏠 수 있는 자리로 옮겨 쏜다
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
@@ -35,6 +36,9 @@ const CALM_SEC := 6.0        # 이만큼 맞지 않으면 스스로 회복한다
 const BLINK_SEC := 0.5       # 잠깐 가렸다 다시 보이는 적은 새로 겨누지 않는다
 const PEEK_SEC := 1.0        # 나와서 이만큼 봐도 적이 안 보이면 그 자리는 버린다
 const RETRY_SEC := 1.5       # 숨을 자리를 못 찾았을 때 다시 찾기까지
+const HIDDEN := 6.0         # 내 눈에만 보이는 적은 이만큼(m) 더 먼 것으로 친다: 스스로 보이는 적부터 맡는다
+const LINE := 4.0            # 내 둘레에서 설 자리를 고를 때 그런 적이 보이는 자리는 이만큼 더 가까운 것으로 친다
+const AGAIN := 20.0          # 나도 동료도 이만큼 못 본 적은 다시 보이면 또 알린다
 const SAY_GAP := 8.0         # 같은 말을 되풀이하는 간격
 const WEAK := 0.4            # 내 체력이 이 비율 아래면 엄호가 필요하다
 const ORDERS := {"follow": "collect", "collect": "hold", "hold": "follow"}  # 명령 버튼을 누를 때마다: 따라오기 -> 수집(따라오면서 둘레의 물건을 줍기) -> 기다리기
@@ -51,6 +55,8 @@ static func join(sim, id: String) -> Dictionary:
 		"hp": float(def.hp), "hp_max": float(def.hp), "calm_t": 0.0,
 		"order": "follow", "post": sim.player.pos,  # follow 따라오기 | collect 따라오면서 줍기 | hold 그 자리(post)를 지키기
 		"foe": -1, "last_known": Vector2.ZERO, "aim_t": 0.0, "lost_t": INF, "spot": [], "spot_t": 0.0,
+		"known": {},  # 적의 번호 -> 나나 동료가 마지막으로 본 때 (sim.time_left)
+		"join_t": INF, "told": false,  # 내가 마지막으로 쏘거나 적이 나를 겨눈 뒤 지난 시간, 지금 상대할 적을 내 눈으로도 보고 있는지
 		"fire_cd": 0.0, "reload_left": 0.0, "burst": 0, "rest": 0.0,  # burst: 이번에 이어 쏠 남은 발 수, rest: 다음에 쏠 때까지
 		 "covering": false,
 		"gift": {}, "give_t": 0.0, "gifts": {"ammo": int(def.ammo_gifts), "med": int(def.med_gifts)},
@@ -80,6 +86,7 @@ static func update(sim, dt: float) -> void:
 	var def: Dictionary = sim.db.allies[a.id]
 	for k in ["fire_cd", "repath_t", "spot_t", "think_t"]:
 		a[k] -= dt
+	a.join_t = 0.0 if sim.events.any(func(ev): return ev.type == "shot" and ev.by == -1) or sim.enemies.any(func(e): return e.hp > 0.0 and e.state == "attack" and e.aim_t > 0.0 and not e.mate and not e.aerial) else a.join_t + dt
 	a.calm_t += dt
 	if a.calm_t >= CALM_SEC:
 		a.hp = minf(a.hp_max, a.hp + float(def.regen) * dt)
@@ -96,6 +103,7 @@ static func update(sim, dt: float) -> void:
 		a.foe = _pick(sim, a)
 		if a.foe != was:
 			a.aim_t = 0.0
+		_report(sim, a)
 		a.gift = _need(sim, a)
 		var was_pick: int = a.pick
 		a.pick = AllyBag.seek(sim) if a.order == "collect" and not sim.trade and not fighting(sim) and a.gift.is_empty() else -1
@@ -103,9 +111,12 @@ static func update(sim, dt: float) -> void:
 			a.pick_t = 0.0
 			a.path = []
 			a.repath_t = 0.0
-	var seen: bool = a.foe >= 0 and sim.enemies[a.foe].hp > 0.0 and _spots(sim, a, sim.enemies[a.foe])
-	if seen:
+	var alive: bool = a.foe >= 0 and sim.enemies[a.foe].hp > 0.0
+	var seen: bool = alive and _spots(sim, a, sim.enemies[a.foe])
+	a.told = alive and _shared(sim, a, sim.enemies[a.foe])
+	if seen or a.told:
 		a.last_known = sim.enemies[a.foe].pos
+	if seen:
 		a.aim_t += dt
 		a.lost_t = 0.0
 	else:
@@ -235,7 +246,7 @@ static func _slot(sim, a: Dictionary) -> Vector2:
 			var at: Vector2 = me.pos + dir * r
 			if absf(dir.angle_to(me.facing)) < deg_to_rad(AHEAD) or _in_the_way(sim, at) or not Grid.fits(sim.layout.walls, sim.layout.size, me.pos, at, 0.3):
 				continue
-			var cost: float = at.distance_to(a.pos) + r * 0.5 + 0.6 * dir.dot(me.facing) - (1.0 if not a.path.is_empty() and at.distance_to(a.path[-1]) < CLOSE else 0.0)
+			var cost: float = at.distance_to(a.pos) + r * 0.5 + 0.6 * dir.dot(me.facing) - (1.0 if not a.path.is_empty() and at.distance_to(a.path[-1]) < CLOSE else 0.0) - (LINE if a.told and Heights.sight(sim, at, a.last_known) else 0.0)
 			if cost < best_cost:
 				best_cost = cost
 				best = at
@@ -292,7 +303,8 @@ static func exposed(sim) -> bool:
 	return p.reload_left > 0.0 or p.heal_left > 0.0 or p.search >= 0 or p.help_t > 0.0 or p.hp < WEAK * float(sim.rules.player.hp)
 
 
-## 상대할 적 (-1 없음): 가까운 적부터. 나를 노리는 적을 먼저 맡고, 내가 겨누는 적은 나에게 맡긴다. 아직 우리를 모르는 적은 같은 층의 가까운 적에게만 먼저 쏜다
+## 상대할 적 (-1 없음): 가까운 적부터. 나를 노리는 적을 먼저 맡고, 내가 겨누는 적은 나에게 맡긴다.
+## 우리를 알아본 적은 스스로 보이거나 내 눈에 보이면, 찾거나 의심하는 적은 내 눈에 보일 때, 아직 모르는 적은 그중 내가 겨눈 적만
 static func _pick(sim, a: Dictionary) -> int:
 	var p: Dictionary = sim.player
 	var mine := Gunplay.auto_target(sim, Gunplay.reach(sim.defs[p.slot].weapon), p.facing) if (p.aiming or p.trigger) and sim.defs.has(p.slot) else -1
@@ -302,18 +314,50 @@ static func _pick(sim, a: Dictionary) -> int:
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
 		var gap: float = sim.toward(a.pos, e.pos).length()
-		if e.hp <= 0.0 or e.state == "patrol" and not e.glimpse and (sim.floor_of(e.pos) != sim.floor_of(a.pos) or gap > float(sim.db.allies[a.id].engage_range)):
+		var told := _shared(sim, a, e)
+		if e.hp <= 0.0 or e.state != "attack" and not (told and (i == mine or e.state != "patrol" or e.glimpse)):
 			continue
-		var cost: float = gap + (4.0 if i == mine and not guard else 0.0) - (3.0 if i == a.foe else 0.0) - (6.0 if guard and e.aim_t > 0.0 and not e.mate else 0.0)
-		if cost < best_cost and _spots(sim, a, e):
+		var plain := _spots(sim, a, e)
+		var cost: float = gap + (0.0 if plain else HIDDEN) + (4.0 if i == mine and not guard else 0.0) - (3.0 if i == a.foe else 0.0) - (6.0 if guard and e.aim_t > 0.0 and not e.mate else 0.0)
+		if cost < best_cost and (plain or told):
 			best_cost = cost
 			best = i
+	if best < 0 and a.foe >= 0 and sim.enemies[a.foe].state == "patrol":  # 내가 조준을 거뒀다: 아직 모르는 적은 놓아준다
+		a.lost_t = INF
 	return best if best >= 0 or a.lost_t >= KEEP_SEC else a.foe
 
 
+## 내가 교전 중이라 내 눈에 보이는 적을 동료도 아는지. 총이 닿는 데까지
+static func _shared(sim, a: Dictionary, e: Dictionary) -> bool:
+	return e.seen and a.join_t < float(sim.db.allies[a.id].join_sec) and sim.toward(a.pos, e.pos).length() <= float(a.gun.range)
+
+
+## 동료가 그 적을 쏠 수 있는지: 자기가 보고 있거나, 내가 보고 있는 적이 동료의 자리에서도 트여 있고, 총이 닿는다
 static func _spots(sim, a: Dictionary, e: Dictionary) -> bool:
+	return sim.toward(a.pos, e.pos).length() <= float(a.gun.range) and (_views(sim, a, e) or _shared(sim, a, e) and Heights.sight(sim, a.pos, e.pos))
+
+
+## 동료가 스스로 보고 있는지. 등 뒤까지 둘레를 다 본다
+static func _views(sim, a: Dictionary, e: Dictionary) -> bool:
 	var eye := float(sim.db.allies[a.id].vision_range) * float(sim.cond.get("vision", 1.0)) * float(sim.db.items[AllyBag.worn(sim, "helmet").id].armor.get("vision_mult", 1.0))
-	return sim.toward(a.pos, e.pos).length() <= minf(float(a.gun.range), eye) and Heights.sight(sim, a.pos, e.pos)
+	return sim.toward(a.pos, e.pos).length() <= eye and Heights.sight(sim, a.pos, e.pos)
+
+
+# ---------- 알려 주기 ----------
+
+## 동료에게만 보이는 적을 알린다(spotted 사건과 말). 나나 동료가 보던 적은 한동안 안 보이다 다시 나타났을 때만
+static func _report(sim, a: Dictionary) -> void:
+	var fresh := false
+	for i in sim.enemies.size():
+		var e: Dictionary = sim.enemies[i]
+		if e.hp <= 0.0 or not (e.seen or _views(sim, a, e)):
+			continue
+		if not e.seen and sim.time_left < a.known.get(i, INF) - AGAIN:
+			sim.events.append({"type": "spotted", "index": i, "at": e.pos})
+			fresh = true
+		a.known[i] = sim.time_left
+	if fresh:
+		_say(sim, a, "spot")
 
 
 ## 짧게 끊어 쏘고 쉰다. 내가 위험하면 덜 쉬고, 숨은 적의 자리에도 쏴서 고개를 못 들게 한다
@@ -423,7 +467,7 @@ static func helpable(sim) -> bool:
 
 ## 적과 싸우는 중인지 (방금 놓친 적까지)
 static func fighting(sim) -> bool:
-	return sim.ally.hp > 0.0 and sim.ally.lost_t < KEEP_SEC
+	return sim.ally.hp > 0.0 and (sim.ally.lost_t < KEEP_SEC or sim.ally.told)
 
 
 static func raise_sec(sim) -> float:
