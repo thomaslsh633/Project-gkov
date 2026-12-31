@@ -30,6 +30,7 @@ const Grid = preload("res://core/grid.gd")
 const Combat = preload("res://core/combat.gd")
 const Loadout = preload("res://core/loadout.gd")
 const MapGen = preload("res://core/map_gen.gd")
+const SiteMap = preload("res://core/site_map.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Squad = preload("res://core/squad.gd")
 const Throwables = preload("res://core/throwables.gd")
@@ -105,7 +106,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	ctl = rules.controls
 	rng.seed = seed
 	time_left = float(map_def.time_limit_sec)
-	layout = p_layout if not p_layout.is_empty() else MapGen.generate(map_def, rng, float(diff.enemy_count))
+	layout = p_layout if not p_layout.is_empty() else SiteMap.build(db.sites[map_def.site], map_def, rng, float(diff.enemy_count)) if map_def.has("site") else MapGen.generate(map_def, rng, float(diff.enemy_count))
 
 	rows = layout.get("rows", layout.size.y)
 	if not layout.get("under", {}).is_empty():
@@ -158,12 +159,18 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		gates[d.cell + d.dir] = doors[-1].pos
 	posts.append_array(crates.map(func(c): return c.pos))
 	for i in layout.walls.size():
+		if layout.walls[i] < 4:  # 경계에 아무것도 없는 칸 (대부분)
+			continue
 		for look in [[5, Vector2i.LEFT], [2, Vector2i.UP]]:  # 칸의 왼쪽과 위쪽 경계
 			if layout.walls[i] >> look[0] & 7 == Grid.WINDOW:
 				var c := Vector2i(i % layout.size.x, i / layout.size.x)
 				posts.append_array([c, c + look[1]].filter(func(p): return astar.has_point(point_id(p))).map(center))
 	for b in layout.get("buildings", []):
 		top_story = maxi(top_story, b.floors - 1)
+		if MapGen.has_deck(b):  # 옥상의 적은 난간을 따라 돈다
+			for dir in MapGen.SIDES:
+				var row := MapGen.face(b.rect, dir)
+				posts.append_array(range(1, row.size(), MapGen.BAY).map(func(k): return center(row[k] + Vector2i(0, MapGen.covered(b) * rows))))
 	if loadout.equipment.get(Drone.SLOT) != null or top_story > 0:
 		Drone.open_sky(self)  # 드론을 띄우거나 층 사이로 쏘는 순간 끊기지 않게 로딩 중에
 	if loadout.get("ally", "") != "":
@@ -367,13 +374,17 @@ func _build_paths() -> void:
 	var w: PackedByteArray = layout.walls
 	var size: Vector2i = layout.size
 	var cells: Array[Vector2i] = []
-	for y in size.y:
-		for x in size.x:
-			var c := Vector2i(x, y)
-			if not Grid.is_wall(w, size, c):
-				cells.append(c)
-				astar.add_point(point_id(c), Vector3(x, floor_of(c) * 4.0, y % rows))
+	for i in w.size():
+		if w[i] & 3 in [Grid.OPEN, Grid.GRASS]:
+			var c := Vector2i(i % size.x, i / size.x)
+			cells.append(c)
+			astar.add_point(i, Vector3(c.x, floor_of(c) * 4.0, c.y % rows))
 	for c in cells:
+		var i := point_id(c)
+		if c.x > 0 and c.x < size.x - 1 and c.y % rows < rows - 1 and w[i] + w[i + 1] + w[i + size.x - 1] + w[i + size.x] + w[i + size.x + 1] == 0:  # 둘레가 모두 빈 땅 (대부분)
+			for n in [1, size.x - 1, size.x, size.x + 1]:
+				astar.connect_points(i, i + n)
+			continue
 		var down := Grid.walk(w, size, rows, c, Vector2i.DOWN)
 		if down != c:
 			astar.connect_points(point_id(c), point_id(down))

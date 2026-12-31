@@ -11,6 +11,7 @@ const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
+const SiteView = preload("res://scenes/raid/site_view.gd")
 const Grid = preload("res://core/grid.gd")
 const Heights = preload("res://core/heights.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
@@ -30,7 +31,9 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
-const MASK_PX := 10.0     # 시야 mask의 1m당 화소. shortcut: 지도 한 층 전체를 덮는다, 한 변이 200m가 넘는 지도가 생기면 나를 따라다니게 바꾼다
+const MASK_PX := 10.0     # 시야 mask의 1m당 화소
+const MASK_M := 96.0      # mask가 덮는 한 변(m). 이보다 큰 지도에서는 눈을 따라 옮겨 다닌다
+const MASK_SLACK := 8.0   # 눈이 mask의 가운데에서 이만큼(m) 벗어나면 옮긴다. 1m 단위로 옮겨 그림이 떨리지 않는다
 const MASK_BLUR := 0.25   # 시야 경계를 흐리는 간격(m). 경계의 폭은 이것의 네 배쯤
 const FOG_DARK := 0.3      # 시야 밖을 어둡게 하는 정도 (밝기 70%)
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
@@ -69,6 +72,7 @@ var _input := {}
 var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 항목)
 var _ride := -1          # 나를 태우고 움직이는 엘리베이터의 번호
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
+var _mask_at := Vector2.ZERO  # mask의 왼쪽 위가 놓인 지도 자리
 var _env: Environment
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
@@ -280,7 +284,8 @@ func _process(dt: float) -> void:
 	for i in _enemies.size():
 		var e: Dictionary = sim.enemies[i]
 		if e.hp > 0.0:
-			_place(_enemies[i], e, e.state == "attack")
+			if e.seen:  # 안 보이는 적은 그리지 않으니 자세도 잡지 않는다
+				_place(_enemies[i], e, e.state == "attack")
 		else:
 			_enemies[i].rotation.x = -PI / 2.0  # 쓰러짐
 			_enemies[i].position = _at(e.pos, e.perch * RaidBlocks.STORY + 0.2)
@@ -468,7 +473,14 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	if hud.home:  # 거점은 어디든 다 보인다
 		_ground_fog.visible = false
 		return
-	_fog_fan.position = (sim.flat(eye.pos) - eye.pos) * MASK_PX
+	var at := sim.flat(eye.pos)
+	var room := Vector2(sim.layout.size.x, sim.rows) - _mask_size()
+	var off := at - _mask_at - _mask_size() / 2.0
+	if maxf(absf(off.x), absf(off.y)) > MASK_SLACK:
+		_mask_at = (_mask_at + off).round().clamp(Vector2.ZERO, room)
+		_blocks.mat.set_shader_parameter("corner", _mask_at)
+		_ground_fog.material_override.set_shader_parameter("corner", _mask_at)
+	_fog_fan.position = (at - eye.pos - _mask_at) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
 	var seen := Senses.vision_polygon(sim)
 	_fog_fan.push(dt, eye.pos, seen, Senses.below_sill(sim, eye, seen), Senses.shadows(sim, eye))
@@ -476,6 +488,10 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
 	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
+
+
+func _mask_size() -> Vector2:
+	return Vector2(sim.layout.size.x, sim.rows).min(Vector2(MASK_M, MASK_M))
 
 
 ## 지도 좌표 -> 월드. 위층은 격자에서 rows줄씩 아래에 있지만 화면에서는 1층 바로 위에 놓인다. y는 그 자리 바닥에서의 높이
@@ -611,6 +627,7 @@ func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
 func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var L: Dictionary = sim.layout
 	var ground := Vector2(L.size.x, sim.rows)  # 한 층의 크기
+	var window := _mask_size()
 	var light: float = sim.cond.get("light", 1.0)
 	var env := WorldEnvironment.new()
 	_env = Environment.new()
@@ -644,22 +661,22 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 
 	# 시야 mask: 보이는 영역을 또렷하게 그리고(sharp), 반 크기로 흐리게 거른 것(mask)을 바닥과 벽이 읽는다
 	_fog_fan = FogFan.new()
-	var sharp := _mask_view(ground * MASK_PX, _fog_fan)
+	var sharp := _mask_view(window * MASK_PX, _fog_fan)
 	var soft := ColorRect.new()
-	soft.size = ground * MASK_PX / 2.0
+	soft.size = window * MASK_PX / 2.0
 	soft.material = ShaderMaterial.new()
 	soft.material.shader = preload("res://scenes/raid/vision_blur.gdshader")
 	soft.material.set_shader_parameter("sharp", sharp)
-	soft.material.set_shader_parameter("gap", Vector2.ONE * MASK_BLUR / ground)
+	soft.material.set_shader_parameter("gap", Vector2.ONE * MASK_BLUR / window)
 	var mask := _mask_view(soft.size, soft)
 	_blocks.mat.set_shader_parameter("mask", mask)
-	_blocks.mat.set_shader_parameter("size", ground)
+	_blocks.mat.set_shader_parameter("size", window)
 	var fog_mesh := PlaneMesh.new()
-	fog_mesh.size = ground
+	fog_mesh.size = ground + Vector2.ONE * (SiteView.BEYOND * 2.0 if L.has("scenery") else 0.0)
 	var fog_mat := ShaderMaterial.new()
 	fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
 	fog_mat.set_shader_parameter("mask", mask)
-	fog_mat.set_shader_parameter("size", ground)
+	fog_mat.set_shader_parameter("size", window)
 	fog_mat.set_shader_parameter("darkness", FOG_DARK)
 	_ground_fog = _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
 
@@ -704,6 +721,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 		if not skins.has(skin):
 			skins[skin] = load(DataRegistry.SKIN_PATH % skin)
 		_enemies.append(_character(db.rig, skins[skin]))
+		_enemies[-1].position = _at(e.pos)
 		if e.perch > 0:
 			_stand(e.pos, e.perch)
 	for n in sim.npcs:

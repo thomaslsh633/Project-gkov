@@ -37,12 +37,15 @@ const CLEAR := 1.5       # 동료가 던진 수류탄의 범위에서 이만큼(
 const AHEAD := 6.0       # 마지막 자리에 없으면 내가 가던 쪽으로 이만큼(m) 더 찾아 본다
 const BESIDE := 3        # 순찰할 때 앞장선 동료에게서 이 칸 안을 따라다닌다
 const LOYAL := 2.0       # 나와 동료가 다 보이면 가까운 쪽을 노리되, 겨누던 사람을 이만큼(m) 더 가깝게 친다 (처음에는 나)
+const ASLEEP := 70.0      # 순찰하는 적은 나와 이만큼(m)보다 멀면 멈춰 쉰다: 내 총소리(45m)도 드론의 눈(50+18m)도 닿지 않는 거리라 티가 나지 않는다
 const FLUSHED_SEC := 1.5 # 숨은 자리가 뚫리거나 숨을 데가 없으면 이만큼은 트인 곳에서 싸운다
 
 
 ## 적 한 명의 tick. 쏘아야 하면 true (탄창·쿨다운은 여기서 줄인다). 겨눈 것이 내가 아니라 드론이면 e.aerial, 동료면 e.mate
 static func update(sim, e: Dictionary, dt: float) -> bool:
 	e.moving = false
+	if e.state == "patrol" and sim.flat(e.pos).distance_squared_to(sim.flat(sim.player.pos)) > ASLEEP * ASLEEP:
+		return false
 	var fire := _act(sim, e, dt)
 	if not e.moving and e.vel != Vector2.ZERO:  # 걷기를 그쳤다: 몇 걸음에 걸쳐 멈춘다
 		walk(sim, e, Vector2.ZERO, dt)

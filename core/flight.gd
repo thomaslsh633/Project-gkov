@@ -5,6 +5,7 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const Heights = preload("res://core/heights.gd")
+const MapGen = preload("res://core/map_gen.gd")
 const Drone = preload("res://core/drone.gd")
 
 const HAND := 1.12      # 바닥에서 던지는 손까지 (m)
@@ -38,12 +39,12 @@ static func aim(pr: Dictionary, go: Vector2, drop := 0.0, hump: float = HUMPS[0]
 	return {"v": go / total, "up": g * sec / 2.0 - drop / sec, "sec": sec}
 
 
-## shot = aim()으로 던지면 천장에 닿지 않고, out만큼 떨어진 벽의 창턱과 창 윗선 사이를 지나는지
-static func clears(pr: Dictionary, shot: Dictionary, out: float) -> bool:
+## shot = aim()으로 던지면 천장에 닿지 않고, out만큼 떨어진 벽의 창턱과 창 윗선 사이를 지나는지. deck: 옥상이라 난간만 넘으면 된다
+static func clears(pr: Dictionary, shot: Dictionary, out: float, deck := false) -> bool:
 	var g := float(pr.throw_gravity)
 	var t: float = out / shot.v.length()
 	var high: float = HAND + shot.up * t - g * t * t / 2.0
-	return high > Grid.SILL_HEIGHT and high < Heights.TOP and (shot.up / g > t or HAND + shot.up * shot.up / g / 2.0 < Grid.STORY - CEILING)
+	return high > Grid.SILL_HEIGHT and deck or high > Grid.SILL_HEIGHT and high < Heights.TOP and (shot.up / g > t or HAND + shot.up * shot.up / g / 2.0 < Grid.STORY - CEILING)
 
 
 ## from(지도 좌표)에서 shot = aim()의 속도로 던진 물건의 길. sec초까지 또는 멈출 때까지.
@@ -119,14 +120,16 @@ static func _room(sim, under: bool, p: Vector2, alt: float) -> Dictionary:
 		var at := Heights.on_map(sim, p, alt)
 		var tread := Heights.feet(sim, at)
 		return {"story": sim.floor_of(at), "lift": 0.0, "base": tread, "low": tread + R, "high": minf(tread + Grid.STORY, w.floors * Grid.STORY) - CEILING, "inside": true, "roof": false}
-	var floors: int = 0 if under else Heights.house(sim, p).get("floors", 0)
-	var inside := under or (floors > 0 and alt < Heights.base(floors))
-	var story := int(alt / Grid.STORY) if inside and not under else 0
+	var b: Dictionary = {} if under else Heights.house(sim, p)
+	var floors: int = 0 if b.is_empty() else MapGen.covered(b)
+	var deck := MapGen.has_deck(b) and alt >= floors * Grid.STORY
+	var inside := under or deck or (floors > 0 and alt < Heights.base(floors))
+	var story := floors if deck else int(alt / Grid.STORY) if inside and not under else 0
 	var base := story * Grid.STORY if inside else Heights.base(floors) if floors > 0 else 0.0
 	var top := base + Grid.STORY if under or story + 1 < floors else Heights.base(floors)
 	var roof := floors > 0 and not inside
 	var cover := not roof and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(_map(sim, under, p, story))) == Grid.COVER
-	return {"story": story, "lift": floors * Grid.STORY + Drone.ROOF - base if roof else 0.0, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside else INF, "inside": inside, "roof": roof}
+	return {"story": story, "lift": floors * Grid.STORY + Drone.ROOF + MapGen.pitch(b, p) - base if roof else 0.0, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside and not deck else INF, "inside": inside, "roof": roof}
 
 
 ## p에서 dir로 far까지 가다 벽·담·창턱·낮은 엄폐물에 부딪히는 거리 (없으면 far)

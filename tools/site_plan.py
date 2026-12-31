@@ -1,19 +1,24 @@
-"""군 병원 지구 도면: docs/hospital-map.json을 위에서 본 그림으로 그리고, 건물과 길 사이의 간격을 검사한다.
-쓰는 법: python3 tools/site_plan.py docs/hospital-map.png  (Pillow 필요)
+"""군 보급 기지 도면: data/sites.json을 위에서 본 배치도(depot-map.png)와 층마다의 방 도면(depot-rooms-1~3.png)으로 그리고,
+건물과 길 사이의 간격을 검사한다. 게임도 같은 파일로 맵을 세운다.
+쓰는 법: python3 tools/site_plan.py docs  (Pillow 필요)
 """
 import json, math, os, random, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-M = json.load(open(os.path.join(ROOT, "docs/hospital-map.json"), encoding="utf-8"))
+M = json.load(open(os.path.join(ROOT, "data/sites.json"), encoding="utf-8"))[0]
 ME = json.load(open(os.path.join(ROOT, "data/rules.json"), encoding="utf-8"))["player"]
-OLD = json.load(open(os.path.join(ROOT, "data/maps.json"), encoding="utf-8"))[0]["size"]
+MAPS = json.load(open(os.path.join(ROOT, "data/maps.json"), encoding="utf-8"))
+OLD, NAME = MAPS[0]["size"], next(m["name"] for m in MAPS if m.get("site") == M["id"])
 W, H = M["size"]
 B = M["buildings"]
-C = 12  # 1m의 화소. 그린 뒤 반으로 줄인다
+for b in B:
+    b["areas"], b["floors"] = [p["area"] for p in b["parts"]], [p["floors"] for p in b["parts"]]
+PLACE = lambda at, a: (at[0] + a[0], at[1] + a[1], a[2], a[3])
+C = 24  # 1m의 화소. 그린 뒤 반으로 줄인다
 MX, MT = 80, 190
-GAP, ROAD_GAP = 12.0, 2.0  # 건물 사이, 건물과 도로 사이의 최소 간격(m)
-X, Y = (lambda x: MX + x * C), (lambda y: MT + y * C)
+GAP, ROAD_GAP = 6.0, 1.0  # 건물 사이, 건물과 도로 사이의 최소 간격(m)
+X, Y, Q = (lambda x: MX + x * C), (lambda y: MT + y * C), (lambda k: MX + k * 12)  # Q: 그림 아래 설명글의 가로 자리
 INK, GROUND, LAWN, ROAD, EDGE = "#111", "#f3f3ee", "#dbe7cf", "#c6c6c6", "#8c8c8c"
 FLOOR = {1: "#ffffff", 2: "#ece5d6", 3: "#d8ccb4"}
 
@@ -44,7 +49,7 @@ def apart(one, two):  # 두 변 묶음의 간격. 겹치면 0
     return min(0 if crosses(*a, *b) else min(off(a[0], *b), off(a[1], *b), off(b[0], *a), off(b[1], *a)) for a in one for b in two)
 
 
-SHAPE = [[corners(b["at"][0] + a[0], b["at"][1] + a[1], a[2], a[3]) for a in b["areas"]] for b in B]
+SHAPE = [[corners(*PLACE(b["at"], a)) for a in b["areas"]] for b in B]
 SIDES = [[(q[i], q[(i + 1) % 4]) for q in s for i in range(4)] for s in SHAPE]
 ROADS = [smooth(r["points"]) for r in M["roads"]]
 RAILS = [smooth(r) for r in M["rails"]]
@@ -54,7 +59,7 @@ WAYS = [(r["name"], r["width"], l) for r, l in zip(M["roads"], ROADS)] + [("철�
 gaps = sorted((apart(SIDES[i], SIDES[j]), B[i]["name"], B[j]["name"]) for i in range(len(B)) for j in range(i))
 near = sorted((apart(SIDES[i], list(zip(l, l[1:]))) - w / 2, b["name"], n) for i, b in enumerate(B) for n, w, l in WAYS)
 bad = ["%s ↔ %s %.1fm" % (a, b, d) for d, a, b in gaps if d < GAP] + ["%s ↔ 길 %s %.1fm" % (a, b, d) for d, a, b in near if d < ROAD_GAP]
-bad += ["%s: 크기가 4의 배수가 아님" % b["name"] for b in B if any(v % 4 for a in b["areas"] for v in a[2:4])]
+bad += ["%s: 크기는 4의 배수, 12m(3×3칸) 이상" % b["name"] for b in B if any(v % 4 or v < 12 for a in b["areas"] for v in a[2:4])]
 print("\n".join(bad) or "간격 통과: 건물 사이 최소 %.1fm (%s ↔ %s), 도로와 최소 %.1fm (%s)" % (*gaps[0], *near[0][:2]))
 
 
@@ -107,9 +112,6 @@ for r, l in zip(M["roads"], ROADS):
     strip(dr, l, r["width"] + .6, EDGE)
 for r, l in zip(M["roads"], ROADS):
     strip(dr, l, r["width"], ROAD)
-for r, l in zip(M["roads"], ROADS):
-    if r["width"] >= 6:
-        dashed(dr, l, "#ffffff", 4, 3.0, 3.0)
 for l in RAILS:
     strip(dr, l, 2.8, "#e0dbcf")
     dashed(dr, l, "#8d8371", 26, .5, 1.0)
@@ -142,8 +144,8 @@ for x, y, r in M["helipads"][:1]:
     disc(dr, x, y, r, fill="#dcdcdc", outline=INK, width=5)
 for q in ((0, 0, X(W) + MX, Y(0)), (0, Y(H), X(W) + MX, im.height), (0, 0, X(0), im.height), (X(W), 0, X(W) + MX, im.height)):  # 종이 밖으로 나간 길
     dr.rectangle(q, fill="#ffffff")
-for n in range(0, max(W, H) + 1, 10):  # 10m 눈금
-    shade, wide = ("#aeb3a8", 2) if n % 50 == 0 else ("#dadcd3", 1)
+for n in range(0, max(W, H) + 1, 5):  # 5m 눈금
+    shade, wide = ("#b4b9ae", 2) if n % 10 == 0 else ("#dfe1d8", 1)
     if n <= W:
         dr.line((X(n), Y(0), X(n), Y(H)), fill=shade, width=wide)
         for y in (Y(0) - 22, Y(H) + 22):
@@ -160,20 +162,45 @@ for b, s in zip(B, SHAPE):
     box = (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8)
     union = union.crop(box)
     im.paste(INK, box, union.filter(ImageFilter.MaxFilter(5)))
-    fill = Image.new("RGB", im.size, FLOOR[b["floors"]])
-    for q, a in zip(s, b["areas"]):  # 층수가 다른 부분
-        ImageDraw.Draw(fill).polygon(pts(q), fill=FLOOR[(a + [b["floors"]])[4]], outline="#a89c84" if len(a) > 4 else None, width=3)
+    fill = Image.new("RGB", im.size)
+    for q, f in zip(s, b["floors"]):  # 부분마다 층수가 다르다
+        ImageDraw.Draw(fill).polygon(pts(q), fill=FLOOR[f], outline="#a89c84" if len(s) > 1 else None, width=3)
     im.paste(fill.crop(box), box, union.filter(ImageFilter.MinFilter(5)))
-for x, y, w, h in M["passages"]:
-    dr.rectangle((X(x), Y(y) - 4, X(x + w), Y(y + h) + 4), fill="#dcdcdc")
-    for side in (x, x + w):
-        dashed(dr, [(side, y), (side, y + h)], INK, 5, 1.5, 1.0)
+def holes(area, doors, floor=1):  # 벽에 난 구멍들 (처음, 끝, 폭). core/site_map.gd의 _gaps와 같은 자리
+    x, y, w, h = area
+    for d in doors:
+        for i in range(d["count"]) if floor in d.get("floors", [1]) else ():
+            k = math.floor((w if d["side"] in "NS" else h) * (2 * i + 1) / (2 * d["count"]) - d["width"] / 2 + .5)
+            a, c = {"N": ((x + k, y), (1, 0)), "S": ((x + k, y + h), (1, 0)), "W": ((x, y + k), (0, 1)), "E": ((x + w, y + k), (0, 1))}[d["side"]]
+            yield a, (a[0] + c[0] * d["width"], a[1] + c[1] * d["width"]), d["width"]
+
+
+for b in B:
+    for p in b["parts"]:
+        area = PLACE(b["at"], p["area"])
+        for r in next(f for f in p["plan"] if 1 in f["floors"]).get("rooms", []):  # 1층의 방
+            q = corners(*PLACE(area, r["area"]))
+            dr.line(pts(q + q[:1]), fill="#b9b09c", width=3)
+        for one, two, _ in holes(area, p["doors"]):  # 출입구
+            dr.line(pts([one, two]), fill="#c8641e", width=9)
+U = M["under"]
+for x, y, w, h in U["halls"] + [r["area"] for r in U["rooms"]]:
+    q = corners(x, y, w, h)
+    dashed(dr, q + q[:1], "#3a6ea5", 5, 1.2, .8)
+for x, y in U["hatches"]:
+    dr.rectangle((X(x), Y(y), X(x + 4), Y(y + 8)), fill="#3a6ea5", outline=INK, width=4)
+for x, y, w, h in M["stands"]:
+    dr.rectangle((X(x), Y(y), X(x + w), Y(y + h)), fill="#ffffff", outline=INK, width=4)
+for x, y in M["towers"]:
+    disc(dr, x, y, 1.5, fill="#ffffff", outline=INK, width=5)
+    disc(dr, x, y, .7, fill=INK)
 for x, y in M["tanks"]:
-    disc(dr, x, y, 4, fill="#ffffff", outline=INK, width=5)
-disc(dr, *M["chimney"], 2.5, fill="#ffffff", outline=INK, width=5)
+    disc(dr, x, y, 3, fill="#ffffff", outline=INK, width=5)
+for x, y in M["chimneys"]:
+    disc(dr, x, y, 1.5, fill="#ffffff", outline=INK, width=5)
 for x, y, r in M["helipads"]:
     disc(dr, x, y, r - .8, outline=INK, width=4)
-    text(dr, (X(x), Y(y)), "H", int(r * 13), bold=2)
+    text(dr, (X(x), Y(y)), "H", int(r * 26), bold=2)
 
 NUMBER = {}  # 이름마다 번호 하나
 for b in B:
@@ -183,21 +210,20 @@ for y in M["yards"]:
 for r in M["roads"]:
     if r["name"]:
         text(dr, (X(r["at"][0]), Y(r["at"][1])), r["name"], 28, "#333", halo=ROAD)
-for n, x, y in (*(("관통로", x + w / 2, y + h / 2) for x, y, w, h in M["passages"]), ("굴뚝", M["chimney"][0], M["chimney"][1] + 6), ("연료 탱크", M["tanks"][1][0] + 4, M["tanks"][1][1] + 8)):
+for n, x, y in (("급수탑", M["towers"][0][0], M["towers"][0][1] - 2.4), ("굴뚝", M["chimneys"][0][0] + 3.6, M["chimneys"][0][1]), ("연료 탱크", M["tanks"][1][0], M["tanks"][1][1] + 4)):
     text(dr, (X(x), Y(y)), n, 24, "#333", halo="#ffffff")
 for b in B:
     a = max(b["areas"], key=lambda q: q[2] * q[3])
     x, y = b.get("label", (a[0] + a[2] / 2, a[1] + a[3] / 2))
     x, y = b["at"][0] + x, b["at"][1] + y
-    for q in b["areas"]:
-        if len(q) > 5:  # 큰 건물의 부분 이름
-            text(dr, (X(b["at"][0] + q[0] + q[2] / 2), Y(b["at"][1] + q[1] + q[3] / 2)), q[5], 30, "#444")
-    small = b["name"] in ("초소", "감시탑", "주유소")
-    words = [str(NUMBER[b["name"]])] if small else ["%d. %s" % (NUMBER[b["name"]], b["name"])]
-    if not small and a[2] <= 16 and "label" not in b:  # 좁은 건물은 두 줄로
+    for p, q in zip(b["parts"], b["areas"]):
+        if "name" in p:  # 큰 건물의 부분 이름
+            text(dr, (X(b["at"][0] + q[0] + q[2] / 2), Y(b["at"][1] + q[1] + q[3] / 2)), p["name"], 30, "#444")
+    words = ["%d. %s" % (NUMBER[b["name"]], b["name"])]
+    if a[2] <= 16 and "label" not in b:  # 좁은 건물은 두 줄로
         words = words[0].replace("·", "\n").replace(". ", ".\n" if a[2] <= 12 else ". ").split("\n")
     for k, w in enumerate(words):
-        text(dr, (X(x), Y(y) + (k - (len(words) - 1) / 2) * 36), w, 28 if small or len(words) > 1 else 34, bold=1)
+        text(dr, (X(x), Y(y) + (k - (len(words) - 1) / 2) * 36), w, 28 if len(words) > 1 else 34, bold=1)
 for r, line in zip(M["roads"], ROADS):  # 밖으로 이어지는 길의 화살표
     for ends in (line, line[::-1]):
         walk = [(a[0] + (b[0] - a[0]) * k / 200, a[1] + (b[1] - a[1]) * k / 200) for a, b in zip(ends, ends[1:]) for k in range(200)]
@@ -205,36 +231,153 @@ for r, line in zip(M["roads"], ROADS):  # 밖으로 이어지는 길의 화살�
         if k:
             p, back = walk[k], walk[k + 20]
             u = ((p[0] - back[0]) / math.dist(p, back), (p[1] - back[1]) / math.dist(p, back))
-            dr.polygon(pts([p, (p[0] - u[0] * 7 - u[1] * 4, p[1] - u[1] * 7 + u[0] * 4), (p[0] - u[0] * 7 + u[1] * 4, p[1] - u[1] * 7 - u[0] * 4)]), fill=INK)
-for s, x, y in [("빈 땅 · 다음 구역 자리", x, y) for x, y in ((264, 28), (463, 252), (240, 311), (26, 270))]:
+            dr.polygon(pts([p, (p[0] - u[0] * 4 - u[1] * 2.2, p[1] - u[1] * 4 + u[0] * 2.2), (p[0] - u[0] * 4 + u[1] * 2.2, p[1] - u[1] * 4 - u[0] * 2.2)]), fill=INK)
+for s, x, y in [("빈 땅 · 다음 구역 자리", x, y) for x, y in ((136, 14), (100, 156), (18, 136))]:
     text(dr, (X(x), Y(y)), s, 30, "#8a8a80")
 
-text(dr, (X(0), 50), "%s 도면 4안" % M["name"], 64, anchor="lm", bold=2)
-text(dr, (X(0), 116), "%d × %d m · 눈금 한 칸 = 10m · 위가 북쪽 · 둘레에 담이 없고 길은 밖으로 이어짐" % (W, H), 34, "#333", "lm")
+text(dr, (X(0), 50), "%s 도면" % NAME, 64, anchor="lm", bold=2)
+text(dr, (X(0), 116), "%d × %d m · 눈금 한 칸 = 5m · 위가 북쪽 · 둘레에 담이 없고 길은 밖으로 이어짐" % (W, H), 34, "#333", "lm")
 top, run = Y(H) + 74, ME["move_speed"]
 for k in range(5):
     dr.rectangle((X(k * 10), top, X(k * 10 + 10), top + 16), fill=INK if k % 2 == 0 else "#ffffff", outline=INK, width=3)
-for k in (0, 10, 50):
+for k in (0, 10, 20, 50):
     text(dr, (X(k), top + 40), "%d m" % k, 28, "#333")
-text(dr, (X(57), top + 8), "달리기 %.0f초, 걷기 %.0f초" % (50 / run, 50 / run / ME["walk_mult"]), 30, "#333", "lm")
+text(dr, (X(52), top + 8), "달리기 %.0f초, 걷기 %.0f초" % (50 / run, 50 / run / ME["walk_mult"]), 30, "#333", "lm")
+dr.line((Q(62), top + 101, Q(66), top + 101), fill="#c8641e", width=9)
+text(dr, (Q(68), top + 101), "1층 출입구", 30, anchor="lm")
+dr.rectangle((Q(90), top + 84, Q(94), top + 118), fill="#3a6ea5", outline=INK, width=4)
+dashed(dr, [(47.5, (top + 101 - MT) / C), (53.5, (top + 101 - MT) / C)], "#3a6ea5", 5, 1.2, .8)
+text(dr, (Q(109), top + 101), "지하도 입구와 지하도", 30, anchor="lm")
 for k, f in enumerate(FLOOR):
-    dr.rectangle((X(k * 20), top + 84, X(k * 20 + 6), top + 118), fill=FLOOR[f], outline=INK, width=4)
-    text(dr, (X(k * 20 + 8), top + 101), "%d층" % f, 30, anchor="lm")
+    dr.rectangle((Q(k * 20), top + 84, Q(k * 20 + 6), top + 118), fill=FLOOR[f], outline=INK, width=4)
+    text(dr, (Q(k * 20 + 8), top + 101), "%d층" % f, 30, anchor="lm")
 rows = {}
 for b in B:
     rows.setdefault(b["name"], []).append(b)
 per = math.ceil(len(rows) / 2)
 for i, (n, group) in enumerate(rows.items()):
-    px, py = X((i // per) * 135), top + 170 + (i % per) * 60
+    px, py = Q((i // per) * 175), top + 170 + (i % per) * 60
     text(dr, (px, py), "%d. %s" % (NUMBER[n], n), 34, anchor="lm", bold=1)
     size = ["%d × %d" % (max(a[0] + a[2] for a in b["areas"]) - min(a[0] for a in b["areas"]), max(a[1] + a[3] for a in b["areas"]) - min(a[1] for a in b["areas"])) for b in group]
-    text(dr, (px + 42 * C, py), "%s m, %s층%s" % (size[0], "%d~%d" % (min(a[4] for a in group[0]["areas"]), max(a[4] for a in group[0]["areas"])) if len(group[0]["areas"][0]) > 4 else group[0]["floors"], " × %d동" % len(group) if len(group) > 1 else ""), 30, "#444", "lm")
-x0, y0 = X(W - OLD[0]), top + 50  # 같은 축척으로 겹쳐 비교
-for (w, h), n in ((OLD, "지금 맵 %d × %d m" % tuple(OLD)), ((34, 19), "한 화면 34 × 19 m")):
-    dr.rectangle((x0, y0, x0 + w * C, y0 + h * C), outline=INK, width=4)
-    text(dr, (x0 + 14, y0 + h * C - 26), n, 28, anchor="lm")
-text(dr, (x0, y0 - 26), "같은 축척으로 본 크기", 30, "#333", "lm")
-im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(sys.argv[1])
+    roof = {"deck": ", 옥상", "gable": ", ∧자 지붕"}.get(max((p.get("roof", "") for p in group[0]["parts"]), key=len), "") if len(group[0]["parts"]) == 1 else ", 옥상"
+    text(dr, (px + 42 * 12, py), "%s m, %s층%s%s" % (size[0], "%d~%d" % (min(group[0]["floors"]), max(group[0]["floors"])) if len(set(group[0]["floors"])) > 1 else group[0]["floors"][0], roof, " × %d동" % len(group) if len(group) > 1 else ""), 30, "#444", "lm")
+x0, y0 = X(W - 34), top + 50  # 같은 축척의 게임 화면
+dr.rectangle((x0, y0, x0 + 34 * C, y0 + 19 * C), outline=INK, width=4)
+text(dr, (x0 + 17 * C, y0 + 9.5 * C), "게임 화면 하나 34 × 19 m", 32)
+save = lambda i, name: i.resize((i.width // 2, i.height // 2), Image.LANCZOS).save(os.path.join(sys.argv[1], name))
+save(im, "depot-map.png")
+
+# ---------- 방 도면: 층마다 하나씩. 색은 그 방의 상자 종류 ----------
+K = 28  # 1m의 화소
+KIND = {None: ("#ffffff", "상자 없음"), "crate_common": ("#efece2", "일반 상자"), "crate_med": ("#d3ead6", "의료 상자"), "crate_tool": ("#f6e3bd", "공구 상자"),
+        "crate_gear": ("#d5e1f4", "장비 상자"), "crate_tech": ("#e4d6f1", "전자 상자"), "crate_arms": ("#f5cfca", "무기 상자")}
+
+
+def label(dr, x, y, w, h, s, bold=0):  # 방 안에 들어가는 가장 큰 글자로. 길면 두 줄
+    if min(34, int((w * K - 16) / len(s))) >= 24:  # 한 줄로 넉넉하면 나누지 않는다
+        return text(dr, ((x + w / 2) * K, (y + h / 2) * K), s, min(34, int((w * K - 16) / len(s))), bold=bold, halo="#ffffff")
+    ways = [[s]] + [[s[:k].strip(), s[k:].strip()] for k in ([i for i, c in enumerate(s) if c == " "] or [len(s) // 2])]
+    size, lines = max(((min(34, int((w * K - 16) / max(len(l) for l in way)), int((h * K - 12) / len(way) / 1.25)), way) for way in ways), key=lambda t: (t[0], -len(t[1])))
+    for k, l in enumerate(lines):
+        text(dr, ((x + w / 2) * K, (y + h / 2) * K + (k - (len(lines) - 1) / 2) * size * 1.2), l, size, bold=bold, halo="#ffffff")
+
+
+def story(p, f, title):  # 부분 p의 f층 그림
+    _, _, w, h = p["area"]
+    long = ImageFont.truetype(os.path.join(ROOT, "fonts/NotoSansKR-Regular.ttf"), 34).getlength(title)
+    out = Image.new("RGB", (max(w * K + 60, int(long) + 50), h * K + 100), "#ffffff")
+    text(ImageDraw.Draw(out), (20, 34), title, 34, anchor="lm", bold=1)
+    pic = Image.new("RGB", (w * K + 1, h * K + 1), "#ffffff")
+    d = ImageDraw.Draw(pic)
+    box = lambda a, **how: d.rectangle((a[0] * K, a[1] * K, (a[0] + a[2]) * K, (a[1] + a[3]) * K), **how)
+    plan = next((q for q in p["plan"] if f in q["floors"]), {})
+    box((0, 0, w, h), fill=KIND[plan.get("loot")][0])
+    for r in plan.get("rooms", []):
+        box(r["area"], fill=KIND[r.get("loot")][0])
+    for a in plan.get("tables", []):
+        box(a, fill="#cfcfcf", outline="#999", width=2)
+    for a in plan.get("racks", []):
+        box(a, fill="#8f8f8f", outline="#666", width=2)
+    for x, y in p.get("stairs", []):
+        box((x, y, 4, 5), fill="#ffffff", outline=INK, width=8)
+        d.line(((x + 2) * K, y * K, (x + 2) * K, (y + 5) * K), fill=INK, width=4)
+        for k in range(1, 9):
+            d.line((x * K, (y + 1 + k / 2.2) * K, (x + 4) * K, (y + 1 + k / 2.2) * K), fill="#999", width=2)
+        d.line((x * K, (y + 5) * K, (x + 4) * K, (y + 5) * K), fill="#ffffff", width=9)
+    box((0, 0, w, h), outline=INK if f <= p["floors"] else "#8c8c8c", width=12 if f <= p["floors"] else 6)
+    for r in plan.get("rooms", []):
+        box(r["area"], outline=INK, width=6)
+    for area, doors, n in [((0, 0, w, h), p["doors"], f)] + [(r["area"], r["doors"], 1) for r in plan.get("rooms", [])]:
+        for a, b, wide in holes(area, doors, n):
+            d.line((a[0] * K, a[1] * K, b[0] * K, b[1] * K), fill="#c8641e" if wide == 1 else "#ffd9a8", width=12)
+    for r in plan.get("rooms", []):
+        label(d, *r["area"], r["name"])
+    if "name" in plan:  # 방으로 나누지 않은 자리의 이름: 방, 계단, 선반을 피해 가장 넓은 자리에
+        full = [r["area"] for r in plan.get("rooms", [])] + [(*s, 4, 5) for s in p.get("stairs", [])] + plan.get("racks", []) + plan.get("tables", [])
+        free = lambda q: not any(q[0] < a[0] + a[2] and a[0] < q[0] + q[2] and q[1] < a[1] + a[3] and a[1] < q[1] + q[3] for a in full)
+        spots = [(x, y, a, b) for a, b in ((12, 3), (10, 2), (8, 2), (6, 2), (4, 3), (4, 2), (3, 2)) for x in range(w - a + 1) for y in range(h - b + 1) if free((x, y, a, b))]
+        if spots:
+            label(d, *min(spots, key=lambda q: (-q[2] * q[3], abs(q[0] + q[2] / 2 - w / 2) + abs(q[1] + q[3] / 2 - h / 2))), plan["name"], 1)
+    out.paste(pic, (20, 70))
+    return out
+
+
+def sheet(blocks, wide, name, title):  # 그림들을 왼쪽부터 줄지어 놓는다
+    at, x, y, tall = [], 20, 190, 0
+    for q in blocks:
+        if x + q.width > wide:
+            x, y, tall = 20, y + tall, 0
+        at.append((x, y))
+        x, tall = x + q.width, max(tall, q.height)
+    out = Image.new("RGB", (wide, y + tall + 10), "#ffffff")
+    d = ImageDraw.Draw(out)
+    text(d, (40, 56), title, 56, anchor="lm", bold=2)
+    x = 40
+    for color, n in list(KIND.values()) + [("#8f8f8f", "키 큰 선반·기계 (시야 막음)"), ("#cfcfcf", "낮은 책상·적재물"), ("#c8641e", "여닫는 문"), ("#ffd9a8", "트인 자리")]:
+        d.rectangle((x, 116, x + 40, 150), fill=color, outline=INK, width=3)
+        text(d, (x + 52, 133), n, 30, anchor="lm")
+        x += 90 + int(d.textlength(n, font=ImageFont.truetype(os.path.join(ROOT, "fonts/NotoSansKR-Regular.ttf"), 30)))
+    for q, p in zip(blocks, at):
+        out.paste(q, p)
+    save(out, name)
+
+
+def stories(b, p):
+    title = "%d. %s" % (NUMBER[b["name"]], b["name"] if len(b["parts"]) == 1 else p["name"])
+    floors = sorted((q["floors"] for q in p["plan"]), key=min)
+    return [story(p, f[0], "%s %s" % (title, "옥상" if f[0] > p["floors"] else "·".join(map(str, f)) + "층")) for f in floors]
+
+
+FIRST = 6  # 앞의 여섯 동(보급 창고들과 사무실)은 따로 한 장에
+sheet([q for b in B[:FIRST] for p in b["parts"] for q in stories(b, p)], 3700, "depot-rooms-1.png", "%s 방 도면 ① 보급 창고와 사무실 (서쪽부터)" % NAME)
+once = {b["name"]: b for b in B[FIRST:]}
+rest = [stories(b, p) for b in once.values() for p in b["parts"]]
+sheet([q for g in sorted(rest, key=lambda g: -g[0].height) for q in g], 4000, "depot-rooms-2.png", "%s 방 도면 ② 그 밖의 건물" % NAME)
+x0, y0 = min(h[0] for h in U["halls"] + U["hatches"]) - 4, min(h[1] for h in U["hatches"]) - 4
+x1, y1 = max(h[0] + h[2] for h in U["halls"]) + 8, max(h[1] + h[3] for h in U["halls"]) + 4
+K = 28
+low = Image.new("RGB", ((x1 - x0) * K, (y1 - y0) * K), "#e9e9e9")
+d = ImageDraw.Draw(low)
+box = lambda a, **how: d.rectangle(((a[0] - x0) * K, (a[1] - y0) * K, (a[0] + a[2] - x0) * K, (a[1] + a[3] - y0) * K), **how)
+for s in SHAPE:
+    for q in s:
+        d.polygon([((x - x0) * K, (y - y0) * K) for x, y in q], fill="#dadada")
+for a in U["halls"]:
+    box((a[0] - .2, a[1] - .2, a[2] + .4, a[3] + .4), fill=INK)
+for a in U["halls"]:
+    box(a, fill="#ffffff")
+for a in U["tables"]:
+    box(a, fill="#cfcfcf", outline="#999", width=2)
+for x, y in U["hatches"]:
+    box((x, y, 4, 5), fill="#3a6ea5", outline=INK, width=5)
+    text(d, ((x + 2 - x0) * K, (y - 1.4 - y0) * K), "입구", 28)
+for r in U["rooms"]:
+    box(r["area"], fill=KIND[r["loot"]][0], outline=INK, width=6)
+    for a, b, wide in holes(r["area"], r["doors"]):
+        d.line(((a[0] - x0) * K, (a[1] - y0) * K, (b[0] - x0) * K, (b[1] - y0) * K), fill="#c8641e" if wide == 1 else "#ffd9a8", width=10)
+    x, y, w, h = r["area"]
+    label(d, x - x0, y - y0, w, h, r["name"])
+sheet([low], low.width + 40, "depot-rooms-3.png", "%s 방 도면 ③ 지하도 (회색은 땅 위의 건물)" % NAME)
 
 land = sum(a[2] * a[3] for b in B for a in b["areas"])
 print("%d × %d m = 지금 맵의 %.1f배, 건물 %d동 %d㎡ (%.0f%%), 나무 %d그루" % (W, H, W * H / (OLD[0] * OLD[1]), len(B), land, 100 * land / (W * H), trees))

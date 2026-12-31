@@ -161,9 +161,9 @@ static func ground(sim) -> float:
 	return MapGen.height(sim.layout, d.story, d.pos) if d.story >= 0 else _roof(sim, d.pos, 0.0)
 
 
-## 내 몸이 건물 밖의 땅 위에 있는지
+## 내 몸이 건물 밖의 땅이나 옥상에 있는지
 static func outdoors(sim) -> bool:
-	return sim.floor_of(sim.player.pos) == 0 and _roof(sim, sim.player.pos, 0.0) == 0.0
+	return sim.floor_of(sim.player.pos) >= 0 and _house(sim, sim.flat(sim.player.pos), sim.floor_of(sim.player.pos)).is_empty()
 
 
 ## 신호가 닿는지: 지하와 움직이는 엘리베이터에서는 조종할 수 없다
@@ -174,7 +174,7 @@ static func _linked(sim) -> bool:
 ## 돌아온 드론을 받을 수 있는지
 static func _beside_me(sim) -> bool:
 	var d: Dictionary = sim.drone
-	return d.pos.distance_to(sim.flat(sim.player.pos)) <= DOCK and (sim.floor_of(sim.player.pos) == d.story if d.story >= 0 else outdoors(sim) and d.alt <= DOCK_ALT)
+	return d.pos.distance_to(sim.flat(sim.player.pos)) <= DOCK and (sim.floor_of(sim.player.pos) == d.story if d.story >= 0 else outdoors(sim) and d.alt <= MapGen.height(sim.layout, sim.floor_of(sim.player.pos), sim.flat(sim.player.pos)) + DOCK_ALT)
 
 
 ## 몸의 가운데에서 벽에 닿기까지의 거리 (벽 두께의 절반까지)
@@ -182,10 +182,10 @@ static func _skin(sim) -> float:
 	return float(sim.rules.player.radius) + Grid.HALF
 
 
-## 평면 자리 at이 들어 있는, story층이 있는 건물 (없으면 빈 사전). wide: 건물 둘레로 이만큼까지 건물로 친다
+## 평면 자리 at이 들어 있는, 지붕 덮인 story층이 있는 건물 (없으면 빈 사전). wide: 건물 둘레로 이만큼까지 건물로 친다
 static func _house(sim, at: Vector2, story: int, wide := 0.0) -> Dictionary:
 	for b in sim.layout.get("buildings", []):
-		if story >= 0 and b.floors > story and Rect2(b.rect).grow(wide).has_point(at):
+		if story >= 0 and MapGen.covered(b) > story and Rect2(b.rect).grow(wide).has_point(at):
 			return b
 	return {}
 
@@ -193,7 +193,7 @@ static func _house(sim, at: Vector2, story: int, wide := 0.0) -> Dictionary:
 ## 그 자리 바로 아래의 지붕 높이 (없으면 0)
 static func _roof(sim, at: Vector2, wide: float) -> float:
 	var b := _house(sim, at, 0, wide)
-	return 0.0 if b.is_empty() else b.floors * Grid.STORY + ROOF
+	return 0.0 if b.is_empty() else MapGen.covered(b) * Grid.STORY + ROOF + MapGen.pitch(b, at)
 
 
 ## 축별로 움직이며 지금 높이의 벽과 담, 고도보다 높은 지붕 앞에서 멈춘다. 내 몸에서 reach보다 멀어지지 않는다 (이미 더 멀면 그 거리까지).
@@ -211,9 +211,9 @@ static func _move(sim, d: Dictionary, delta: Vector2, reach: float, enter: bool)
 		step[axis] = to[axis] - d.pos[axis]
 		var at := Grid.move_box(walls, size, d.pos, step, r).clamp(Vector2.ONE * r, Vector2(size) - Vector2.ONE * r)
 		var b := _house(sim, at, 0, _skin(sim))
-		if sim.lifts.any(func(l): return Rect2(l.rect).has_point(at)) and d.alt < over_roof(b.floors):
+		if sim.lifts.any(func(l): return Rect2(l.rect).has_point(at)) and d.alt < over_roof(MapGen.covered(b)):
 			continue  # 엘리베이터에는 들어가지 않는다
-		if b.is_empty() or (enter and b.floors > level) or d.alt >= over_roof(b.floors):
+		if b.is_empty() or (enter and MapGen.covered(b) > level) or d.alt >= over_roof(MapGen.covered(b)):
 			d.pos = at
 	var over := Vector2i(Grid.cell_of(d.pos).x - Grid.cell_of(was).x, 0)
 	if over.x != 0 and Grid.side(walls, size, Grid.cell_of(was), over) == Grid.STEP:
@@ -342,7 +342,7 @@ static func _flood(sim, b: Dictionary, start: Vector3i) -> Dictionary:
 		for dir in MapGen.SIDES:
 			var kind := Grid.side(walls, size, c, dir)
 			var m := Vector3i(n.x + dir.x, n.y + dir.y, n.z + (dir.x if kind == Grid.STEP else 0))
-			if not kind in [Grid.OPEN, Grid.STEP] or m.z < 0 or m.z >= b.floors or seen.has(m) or not (inside or b.rect.has_point(c + dir)) \
+			if not kind in [Grid.OPEN, Grid.STEP] or m.z < 0 or m.z >= MapGen.covered(b) or seen.has(m) or not (inside or b.rect.has_point(c + dir)) \
 					or Grid.is_wall(sim.sky[m.z].walls, size, c + dir):
 				continue
 			seen[m] = Vector4i(n.x, n.y, n.z, seen[n].w + 1)
@@ -374,7 +374,8 @@ static func _trail(sim, seen: Dictionary, n: Vector3i) -> Array:
 
 # ---------- 드론이 날고 보는 지도 ----------
 
-## 하늘 지도: 층 높이마다 한 장 {walls, corners}. 1층은 지금 지도에서 엄폐물을 뺀 것, 그 위는 그 층이 있는 건물만 남기고 튼 것, 맨 위는 모두 트인 하늘.
+## 하늘 지도: 층 높이마다 한 장 {walls, low, corners}. low는 위층의 낮은 엄폐물과 옥상 난간까지 있는 지도로, 총알과 던진 물건이 거기에 걸린다 (Heights).
+## 1층은 지금 지도에서 엄폐물을 뺀 것, 그 위는 그 층이 있는 건물만 남기고 튼 것, 맨 위는 모두 트인 하늘.
 ## 그래서 드론은 자기보다 높은 건물에만 가리고, 같은 높이의 창과 열린 문 안은 들여다본다. 깨진 창은 트인 자리, 엘리베이터 문은 늘 닫힌 자리다.
 ## 문이 여닫히고 창이 깨지면 Interact가 함께 고친다
 static func open_sky(sim) -> void:
@@ -391,22 +392,28 @@ static func open_sky(sim) -> void:
 					walls[i] &= ~3
 				if walls[i] > 3:
 					walls[i] = _aired(walls[i])
-		else:
+		var low := walls
+		if f > 0:
 			walls.fill(Grid.OPEN)
+			low = walls.duplicate()
 			for b in houses.filter(func(h): return h.floors > f):
 				for y in range(b.rect.position.y, b.rect.end.y + 1):
 					for x in range(b.rect.position.x, b.rect.end.x + 1):
 						var v: int = sim.layout.walls[(y + f * sim.rows) * size.x + x]
-						walls[y * size.x + x] |= _aired(v if b.rect.has_point(Vector2i(x, y)) else v & ~3)  # 남쪽과 동쪽 바깥 칸은 벽이 선 경계만
-		sim.sky.append({"walls": walls, "corners": Senses.corners(walls, size, sim.rows)[0]})
+						v = _aired(v if b.rect.has_point(Vector2i(x, y)) else v & ~3)  # 남쪽과 동쪽 바깥 칸은 벽이 선 경계만
+						low[y * size.x + x] |= v
+						if v & 3 == Grid.COVER:
+							v &= ~3
+						walls[y * size.x + x] |= _aired(v, Grid.COVER) if MapGen.on_deck(b, f) else v
+		sim.sky.append({"walls": walls, "low": low, "corners": Senses.corners(walls, size, sim.rows)[0]})
 	sim.sky[0].fences = Grid.runs(sim.sky[0].walls, size, Rect2i(Vector2i.ZERO, size), Grid.WALL) \
 			.filter(func(r): return not houses.any(func(b): return Rect2(b.rect).grow(Grid.HALF * 2.0).has_point(r.get_center())))  # 야외의 담 (Senses.shadows)
 
 
-## 칸 한 바이트에서 깨진 창을 튼다
-static func _aired(v: int) -> int:
+## 칸 한 바이트에서 깨진 창(또는 kind)을 튼다
+static func _aired(v: int, kind := Grid.SILL) -> int:
 	for shift in [2, 5]:
-		if v >> shift & 7 == Grid.SILL:
+		if v >> shift & 7 == kind:
 			v &= ~(7 << shift)
 	return v
 

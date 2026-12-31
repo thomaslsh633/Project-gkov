@@ -24,6 +24,7 @@ const Flight = preload("res://core/flight.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const Lift = preload("res://core/lift.gd")
 const BaseMap = preload("res://core/base_map.gd")
+const SiteMap = preload("res://core/site_map.gd")
 const Base = preload("res://scenes/base/base.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
@@ -155,6 +156,10 @@ func _initialize() -> void:
 		_test_hud_parts_034()
 		_test_base_060()
 		_test_sky_060()
+		_test_site_061()
+		_test_roofs_061()
+		_test_big_raid_061()
+		_test_site_data_061()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -814,7 +819,7 @@ func test_map_gen() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
 		var m := MapGen.generate(map, rng)
-		check(MapGen._all_reachable(m), "시드 %d: 모든 목표에 걸어서 도달" % seed)
+		check(MapGen.all_reachable(m), "시드 %d: 모든 목표에 걸어서 도달" % seed)
 		check(not Grid.is_wall(m.walls, m.size, m.spawn) and m.extracts.size() == 2, "시드 %d: 출발점·탈출 지점" % seed)
 		var area: float = map.size[0] * map.size[1] / 1000.0
 		var deep := func(o): return o.cell.y >= m.size.y - m.rows  # 지하의 것
@@ -2575,6 +2580,189 @@ func _test_base_060() -> void:
 	base.free()
 
 
+## 0.61: 도면대로 세운 보급 기지. 건물과 나무는 늘 같고, 1층은 어디든 걸어서 닿으며, 위층은 겉만 있다
+func _test_site_061() -> void:
+	var map: Dictionary = db.maps.depot
+	var first := {}
+	for seed in [1, 2]:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var L := SiteMap.build(db.sites.depot, map, rng)
+		check(MapGen.all_reachable(L) and L.extracts.size() == 3 and not L.spawn in L.extracts, "보급 기지 시드 %d: 상자·적·탈출 지점에 모두 걸어서 닿음" % seed)
+		check(L.enemies.size() >= 15 and L.enemies.all(func(e): return e.cell.distance_to(L.spawn) >= float(map.spawn_safe_radius)) and L.crates.size() >= int(map.crate_count[0]) * 0.9, "시드 %d: 적 %d, 상자 %d" % [seed, L.enemies.size(), L.crates.size()])
+		if first.is_empty():
+			first = L
+		else:
+			check(L.scenery.trees == first.scenery.trees and L.buildings.map(func(b): return b.rect) == first.buildings.map(func(b): return b.rect), "건물과 나무의 자리는 시드가 달라도 같음")
+			check(range(L.walls.size()).all(func(i): return L.walls[i] & 3 != Grid.WALL or first.walls[i] & 3 == Grid.WALL), "벽과 선반의 자리도 같음")
+	# 층마다 빈 칸 모두, 옥상과 지하도까지: 목표로 삼아 닿는지 본다 (계단실의 반 층은 위아래층의 것이라 뺀다)
+	var cells := []
+	for b in first.buildings:
+		for f in b.floors:
+			cells.append_array(range(b.rect.get_area()).map(func(i): return b.rect.position + Vector2i(i % b.rect.size.x, i / b.rect.size.x + f * first.rows)).filter(func(c): return not MapGen.in_well(b, c - Vector2i(0, f * first.rows))))
+	for r in first.under.halls + first.under.rooms:
+		cells.append_array(range(r.get_area()).map(func(i): return r.position + Vector2i(i % r.size.x, i / r.size.x + first.size.y - first.rows)))
+	cells = cells.filter(func(c): return Grid.at(first.walls, first.size, c) == Grid.OPEN)
+	check(cells.size() > 10000 and MapGen.all_reachable(first.merged({"crates": cells.map(func(c): return {"cell": c})}, true)), "모든 층의 모든 방, 옥상, 지하도에 걸어서 닿음 (%d칸)" % cells.size())
+	check(first.doors.all(func(d): return [d.cell, d.cell + d.dir].all(func(c): return not Grid.is_wall(first.walls, first.size, c))), "문 앞은 막히지 않음")
+	var tables: Array = first.crates.map(func(c): return c.table)
+	check(["crate_common", "crate_tool", "crate_tech", "crate_gear"].all(func(t): return t in tables), "방의 쓰임대로 다른 상자")
+	check(first.buildings.all(func(b): return b.kind == "hatch" or mini(b.rect.size.x, b.rect.size.y) >= 12), "지하도 입구를 뺀 건물은 모두 3×3칸(12m) 이상")
+	var windows := 0
+	var bad := []
+	for b in first.buildings:
+		for f in b.floors:
+			for dir in MapGen.SIDES:
+				var row := MapGen.face(b.rect, dir)
+				for k in row.size():
+					var c: Vector2i = row[k] + Vector2i(0, f * first.rows)
+					var kind := Grid.side(first.walls, first.size, c, dir)
+					windows += int(kind == Grid.WINDOW)
+					if kind == Grid.WINDOW and (not k % MapGen.BAY in [1, 2] or MapGen.on_deck(b, f) and not first.buildings.any(func(o): return o.rect.has_point(row[k] + dir))) \
+							or kind == Grid.OPEN and (k in [0, row.size() - 1] or f > 0 and Grid.is_wall(first.walls, first.size, c + dir)) \
+							or kind == Grid.COVER and not MapGen.on_deck(b, f):
+						bad.append([b.name, f, dir, k])
+	check(windows > 300 and bad.is_empty(), "창은 4m마다 가운데 두 칸(옥상 쪽으로는 더 높은 이웃만), 출입구는 모서리에서 떨어져, 위층은 이웃 건물로만 트이고, 난간은 옥상에만 %s" % [bad.slice(0, 3)])
+	var ammo: Dictionary = first.buildings.filter(func(b): return b.get("blind", false))[0]
+	check(MapGen.SIDES.all(func(d): return MapGen.face(ammo.rect, d).all(func(c): return Grid.side(first.walls, first.size, c, d) != Grid.WINDOW)), "탄약고에는 창이 없음")
+	var gaps := func(b: Dictionary, dir: Vector2i) -> Array:
+		return range(b.rect.size.x).filter(func(k): return Grid.side(first.walls, first.size, MapGen.face(b.rect, dir)[k], dir) == Grid.OPEN)
+	var food: Dictionary = first.buildings.filter(func(b): return b.name == "식량 창고")[0]
+	var open: Array = gaps.call(food, Vector2i.UP)
+	check(open == [10, 11, 12, 13] and gaps.call(food, Vector2i.DOWN) == open, "식량 창고 앞뒤의 출입구는 벽 한가운데 %s" % [open])
+	var line := SiteMap.smooth([[0, 0], [10, 0], [10, 10]])
+	check(line[0] == Vector2.ZERO and line[-1] == Vector2(10, 10) and not Vector2(10, 0) in line and range(1, line.size() - 1).all(func(i): return absf(angle_difference((line[i] - line[i - 1]).angle(), (line[i + 1] - line[i]).angle())) < 0.5), "꺾인 길을 둥글게")
+
+
+## 작은 도면: 2층 옥상 집(20, 8), ∧자 지붕 집(44, 8), 지하도
+func _small_site() -> Dictionary:
+	var hall := [{"side": "S", "count": 1.0, "width": 2.0}]
+	return SiteMap.build({"size": [64.0, 64.0], "exits": [[4.0, 4.0], [60.0, 4.0], [4.0, 60.0], [60.0, 60.0]], "roads": [], "rails": [], "paths": [[[0.0, 40.0], [64.0, 40.0]]], "lawns": [], "groves": [], "yards": [],
+		"helipads": [], "tanks": [], "chimneys": [], "towers": [[58.0, 30.0]], "stands": [],
+		"buildings": [{"name": "옥상 집", "at": [20.0, 8.0], "parts": [{"area": [0.0, 0.0, 12.0, 12.0], "floors": 2.0, "roof": "deck", "doors": hall, "stairs": [[0.0, 0.0]], "plan": [{"floors": [1.0, 2.0]}, {"floors": [3.0], "rooms": [{"name": "물탱크실", "area": [8.0, 0.0, 4.0, 4.0], "doors": [{"side": "S", "count": 1.0, "width": 1.0}]}]}]}]},
+			{"name": "∧ 집", "at": [44.0, 8.0], "parts": [{"area": [0.0, 0.0, 8.0, 16.0], "floors": 1.0, "roof": "gable", "doors": hall, "plan": [{"floors": [1.0]}]}]}],
+		"under": {"halls": [[40.0, 45.0, 20.0, 4.0]], "hatches": [[42.0, 40.0]], "rooms": [{"name": "방공호", "area": [48.0, 49.0, 8.0, 8.0], "doors": [{"side": "N", "count": 1.0, "width": 2.0}], "loot": "crate_common"}]}},
+		db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0]}, true), RandomNumberGenerator.new())
+
+
+## 0.61: 걸어 다니는 옥상, ∧자 지붕, 지하도
+func _test_roofs_061() -> void:
+	var L := _small_site()
+	var lo := _raid_loadout()
+	lo.equipment.drone = Inventory.new_stack(db.items, "drone_scout", 1)
+	var sim = RaidSim.new(db, "depot", lo, 1, L)
+	sim.enemies = []
+	var home: Dictionary = L.buildings[0]
+	var cabin: Dictionary = L.buildings[1]
+	check(home.floors == 3 and MapGen.covered(home) == 2 and L.size.y == 64 * 4 and sim.under_row == 64 * 3, "옥상은 지붕 덮인 층 위의 한 층, 지하는 맨 끝")
+	var deck := Vector2(0, 128)
+	var edge := Vector2(26.5, 19.4) + deck
+	var way := func(to: Vector2) -> bool: return not sim.astar.get_id_path(sim.point_id(Vector2i(26, 30)), sim.point_id(Vector2i(to))).is_empty()
+	check(way.call(edge) and way.call(Vector2(52, 53 + 192)), "계단으로 옥상과 지하도에 감")
+	# 옥상에서 내려다보기: 난간에 붙어야 땅이 보이고, 바로 아래층은 안 보이고, 하늘은 트였다
+	var foe := Vector2(26.5, 30.5)
+	check(Heights.sight(sim, edge, foe) and Heights.sight(sim, foe, edge) and not Heights.sight(sim, Vector2(26.5, 10.5) + deck, foe), "난간에서만 땅이 보임")
+	check(not Heights.sight(sim, edge, Vector2(27.5, 14.5) + Vector2(0, 64)), "옥상 바닥이 아래층을 가림")
+	check(Heights.ray(sim, Vector2(26, 14), 7.2, Vector2.RIGHT, 0.5, 30.0) == 30.0 and Heights.ray(sim, Vector2(26, 14), 4.2, Vector2.RIGHT, 1.0, 30.0) < 3.0, "옥상 위로는 하늘, 2층 위로는 천장")
+	var up: float = (6.0 + Heights.CHEST - 0.5 - Heights.CHEST) / 10.5  # 난간 높이로 드는 총알
+	check(Heights.ray(sim, foe, Heights.CHEST, Vector2.UP, up, 13.0) == 13.0 and Heights.ray(sim, foe, Heights.CHEST, Vector2.UP, up, 13.0, 2.0) < 10.6, "낮게 난 총알은 난간에 막힘")
+	sim.player.pos = edge
+	sim.player.facing = Vector2.DOWN
+	sim.enemies = [_idle_enemy(foe, Vector2.DOWN)]
+	_run(sim, 2.0, {"aim": Vector2.DOWN, "fire": true})
+	check(sim.enemies[0].hp < 80.0, "옥상에서 쏘아 땅의 적을 맞힘")
+	sim.enemies = []
+	# 던지기: 난간을 넘기면 땅으로, 옥상 안에서는 옥상에
+	sim.player.pos = edge
+	sim.player.facing = Vector2.DOWN
+	var far := Throwables.spot(sim, "throw_frag", 1.0)
+	check(sim.floor_of(far.pos) == 0 and far.pos.y > 22.0, "난간 너머 땅으로 던짐 %s" % far.pos)
+	sim.player.pos = Vector2(30.5, 18.5) + deck
+	sim.player.facing = Vector2.UP
+	var near := Throwables.spot(sim, "throw_frag", 0.0)
+	check(sim.floor_of(near.pos) == 2 and absf(near.y) < 0.05 and not near.way[-1].roof, "옥상 바닥에 떨어짐 %s %.2f" % [near.pos, near.y])
+	# 드론: 옥상에서 띄우고 옥상으로 돌아온다. ∧자 지붕은 용마루까지 넘는다
+	check(Drone.outdoors(sim), "옥상은 바깥")
+	sim.player.pos = Vector2(28.5, 14.5) + deck
+	sim.tick(0.05, {"drone": true})
+	_run(sim, 1.0, {"climb": 1.0})
+	check(sim.drone.story == -1 and sim.drone.alt > 8.0, "옥상 위로 날아오름 %.1f" % sim.drone.alt)
+	_run(sim, 2.2, {"move": Vector2.RIGHT, "climb": -1.0})
+	var over: float = Drone.over_roof(1)
+	check(cabin.rect.has_point(Vector2i(sim.drone.pos)) and sim.drone.alt >= over + MapGen.pitch(cabin, sim.drone.pos) - 0.01, "∧자 지붕의 기울기를 따라 넘음 %s %.2f" % [sim.drone.pos, sim.drone.alt])
+	sim.tick(0.05, {"drone": true})
+	_run(sim, 8.0)
+	check(sim.drone.is_empty(), "옥상의 나에게 돌아옴 %s" % [sim.drone])
+	check(is_equal_approx(MapGen.pitch(cabin, Vector2(48, 12)), 1.4) and is_equal_approx(MapGen.pitch(cabin, Vector2(46, 12)), 0.7) and MapGen.pitch(cabin, Vector2(44, 12)) == 0.0 and MapGen.pitch(home, Vector2(26, 14)) == 0.0, "용마루는 긴 쪽을 따라")
+	var blocks := RaidBlocks.new()
+	root.add_child(blocks)
+	blocks.setup(L, sim.doors, sim.lifts)
+	var roof: Array = blocks._houses.map(func(h): return h.layers[-1].multimesh)
+	check(roof[0].instance_count == 2 and roof[1].mesh is PrismMesh and blocks._houses[0].layers.size() == 4, "옥상에는 계단탑과 옥탑방의 지붕만, ∧자 지붕은 세모 기둥")
+	blocks.free()
+
+
+## 0.61: 큰 맵에서도 시야 그림이 나를 따라오고, 먼 적은 쉰다
+func _test_big_raid_061() -> void:
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "depot", _raid_loadout(), load("res://skins/player.png"), 1, {})
+	raid.set_physics_process(false)
+	raid.set_process(false)
+	var sim = raid.sim
+	var half: float = Raid.MASK_M / 2.0
+	var ok := true
+	for at in [Vector2(120, 72), Vector2(127, 77), Vector2(142, 77), Vector2(3.5, 53.5), Vector2(236, 148)]:
+		sim.player.pos = at
+		raid._process(0.03)
+		var c: Vector2 = raid._mask_at
+		var edge := Vector2(sim.layout.size.x, sim.rows)
+		var rest: Vector2 = (at - c - Vector2(half, half)).abs()  # 지도 끝에서는 밀려도 된다: 그 너머에는 볼 것이 없다
+		ok = ok and c == c.round() and raid._blocks.mat.get_shader_parameter("corner") == c and Rect2(Vector2.ZERO, edge).encloses(Rect2(c, Vector2(half, half) * 2.0)) \
+				and (rest.x <= Raid.MASK_SLACK or c.x in [0.0, edge.x - half * 2.0]) and (rest.y <= Raid.MASK_SLACK or c.y in [0.0, edge.y - half * 2.0])
+	check(ok, "시야 그림이 늘 내 둘레를 덮음")
+	var drones: Array = db.items.values().filter(func(it): return it.has("drone")).map(func(it): return it.drone)
+	var best: float = maxf(float(db.rules.vision.range), drones.map(func(d): return float(d.vision)).max()) * db.conditions.values().map(func(c): return float(c.vision)).max()
+	check(half - Raid.MASK_SLACK >= best, "시야 그림이 시야 거리(%.0fm)보다 넓음" % best)
+	check(drones.all(func(d): return EnemyAI.ASLEEP >= d.signal + d.vision) and EnemyAI.ASLEEP > float(db.rules.noise.shot), "적이 쉬는 거리는 드론으로도 못 보는 거리")
+	raid.queue_free()
+	var L := _room_layout(100, 12)
+	var walks := func(far: float) -> bool:
+		var s = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+		s.player.pos = Vector2(4.5, 6.5)
+		s.enemies = [_idle_enemy(Vector2(4.5 + far, 6.5), Vector2.RIGHT)]
+		s.enemies[0].wait_t = 0.0
+		_run(s, 3.0)
+		return s.enemies[0].pos != Vector2(4.5 + far, 6.5)
+	check(walks.call(EnemyAI.ASLEEP - 10.0) and not walks.call(EnemyAI.ASLEEP + 5.0), "70m 안의 적은 순찰하고 더 먼 적은 쉼")
+
+
+func _test_site_data_061() -> void:
+	for case in [
+		[func(d): d.maps.depot.site = "nowhere", "maps/depot: site 'nowhere' 없음"],
+		[func(d): d.maps.depot.erase("site"), "maps/depot: site가 없으면"],
+		[func(d): d.maps.factory.erase("large"), "maps/factory: site가 없으면 [\"large\"]가 있어야 함"],
+		[func(d): d.sites.depot.buildings[6].parts[0].area = [0.0, 0.0, 18.0, 44.0], "'차량 정비고'의 가로와 세로는 4의 배수"],
+		[func(d): d.sites.depot.buildings[7].at = [232.0, 150.0], "'생활관'이 지도를 벗어나거나"],
+		[func(d): d.sites.depot.buildings[8].at = [131.0, 110.0], "'생활관'이 지도를 벗어나거나 다른 건물과 겹침"],
+		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].side = "동", "'생활관'의 doors.side는"],
+		[func(d): d.sites.depot.buildings[7].parts[0].doors[0].count = 11.0, "'생활관'의 E쪽 출입구가 벽보다 넓음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].erase("stairs"), "'생활관'은 위층이나 옥상이 있는데 stairs가 없음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[0].area = [3.0, 0.0, 5.0, 5.0], "'생활관'의 방 '화장실'이 건물을 벗어나거나 다른 방·계단과 겹침"],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[1].loot = "gold", "'생활관': loot 'gold' 없음"],
+		[func(d): d.sites.depot.buildings[7].parts[0].plan[1].floors = [2.0], "'생활관'의 plan은 1~3층을 한 번씩"],
+		[func(d): d.sites.depot.buildings[7].parts[0].roof = "dome", "'생활관'의 roof는 deck이나 gable"],
+		[func(d): d.sites.depot.under.hatches[0] = [10.0, 20.0], "아래(y = 25)에서 시작하는 복도가 없음"],
+		[func(d): d.sites.depot.under.rooms[0].area = [30.0, 85.0, 8.0, 8.0], "'탄약 이송실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
+		[func(d): d.sites.depot.exits = [[4.0, 101.0]], "sites/depot: exits는 지도 안에 4곳 이상"],
+		[func(d): d.sites.depot.roads[0].points = [[1.0, 1.0]], "길과 철길은 점이 2개 이상"],
+		[func(d): d.sites.depot.buildings[2].parts[0].floors = 9.0, "drone.alt_max는 depot의 가장 높은 지붕을"],
+	]:
+		var bad: Dictionary = db.duplicate(true)
+		case[0].call(bad)
+		check(case[1] in _errs(bad), "도면 검사: %s\n   → %s" % [case[1], _errs(bad).left(200)])
+
+
 ## 0.60 시각과 날씨: 시간대와 날씨 겹치기, 침대, 출격 뒤 흐르는 시간, 저장, 침대 화면
 func _test_sky_060() -> void:
 	var names := {}
@@ -2987,7 +3175,7 @@ func _test_tiles_017() -> void:
 		var closed: Dictionary = m.duplicate(true)
 		Grid.put_side(closed.walls, m.size, locked[0].cell, locked[0].dir, Grid.WALL)
 		closed.crates = good
-		check(not MapGen._all_reachable(closed), "시드 %d: 문을 열어야만 들어감" % seed)
+		check(not MapGen.all_reachable(closed), "시드 %d: 문을 열어야만 들어감" % seed)
 		var kinds := [0, 0, 0, 0]
 		for i in m.rows * m.size.x:
 			kinds[m.walls[i] & 3] += 1
@@ -3768,8 +3956,8 @@ func _tower_layout(wide := 24, floors := 3) -> Dictionary:
 	var b := {"kind": "house", "rect": Rect2i(5, 5, 10, 9), "floors": floors, "stairs": [Vector2i(6, 5)]}
 	L.buildings = [b]
 	for f in floors:
-		MapGen._shell(L.walls, L.size, Rect2i(b.rect.position + Vector2i(0, 24 * f), b.rect.size))
-		MapGen._stairwell(L.walls, L.size, Vector2i(6, 5 + 24 * f), f, floors)
+		MapGen.shell(L.walls, L.size, Rect2i(b.rect.position + Vector2i(0, 24 * f), b.rect.size))
+		MapGen.stairwell(L.walls, L.size, Vector2i(6, 5 + 24 * f), f, floors)
 	for x in [10, 11]:  # 남쪽 출입구
 		Grid.put_side(L.walls, L.size, Vector2i(x, 13), Vector2i.DOWN, Grid.OPEN)
 	return L
@@ -3782,7 +3970,7 @@ func _test_throw_054() -> void:
 	Grid.put_side(T.walls, T.size, Vector2i(14, 48 + 11), Vector2i.RIGHT, Grid.WINDOW)
 	T.buildings.append({"kind": "house", "rect": Rect2i(24, 5, 8, 9), "floors": 2, "stairs": []})  # 옆 건물: 두 층의 창이 마주 본다
 	for f in 2:
-		MapGen._shell(T.walls, T.size, Rect2i(24, 5 + 24 * f, 8, 9))
+		MapGen.shell(T.walls, T.size, Rect2i(24, 5 + 24 * f, 8, 9))
 		Grid.put_side(T.walls, T.size, Vector2i(24, 24 * f + 11), Vector2i.LEFT, Grid.WINDOW)
 	var sim := RaidSim.new(db, "factory", _raid_loadout(), 1, T)
 	sim.player.facing = Vector2.RIGHT
@@ -3806,7 +3994,7 @@ func _test_throw_054() -> void:
 	var low := _tower_layout(44)
 	Grid.put_side(low.walls, low.size, Vector2i(14, 24 + 11), Vector2i.RIGHT, Grid.WINDOW)
 	low.buildings.append({"kind": "house", "rect": Rect2i(18, 5, 12, 12), "floors": 1, "stairs": []})
-	MapGen._shell(low.walls, low.size, Rect2i(18, 5, 12, 12))
+	MapGen.shell(low.walls, low.size, Rect2i(18, 5, 12, 12))
 	var eaves := RaidSim.new(db, "factory", _raid_loadout(), 1, low)
 	eaves.player.facing = Vector2.RIGHT
 	eaves.player.pos = Vector2(14.5, 24 + 11.5)
@@ -4171,6 +4359,8 @@ func _test_aim_down_057() -> void:
 	sim.player.pos = Vector2(14.6, 24 + 11.5)
 	sim.tick(0.03, {"move": Vector2(0.3, 0)})
 	check(sim.player.aim_story == 1, "겨누지 않고 걸을 때는 내 층")
+	sim.tick(0.03, {})
+	check(sim.player.aim_story == 1, "가만히 서 있을 때도 내 층")
 
 	# 고를 수 있는 층: 땅에서는 3층까지, 5층에서는 1~5층 모두
 	check(sim.top_story == 4 and aim.call(Vector2(30.5, 11.5), 1.0, 4).story_pick == 2 and sim.hud().top_story == 2, "땅에서 올려 겨누는 것은 3층까지: %d층" % (sim.player.story_pick + 1))
@@ -4189,7 +4379,7 @@ func _test_aim_down_057() -> void:
 	# 옆 건물: 같은 높이에 있으면 내 층 그대로, 3층에서 2층을 고르면 앞의 담과 상관없이 그 창으로
 	T.buildings.append({"kind": "house", "rect": Rect2i(28, 5, 8, 9), "floors": 3, "stairs": []})
 	for f in 3:
-		MapGen._shell(T.walls, T.size, Rect2i(28, 5 + 24 * f, 8, 9))
+		MapGen.shell(T.walls, T.size, Rect2i(28, 5 + 24 * f, 8, 9))
 		Grid.put_side(T.walls, T.size, Vector2i(28, 24 * f + 11), Vector2i.LEFT, Grid.WINDOW)
 	for y in range(8, 15):
 		Grid.put_side(T.walls, T.size, Vector2i(18, y), Vector2i.LEFT, Grid.WALL)
@@ -4567,12 +4757,12 @@ func _test_under_024() -> void:
 				if MapGen.is_void(m.walls, m.size, u, c + dir, top):
 					want[Vector2(c) + Vector2(0.5, 0.5) + Vector2(dir) * 0.5] = true
 					odd += 0 if Grid.side(m.walls, m.size, c + Vector2i(0, top), dir) == Grid.WALL or u.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c)) else 1
-		sealed += 0 if MapGen._all_reachable(probe) else 1
+		sealed += 0 if MapGen.all_reachable(probe) else 1
 		probe.crates = [loot[0]]
 		for p in u.stairs:
 			for y in MapGen.LANDING:
 				Grid.put_side(probe.walls, m.size, p + Vector2i(2, y), Vector2i.LEFT, Grid.WALL)
-		leaky += 1 if MapGen._all_reachable(probe) else 0
+		leaky += 1 if MapGen.all_reachable(probe) else 0
 
 		var blocks := RaidBlocks.new()
 		blocks._layout = m
@@ -5545,7 +5735,7 @@ func _test_new_data_033() -> void:
 	_find_button(h, "둘째 상인").pressed.emit()
 	check(h.trader_id == "second", "더한 상인을 고를 수 있음")
 	h.open_page("deploy")
-	check(d.maps.size() == 2 and h.find_children("*", "Button", true, false).any(func(b): return "작은 지역" in b.text and "★★★★★" in b.text), "더한 지역이 출격 화면에 나옴 (위험도 5)")
+	check(d.maps.size() == db.maps.size() + 1 and h.find_children("*", "Button", true, false).any(func(b): return "작은 지역" in b.text and "★★★★★" in b.text), "더한 지역이 출격 화면에 나옴 (위험도 5)")
 	h.free()
 	g.free()
 	GameState.delete_slot(SAVE)
@@ -7898,10 +8088,10 @@ func _test_buildings() -> void:
 					var c := part.position + Vector2i(i % part.size.x, i / part.size.x)
 					if Grid.at(m.walls, m.size, c) == Grid.OPEN and not MapGen.in_well(b, Vector2i(c.x, c.y % m.rows)):
 						probe.crates.append({"cell": c})
-		sealed += 0 if MapGen._all_reachable(probe) else 1
+		sealed += 0 if MapGen.all_reachable(probe) else 1
 		for c in above:
 			shut.crates = [c]
-			only_stairs = only_stairs and not MapGen._all_reachable(shut)
+			only_stairs = only_stairs and not MapGen.all_reachable(shut)
 	check(range_ok, "대형 3층 건물 1~2동, 2층 건물, 격자 크기")
 	check(sealed == 0, "건물 안에 막힌 방이 없음 (방·칸막이·계단)")
 	check(only_stairs and on_steps == 0 and upper_loot, "위층은 계단으로만, 계단실은 비움, 위층마다 상자")

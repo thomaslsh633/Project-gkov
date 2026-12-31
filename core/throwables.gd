@@ -10,6 +10,7 @@ const Ally = preload("res://core/ally.gd")
 const Interact = preload("res://core/interact.gd")
 const Supplies = preload("res://core/supplies.gd")
 const Heights = preload("res://core/heights.gd")
+const MapGen = preload("res://core/map_gen.gd")
 const Flight = preload("res://core/flight.gd")
 
 const SILL := 0.3  # 창 너머로 던지면 벽에서 적어도 이만큼 밖에 떨어진다 (m)
@@ -37,7 +38,9 @@ static func _over(sim, go: Vector2) -> Dictionary:
 	var from: Vector2 = sim.flat(sim.player.pos)
 	var dir := go.normalized()
 	var story: int = sim.floor_of(sim.player.pos)
-	var out := Heights.through(Rect2(Heights.house(sim, from).rect), from, dir).y
+	var home := Heights.house(sim, from)
+	var deck := MapGen.on_deck(home, story)
+	var out := Heights.through(Rect2(home.rect), from, dir).y
 	if go.length() < out + SILL:
 		return {}
 	var stories := range(mini(story, Heights.house(sim, from + go).get("floors", 1) - 1), 0, -1)
@@ -46,14 +49,14 @@ static func _over(sim, go: Vector2) -> Dictionary:
 	for k in stories if sim.player.aim_story > 0 else []:
 		for hump in Flight.HUMPS:
 			var shot := Flight.aim(pr, go, (story - k) * Grid.STORY, hump)
-			if Flight.clears(pr, shot, out):
+			if Flight.clears(pr, shot, out, deck):
 				var end: Dictionary = Flight.path(sim, sim.player.pos, shot, shot.sec - 0.01)[-1]
 				if end.flat.distance_to(from + shot.v * shot.sec) < SILL and sim.floor_of(end.pos) == k and not end.roof:
 					return shot
 	for i in 12:
 		for hump in Flight.HUMPS:
 			var shot := Flight.aim(pr, go + dir * i * 0.5, story * Grid.STORY, hump)
-			if shot.v.length() * shot.sec > out + SILL and Flight.clears(pr, shot, out):
+			if shot.v.length() * shot.sec > out + SILL and Flight.clears(pr, shot, out, deck):
 				return shot
 	return {}
 

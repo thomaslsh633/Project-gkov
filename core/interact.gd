@@ -138,7 +138,8 @@ static func set_door(sim, d: Dictionary, open: bool) -> void:
 static func _put_sky(sim, cell: Vector2i, dir: Vector2i, kind: int) -> void:
 	var story: int = sim.floor_of(cell)
 	if story >= 0 and not sim.sky.is_empty():
-		Grid.put_side(sim.sky[story].walls, Vector2i(sim.layout.size.x, sim.rows), cell - Vector2i(0, story * sim.rows), dir, kind)
+		for map in ["walls", "low"]:
+			Grid.put_side(sim.sky[story][map], Vector2i(sim.layout.size.x, sim.rows), cell - Vector2i(0, story * sim.rows), dir, kind)
 
 
 ## 문 한가운데 at, 문이 선 쪽 dir

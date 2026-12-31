@@ -66,12 +66,26 @@ const SHAPE := {
 	"maps": {"*": {
 		"id": "text", "name": "text", "danger": "int>0", "time_limit_sec": "num>0", "extract_hold_sec": "num>0",
 		"crate_search_sec": "num>0", "body_search_sec": "num>0", "spawn_safe_radius": "num>0", "enemy_spacing": "num>0",
-		"size": ["int>0", 2], "enemies": ["text"], "enemy_per_1000_cells": "range", "squad": {"share": "num>=0", "size": "range", "radius": "int>0"}, "crate_tables": ["text"], "crate_count": "range",
-		"buildings": "range", "two_story": "range", "large": {"count": "range", "floors": "int>0", "length": "range"},
-		"fences": "range", "cover": "range", "grass": "range",
+		"enemies": ["text"], "enemy_per_1000_cells": "range", "squad": {"share": "num>=0", "size": "range", "radius": "int>0"}, "crate_count": "range",
+		"cover": "range", "grass": "range",
+		"site?": "text",  # 도면대로 세우는 맵이면 sites.json의 id. 없으면 아래의 값으로 무작위로 만든다
+		"size?": ["int>0", 2], "buildings?": "range", "two_story?": "range", "large?": {"count": "range", "floors": "int>0", "length": "range"}, "fences?": "range", "crate_tables?": ["text"],
 		"under?": {"stairs": "range", "crates": "range", "enemies": "range", "crate_tables": ["text"]},  # 지하 시설
 		"vault?": {"key": "text", "table": "text"},  # 잠긴 방
 		"npcs?": ["text"],  # 출발점 근처에 서 있다
+	}},
+	"sites": {"*": {  # 대형 맵의 도면 (core/site_map.gd, tools/site_plan.py)
+		"id": "text", "legend?": "text", "size": ["int>0", 2], "exits": [["int>=0", 2]],
+		"roads": [{"name": "text", "at": ["num", 2], "width": "num>0", "points": [["num", 2]]}], "rails": [[["num", 2]]], "paths": [[["num", 2]]],  # at: 그림에서 이름을 적을 자리
+		"lawns": [[["num", 2]]], "groves": [[["num", 2]]], "yards": [{"name": "text", "area": [["num", 2]], "grass?": "flag", "marks?": "flag"}],  # marks: 줄 맞춤 선
+		"helipads": [["num>0", 3]], "tanks": [["num", 2]], "chimneys": [["num", 2]], "towers": [["num", 2]],
+		"stands": [["int>=0", 4]],
+		"under?": {"halls": [["int>=0", 4]], "hatches": [["int>=0", 2]], "tables?": [["int>=0", 4]],
+			"rooms": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0"}], "loot": "text"}]},
+		"buildings": [{"name": "text", "at": ["int>=0", 2], "label?": ["num", 2], "blind?": "flag",  # blind: 창이 없다
+			"parts": [{"name?": "text", "area": ["int>=0", 4], "floors": "int>0", "roof?": "text", "doors": [{"side": "text", "count": "int>0", "width": "int>0", "floors?": ["int>0"]}], "stairs?": [["int>=0", 2]],
+				"plan": [{"floors": ["int>0"], "name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
+					"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0"}], "loot?": "text"}]}]}]}],
 	}},
 	"conditions": {"*": {"id": "text", "name": "text", "from?": "int>=0", "weight?": "num>0", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},
 	"difficulty": {"*": {

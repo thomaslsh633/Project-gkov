@@ -207,7 +207,9 @@ static func _cross(sim, from: Vector2, alt: float, dir: Vector2, rise: float, fa
 			low = cover_from - leg.a
 		elif rise < 0.0 and leg.k == 0:
 			low = maxf(cover_from, (alt - BODY) / -rise) - leg.a
-		var go := Grid.ray(sim.layout.walls if leg.k == 0 else sim.sky[leg.k].walls, size, at, dir, leg.b - leg.a, low)
+		elif rise > 0.0 and leg.k > 0:  # 옥상의 난간도 창턱처럼 올려 쏜 총알을 받는다
+			low = cover_from - leg.a
+		var go := Grid.ray(sim.layout.walls if leg.k == 0 else sim.sky[leg.k].low, size, at, dir, leg.b - leg.a, low)
 		if leg.k < sim.sky.size() - 1:  # 맨 위 지도는 트인 하늘이라 창이 없다
 			var row := Vector2(0, leg.k * sim.rows)
 			for w in Grid.windows(sim.layout.walls, sim.layout.size, at + row, at + row + dir * go):
@@ -245,7 +247,7 @@ static func _legs(sim, from: Vector2, alt: float, dir: Vector2, rise: float, far
 			break
 		t = edge
 		var slab := maxi(k, k + signi(int(signf(rise))))  # 넘는 것은 이 층의 바닥판 (또는 그 아래 건물의 지붕)
-		if sim.layout.get("buildings", []).any(func(b): return b.floors >= slab and Rect2(b.rect).has_point(from + dir * t)):
+		if sim.layout.get("buildings", []).any(func(b): return MapGen.covered(b) >= slab and Rect2(b.rect).has_point(from + dir * t)):
 			break
 		k += int(signf(rise))
 	return out

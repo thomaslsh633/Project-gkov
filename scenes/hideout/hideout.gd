@@ -415,8 +415,9 @@ func _deploy_page(profile: Dictionary) -> void:
 		maps.add_child(b)
 	var m: Dictionary = db.maps[map_id]
 	var enemies := PackedStringArray()
-	for e in m.enemies:
-		enemies.append(db.enemies[e].name)
+	for e in m.enemies:  # 같은 적이 여러 번 적혀 있으면 그만큼 자주 나온다
+		if not db.enemies[e].name in enemies:
+			enemies.append(db.enemies[e].name)
 	maps.add_child(Style.label("출현: " + ", ".join(enemies), 14, Style.DIM))
 	maps.add_child(Style.label("%02d시 · %s" % [int(profile.sky.hour), Weather.condition(db, profile.sky).name], 17, Style.ACCENT))
 

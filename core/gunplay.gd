@@ -62,7 +62,7 @@ static func assist(sim, dt: float, on: bool) -> void:
 	if not on and not p.moving:  # 겨누기를 그만두면 보던 쪽을 그대로 본다
 		p.assist = 0.0
 		p.slope = 0.0
-		p.aim_story = 0
+		p.aim_story = maxi(sim.floor_of(p.pos), 0)
 		return
 	var dir: Vector2 = p.facing if p.aiming or p.moving else p.facing.rotated(-p.assist)  # 이번 tick에 스틱이 정한 방향. 스틱을 안 만졌으면 당기기 전의 방향
 	var far := reach(loaded(sim, p.slot))

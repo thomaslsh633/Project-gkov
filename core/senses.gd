@@ -7,6 +7,7 @@ const Lift = preload("res://core/lift.gd")
 const Gunplay = preload("res://core/gunplay.gd")
 const Drone = preload("res://core/drone.gd")
 const Heights = preload("res://core/heights.gd")
+const MapGen = preload("res://core/map_gen.gd")
 
 const BESIDE := 0.0005   # 벽 끝의 양옆으로 쏘는 광선이 벌어지는 각도(라디안)
 const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알린다. 더 큰 소리는 바로 (연사가 파형으로 뒤덮이지 않게)
@@ -63,7 +64,7 @@ static func shadows(sim, e: Dictionary) -> Array:
 	var houses: Array = sim.layout.buildings.filter(func(b): return Rect2(b.rect) != e.house)
 	var tall: Array = houses.filter(func(b): return b.floors > e.level).map(func(b): return _corners_of(Rect2(b.rect)))
 	var out := []
-	for it in sim.sky[0].fences.map(func(r): return [r, 1]) + houses.map(func(b): return [Rect2(b.rect), b.floors]):
+	for it in sim.sky[0].fences.map(func(r): return [r, 1]) + houses.map(func(b): return [Rect2(b.rect), MapGen.covered(b)]):
 		var pts := _corners_of(it[0])
 		if e.pos.distance_to(e.pos.clamp(it[0].position, it[0].end)) > e.far:
 			continue
