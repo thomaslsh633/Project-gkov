@@ -22,6 +22,7 @@ const RaidPlayer = preload("res://core/raid_player.gd")
 const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 const DroneView = preload("res://scenes/raid/drone_view.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 
@@ -86,6 +87,7 @@ var _buzz_t := 0.0
 var _state := {}         # 마지막 sim.hud()
 var _npcs: Array = []    # sim.npcs와 같은 순서
 var _mate: Node3D        # 함께 온 동료 (없으면 null)
+var _mate_seen := []     # 창에 그린 동료의 [닿는 거리인지, 짐의 rev]: 달라지면 다시 그린다
 var _shot := {}          # 스토리 연출 {from: 카메라의 처음 자리, look: 그때 보던 곳, eye·face: 다가갈 자리와 볼 곳, k: 0~1 다가간 정도}. 비어 있지 않으면 레이드는 멈춰 있다
 
 
@@ -158,6 +160,9 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 	hud.settings = settings
 	add_child(hud)
 	hud.bag_requested.connect(_open_bag)
+	hud.mate_requested.connect(func():
+		sim.trade = true
+		_open_bag())
 	hud.window.transfer_requested.connect(func(from: String, index: int): _after_transfer(Bag.transfer(sim, from, index)))
 	hud.window.take_all_requested.connect(func():
 		while sim.opened >= 0 and not sim.crates[sim.opened].items.is_empty() and Bag.transfer(sim, "loot", 0).ok:
@@ -234,6 +239,8 @@ func _physics_process(dt: float) -> void:
 				if e.by == -1 and _buzz_t <= 0.0:
 					_buzz(15)
 					_buzz_t = BUZZ_GAP
+	if hud.window.is_open and not sim.ally.is_empty() and not get_viewport().gui_is_dragging() and _mate_seen != [AllyBag.near(sim), sim.ally.rev]:
+		_show_window()  # 창을 연 동안 동료가 다가오거나 탄을 썼다
 	if sim.outcome != "":
 		finished.emit(sim.outcome, sim.loadout)
 
@@ -522,13 +529,15 @@ func _open_bag() -> void:
 
 
 func _show_window(note := "") -> void:
-	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null, note)
+	if not sim.ally.is_empty():
+		_mate_seen = [AllyBag.near(sim), sim.ally.rev]
+	hud.show_window(sim.loadout, sim.crates[sim.opened].items if sim.opened >= 0 else null, note, AllyBag.view(sim), sim.trade)
 
 
 ## r: 방금 한 일의 결과. 다룬 물건의 새 자리(sel)를 이어서 고르고, 칸이 밀렸을 수 있으면 고르기를 푼다
 func _after_transfer(r: Dictionary) -> void:
 	if r.ok:
-		hud.window.sel = r.get("sel", hud.window.sel if hud.window.sel.get("src") == "slot" else {})
+		hud.window.sel = r.get("sel", hud.window.sel if hud.window.sel.get("src") in ["slot", "mate_slot"] else {})
 	hud.show_state(sim.hud(), sim.events)  # 획득 알림·배낭 칸 수
 	sim.events.clear()
 	_show_window(r.get("reason", ""))

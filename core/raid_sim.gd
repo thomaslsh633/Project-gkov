@@ -43,6 +43,7 @@ const Supplies = preload("res://core/supplies.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 var db: Dictionary
 var map_def: Dictionary
@@ -64,6 +65,7 @@ var enemies: Array = []
 var squads := {}         # 나를 찾거나 싸우는 무리의 기억: 무리 번호 -> {known(전해 들은 내 자리), base, still(한곳에 있은 시간)} (Squad)
 var crates: Array = []   # {pos, table, items(null = 미개봉, 열면 스택 배열), search_sec, body, pile(버린 물건 더미)}
 var opened := -1         # 전리품 창에 열린 상자 번호
+var trade := false       # 동료의 인벤토리를 열어 두었는지
 var posts: Array = []    # 적이 순찰하며 들르는 자리: 상자, 문과 창의 앞
 var gates := {}          # 문 앞뒤 칸 -> 그 문의 한가운데. 적끼리 길을 양보한다
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
@@ -264,6 +266,7 @@ func hud() -> Dictionary:
 
 func close() -> void:
 	opened = -1
+	trade = false
 
 
 ## 레이드 포기 = 사망 처리
@@ -289,6 +292,7 @@ func _end(result: String) -> void:
 		Drone.stow(self)  # 돌아오던 드론도 함께
 	if not ally.is_empty():
 		loadout.ally_rest = Ally.rest_raids(self)
+		loadout.ally_loot = AllyBag.haul(self) if result == "extracted" and ally.hp > 0.0 else []
 	# 탄창에 남은 탄은 배낭(없으면 주머니)으로 돌려놓는다. 자리가 없으면 버려진다.
 	for slot in player.mag:
 		Bag.return_rounds(self, player.ammo[slot], player.mag[slot])

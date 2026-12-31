@@ -207,7 +207,8 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		if not resource_exists.call(a.skin):
 			e.append("allies/%s: skin 파일 없음 '%s'" % [id, a.skin])
 		_ref(e, items, "allies/%s: weapon" % id, a.weapon, "weapon")
-		_ref(e, items, "allies/%s: armor" % id, a.armor, "armor")
+		for k in ["helmet", "armor", "bag"]:
+			_ref(e, items, "allies/%s: %s" % [id, k], a[k], k)
 		_ref(e, items, "allies/%s: med" % id, a.med, "consumable")
 		for m in a.mods:
 			_ref(e, items, "allies/%s: mods" % id, m, "mod")

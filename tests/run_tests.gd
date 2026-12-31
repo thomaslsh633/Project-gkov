@@ -55,6 +55,7 @@ const Drone = preload("res://core/drone.gd")
 const Skills = preload("res://core/skills.gd")
 const SkillPage = preload("res://scenes/hideout/skill_page.gd")
 const Ally = preload("res://core/ally.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 const SAVE := "user://test_save.json"
 
@@ -124,6 +125,10 @@ func _initialize() -> void:
 		_test_ally_fight_053()
 		_test_ally_gifts_053()
 		_test_ally_down_053()
+		_test_ally_gear_055()
+		_test_ally_trade_055()
+		_test_ally_collect_055()
+		_test_ally_settle_055()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		test_architecture()
@@ -148,6 +153,7 @@ func _initialize() -> void:
 		_test_drone_view_040()
 		_test_ally_raid_screen_053()
 		_test_ally_base_screen_053()
+		await _test_ally_window_055()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -585,13 +591,13 @@ func test_raid_rules() -> void:
 	lo.pouch.append(Inventory.new_stack(db.items, "battery_cell", 1))
 	check(d.profile.backpack.is_empty(), "레이드 중 획득은 프로필에 바로 반영되지 않음")
 
-	var ex: Dictionary = RaidRules.settle(d.profile, "extracted", lo).profile
+	var ex: Dictionary = RaidRules.settle(d.profile, db, "extracted", lo).profile
 	check(ex.raid == null and ex.backpack.size() == 1 and ex.equipment.primary != null and ex.stats.extracted == 1, "탈출: 전부 유지")
-	var died: Dictionary = RaidRules.settle(d.profile, "died", lo).profile
+	var died: Dictionary = RaidRules.settle(d.profile, db, "died", lo).profile
 	check(died.equipment.primary == null and died.backpack.is_empty() and died.pouch.size() == 2 and died.stats.died == 1, "사망: 레이드 중 안전 주머니만 보존")
-	var gone: Dictionary = RaidRules.settle(d.profile, "abandoned", {}).profile
+	var gone: Dictionary = RaidRules.settle(d.profile, db, "abandoned", {}).profile
 	check(gone.equipment.bag == null and gone.pouch.size() == 1 and gone.pouch[0].id == "gold_watch", "강제 종료: 출격 전 안전 주머니만 보존")
-	check(not RaidRules.settle(ex, "extracted", lo).ok, "레이드 없으면 정산 불가")
+	check(not RaidRules.settle(ex, db, "extracted", lo).ok, "레이드 없으면 정산 불가")
 
 
 func test_save_codec() -> void:
@@ -1623,7 +1629,7 @@ func _find_cell(node: Node, short: String) -> Button:
 	return null
 
 
-## 0.53 동료 서하와 함께 있는 레이드. 나는 at에 서 있고 동료는 그 왼쪽
+## 0.53 동료 소프카와 함께 있는 레이드. 나는 at에 서 있고 동료는 그 왼쪽
 func _with_ally(L: Dictionary, at: Vector2, seed := 1) -> RefCounted:
 	var lo := _raid_loadout()
 	lo.ally = "scout"
@@ -1634,7 +1640,7 @@ func _with_ally(L: Dictionary, at: Vector2, seed := 1) -> RefCounted:
 	return sim
 
 
-## 0.53 고르기, 비용, 쉬기, 저장, 레이드에 서 있던 서하
+## 0.53 고르기, 비용, 쉬기, 저장, 레이드에 서 있던 소프카
 func _test_ally_rules_053() -> void:
 	var def: Dictionary = db.allies.scout
 	var p := SaveCodec.new_profile(db)
@@ -1647,14 +1653,14 @@ func _test_ally_rules_053() -> void:
 	p.credits = int(def.cost) + 10
 	var out := RaidRules.deploy(p, db, "factory")
 	check(out.loadout.ally == "scout" and out.profile.credits == 10, "함께 나가면 비용을 냄")
-	var back := func(outcome: String, lo: Dictionary) -> int: return int(RaidRules.settle(out.profile, outcome, out.loadout.merged(lo)).profile.ally.rest)
+	var back := func(outcome: String, lo: Dictionary) -> int: return int(RaidRules.settle(out.profile, db, outcome, out.loadout.merged(lo)).profile.ally.rest)
 	check([back.call("extracted", {"ally_rest": 0}), back.call("died", {"ally_rest": 1}), back.call("extracted", {"ally_rest": 2}), back.call("abandoned", {})] == [0, 1, 2, 1], "무사하면 0판, 내가 쓰러지면 1판, 두고 오면 2판 쉼. 앱이 꺼지면 내가 쓰러진 것과 같음")
 	p.ally.rest = 2
 	p.credits = 5000
 	for left in [1, 0]:
 		var alone := RaidRules.deploy(p, db, "factory")
 		check(not alone.loadout.has("ally") and alone.profile.credits == 5000, "쉬는 동안은 혼자, 비용도 없음")
-		p = RaidRules.settle(alone.profile, "died", alone.loadout).profile
+		p = RaidRules.settle(alone.profile, db, "died", alone.loadout).profile
 		check(p.ally == {"id": "scout", "rest": left}, "나갔다 올 때마다 한 판씩: %s" % p.ally)
 	check(RaidRules.ally_lack(p, db, p.ally.id) == "", "다 쉬면 다시 함께")
 	p.ally.rest = 1
@@ -1668,7 +1674,7 @@ func _test_ally_rules_053() -> void:
 
 	var L := _room_layout(16, 16)
 	L.npcs = [{"id": "scout", "cell": Vector2i(8, 8)}]
-	check(RaidSim.new(db, "factory", _raid_loadout(), 1, L).npcs.size() == 1 and _with_ally(L, Vector2(4.5, 4.5)).npcs.is_empty(), "나를 따라온 서하는 지도에 또 서 있지 않음")
+	check(RaidSim.new(db, "factory", _raid_loadout(), 1, L).npcs.size() == 1 and _with_ally(L, Vector2(4.5, 4.5)).npcs.is_empty(), "나를 따라온 소프카는 지도에 또 서 있지 않음")
 	check(RaidSim.new(db, "factory", _raid_loadout(), 1, L).hud().ally.is_empty(), "혼자면 동료 판이 없음")
 
 
@@ -1690,9 +1696,11 @@ func _test_ally_follow_053() -> void:
 
 	_run(sim, 1.0)
 	sim.tick(1.0 / 30.0, {"ally": true})
+	check(sim.ally.order == "collect", "한 번 누르면 수집")
+	sim.tick(1.0 / 30.0, {"ally": true})
 	var post: Vector2 = sim.ally.post
 	_run(sim, 3.0, {"move": Vector2.LEFT * 0.9})
-	check(sim.ally.order == "hold" and sim.ally.pos.distance_to(post) < 0.8 and sim.hud().ally.what == "기다리는 중", "기다리기: 내가 가도 그 자리")
+	check(sim.ally.order == "hold" and sim.ally.pos.distance_to(post) < 0.8 and sim.hud().ally.order == "hold", "기다리기: 내가 가도 그 자리")
 	sim.tick(1.0 / 30.0, {"ally": true})
 	_run(sim, 4.0)
 	check(sim.ally.order == "follow" and sim.ally.pos.distance_to(sim.player.pos) < 3.5, "다시 누르면 따라옴")
@@ -1765,7 +1773,7 @@ func _test_ally_fight_053() -> void:
 	check([hit.call(6.5, Vector2.RIGHT, Gunplay.ALLY), hit.call(6.5, Vector2.RIGHT, -1), hit.call(16.5, Vector2.LEFT, 0), hit.call(9.5, Vector2.LEFT, 0)] == [0, 0, Gunplay.ALLY, -1], "총알이 맞히는 대상")
 	var before: float = sim.ally.hp
 	Gunplay.hit_ally(sim, db.items.rifle_r5.weapon)
-	check(sim.ally.hp < before and sim.ally.armor_dur < 50.0, "맞으면 체력과 방어구가 줆")
+	check(sim.ally.hp < before and sim.ally.own.armor.dur + sim.ally.own.helmet.dur < 80.0, "맞으면 체력과 방어구가 줆")
 	var frag: Dictionary = db.items.throw_frag["throw"]
 	sim.ally.hp = 120.0
 	Throwables.explode(sim, sim.ally.pos, frag)
@@ -1892,6 +1900,327 @@ func _test_ally_down_053() -> void:
 	sim = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
 	sim.abandon()
 	check(sim.loadout.ally_rest == 1, "내가 쓰러지면 한 판")
+
+
+## 0.55 소프카에게 넣어 주기: 창을 연 것과 같은 상태에서 내 배낭의 물건을 그녀에게
+func _give(sim, id: String, qty := 1) -> void:
+	sim.trade = true
+	sim.loadout.backpack.append(Inventory.new_stack(db.items, id, qty))
+	var r := Bag.transfer(sim, "backpack", sim.loadout.backpack.size() - 1)
+	check(r.ok, "넣어 주기 %s: %s" % [id, r.get("reason", "")])
+	sim.trade = false
+
+
+func _in_kit(sim, id: String) -> int:
+	return Inventory.count(sim.ally.kit.backpack, id)
+
+
+## 0.55 스스로 바꿔 입기, 준 탄으로 쏘기, 귀속 장비로 돌아가기, 무게
+func _test_ally_gear_055() -> void:
+	var sim = _with_ally(_room_layout(30, 20), Vector2(8.5, 8.5))
+	var a: Dictionary = sim.ally
+	var gear: Dictionary = a.kit.equipment
+	check(AllyBag.weight(sim) == 0.0 and AllyBag.slots(sim) == 12 and AllyBag.haul(sim).is_empty(), "귀속품은 무게도 전리품도 아님")
+	check(a.gun.damage == db.items.smg_v9.weapon.damage and a.mag == 30 and a.gun.has("noise"), "처음 총은 귀속 기관단총(소음기)")
+	_give(sim, "rifle_r5")
+	check(gear.get("primary") == null and a.using == "" and a.news == "dry", "탄이 없는 총은 배낭에 두고 말함")
+	_give(sim, "ammo_556", 60)
+	check(gear.primary.id == "rifle_r5" and a.using == "primary" and a.mag == 0 and a.reload_left > 0.0, "탄을 주면 스스로 바꿔 들고 장전")
+	_run(sim, 4.0)
+	check(a.mag == 30 and _in_kit(sim, "ammo_556") == 30 and a.gun.damage == db.items.rifle_r5.weapon.damage, "준 탄으로 채움: %d발" % a.mag)
+	check(is_equal_approx(AllyBag.burst_mult(sim), 18.0 / 34.0), "센 총은 그만큼 적게 끊어 쏨: %.2f" % AllyBag.burst_mult(sim))
+	_give(sim, "rifle_m7")
+	_give(sim, "ammo_762", 40)
+	check(gear.primary.id == "rifle_m7" and gear.secondary.id == "rifle_r5" and _in_kit(sim, "ammo_556") == 60, "더 비싼 총이 주무기, 있던 총은 보조무기, 탄창의 탄은 돌아옴")
+	_give(sim, "pistol_p12")
+	check(sim.ally.kit.backpack.any(func(s): return s.id == "pistol_p12"), "귀속 총보다 싼 총은 배낭에")
+	_run(sim, 4.0)
+	check(AllyBag.haul(sim).any(func(s): return s.id == "ammo_762" and s.qty == 20), "탄창에 든 준 탄도 짐")
+
+	# 쏘면 준 탄과 총이 닳고, 다 떨어지면 다음 총, 마지막에는 귀속 총
+	sim.enemies = [_idle_enemy(Vector2(16.5, 8.5), Vector2.LEFT)]
+	sim.enemies[0].state = "attack"
+	var used := []
+	for i in 30 * 120:
+		sim.enemies[0].hp = 9999.0
+		sim.player.hp = 200.0
+		sim.player.mag.primary = 12
+		a.hp = a.hp_max
+		sim.tick(1.0 / 30.0, {})
+		if used.is_empty() or used[-1] != a.using:
+			used.append(a.using)
+	check(used == ["primary", "secondary", ""] and _in_kit(sim, "ammo_762") + _in_kit(sim, "ammo_556") == 0, "탄이 떨어지면 다음 총, 끝내 귀속 총: %s" % [used])
+	check(gear.primary.dur < db.items.rifle_m7.weapon.durability and gear.primary.id == "rifle_m7", "준 총은 닳고, 탄이 없어도 칸에 남음")
+	sim.enemies = []
+
+	# 방어구와 배낭
+	_give(sim, "vest_plate")
+	_give(sim, "helmet_heavy")
+	check(gear.armor.id == "vest_plate" and gear.helmet.id == "helmet_heavy", "더 좋은 방어구로 바꿔 입음")
+	for i in 40:
+		a.hp = a.hp_max
+		Gunplay.hit_ally(sim, db.items.rifle_r5.weapon)
+	check(gear.armor.dur == 0.0 and gear.helmet.dur < 60.0 and AllyBag.worn(sim, "armor").id == "vest_light" and a.own.armor.dur < 50.0, "부서지면 귀속 조끼: 남은 %.0f" % a.own.armor.dur)
+	a.hp = a.hp_max
+	_give(sim, "bag_tactical")
+	check(gear.bag.id == "bag_tactical" and AllyBag.slots(sim) == 20, "큰 배낭이면 칸이 늘어남")
+	var kg := AllyBag.weight(sim)
+	check(kg > 15.0 and AllyBag.pace(sim) == 1.0, "한도 안이면 그대로: %.1fkg" % kg)
+	_give(sim, "vest_heavy")
+	check(gear.armor.id == "vest_heavy" and is_equal_approx(AllyBag.pace(sim), 0.6 * 0.92), "과적이면 느려지고 무거운 조끼는 더 느림: %.2f" % AllyBag.pace(sim))
+
+
+## 0.55 창에서 주고받기: 거리, 귀속품, 직접 놓기, 두 번 누르기, 끌기, 물건 수
+func _test_ally_trade_055() -> void:
+	var sim = _with_ally(_room_layout(30, 20), Vector2(8.5, 8.5))
+	var a: Dictionary = sim.ally
+	sim.trade = true
+	a.pos = Vector2(14.5, 8.5)
+	check(not Bag.transfer(sim, "backpack", 0).ok and not Bag.gear(sim, "move", ["backpack", 0, "mate"]).ok and not Bag.move(sim, "backpack", 0, "mate", 0).ok, "멀면 주고받을 수 없음")
+	a.pos = Vector2(7.0, 8.5)
+	_give(sim, "rifle_r5")
+	_give(sim, "ammo_556", 60)
+	sim.trade = true
+	sim.loadout.backpack = [Inventory.new_stack(db.items, "pistol_r44", 1), Inventory.new_stack(db.items, "ammo_44", 12)]
+	check(Bag.move(sim, "backpack", 1, "mate", 0).ok and Bag.gear(sim, "mate_wear", ["backpack", 0, "primary"]).ok, "장비 칸에 직접 놓기")
+	check(a.kit.equipment.primary.id == "pistol_r44" and a.using == "primary" and sim.loadout.backpack[0].id == "rifle_r5", "값이 싸도 그것을 쓰고, 있던 것은 내게 돌아옴")
+	_give(sim, "rifle_r5")
+	check(a.kit.equipment.primary.id == "pistol_r44" and a.kit.equipment.secondary.id == "rifle_r5", "직접 놓은 칸은 스스로 바꾸지 않음")
+	check(Bag.gear(sim, "mate_take", ["primary"]).ok and a.kit.equipment.primary == null and a.using == "secondary" and not "primary" in a.pin, "빼면 다시 스스로 고름")
+	check(not Bag.gear(sim, "mate_take", ["helmet"]).ok and not Bag.gear(sim, "mate_wear", ["backpack", 0, "armor"]).ok, "귀속품은 못 꺼내고, 안 맞는 칸에는 못 놓음")
+	sim.loadout.backpack = []
+	for i in a.kit.backpack.size():
+		check(Bag.gear(sim, "move", ["mate", 0, "backpack"]).ok, "도로 가져오기")
+	_give(sim, "bag_large")
+	for i in 13:
+		_give(sim, "fuel_can")
+	check(a.kit.backpack.size() == 13 and Bag.gear(sim, "mate_take", ["bag"]).reason == "배낭을 먼저 비우세요", "짐이 많으면 배낭은 못 뺌")
+
+	# 무엇을 어떻게 옮겨도 물건은 늘지도 줄지도 않는다
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 55
+	var ids := ["rifle_r5", "rifle_m7", "smg_k45", "pistol_r44", "melee_axe", "helmet_heavy", "vest_plate", "bag_tactical", "bag_large", "mod_silencer"]
+	sim = _with_ally(_room_layout(30, 20), Vector2(8.5, 8.5), 5)
+	a = sim.ally
+	a.gifts = {"ammo": 0, "med": 0}
+	for id in ids:
+		sim.loadout.backpack.append(Inventory.new_stack(db.items, id, 1))
+	sim.crates = [{"pos": Vector2(8.5, 7.5), "table": "crate_common", "items": [Inventory.new_stack(db.items, "ammo_556", 60), Inventory.new_stack(db.items, "ammo_762", 60), Inventory.new_stack(db.items, "ammo_45", 50), Inventory.new_stack(db.items, "vest_heavy", 1)], "search_sec": 0.0, "body": false}]
+	var census := func() -> Dictionary:
+		var n := {}
+		var all: Array = sim.loadout.backpack + sim.loadout.pouch + sim.loadout.equipment.values() + AllyBag.haul(sim)
+		for c in sim.crates:
+			all += c.items
+		for slot in sim.player.mag:
+			if sim.player.mag[slot] > 0:
+				all.append({"id": sim.player.ammo[slot], "qty": sim.player.mag[slot]})
+		for s in all.filter(func(s): return s != null):
+			for id in [s.id] + s.get("mods", {}).values():
+				n[id] = n.get(id, 0) + (int(s.qty) if id == s.id else 1)
+		n.sort()
+		return n
+	var before: Dictionary = census.call()
+	var moved := 0
+	var places := ["backpack", "pouch", "loot", "mate"]
+	for i in 1500:
+		sim.opened = 0 if rng.randf() < 0.5 else -1
+		sim.trade = sim.opened < 0
+		var from: String = places[rng.randi() % 4]
+		var to: String = places[rng.randi() % 4]
+		var k := rng.randi() % 6
+		var slot: String = AllyBag.SLOTS[rng.randi() % 6]
+		var r: Dictionary = [
+			func(): return Bag.transfer(sim, from, k),
+			func(): return Bag.move(sim, from, k, to, rng.randi() % 6),
+			func(): return Bag.gear(sim, "move", [from, k, to]),
+			func(): return Bag.gear(sim, "mate_take", [slot]),
+			func(): return Bag.gear(sim, "mate_wear", [from, k, slot]),
+			func(): return Bag.gear(sim, "equip", [from, k, slot]),
+			func(): return Bag.gear(sim, "unequip", [slot, to]),
+			func(): return Bag.drop(sim, from, k) if rng.randf() < 0.2 else {"ok": false}][rng.randi() % 8].call()
+		moved += int(r.ok)
+		if i % 10 == 0:
+			sim.tick(1.0 / 30.0, {})
+	check(moved > 150 and census.call() == before, "무작위로 %d번 옮겨도 물건 수는 그대로: %s / %s" % [moved, census.call(), before])
+	check(a.kit.backpack.size() <= AllyBag.slots(sim) and sim.loadout.backpack.size() <= Loadout.capacity(sim.loadout, db, "backpack"), "칸을 넘지 않음")
+
+
+## 0.55 수집 명령: 반경, 비싼 것부터, 무게, 버린 더미, 잠긴 방, 맡긴 탄과 약, 열쇠
+func _test_ally_collect_055() -> void:
+	var L := _room_layout(50, 24)
+	L.crates = [{"cell": Vector2i(14, 10), "table": "crate_common"}, {"cell": Vector2i(8, 5), "table": "crate_common"}, {"cell": Vector2i(40, 12), "table": "crate_common"}]
+	var sim = _with_ally(L, Vector2(10.5, 12.5))
+	var a: Dictionary = sim.ally
+	_run(sim, 5.0)
+	check(sim.crates.all(func(c): return c.items == null), "따라오기에서는 줍지 않음")
+	sim.crates.append({"pos": Vector2(12.5, 14.5), "table": "", "items": [Inventory.new_stack(db.items, "fuel_can", 1)], "search_sec": 0.0, "body": false, "pile": true})
+	Ally.command(sim)
+	_run(sim, 0.5)
+	check(sim.hud().ally.what == "수집 중" and sim.hud().ally.order == "collect", "수집 중")
+	var seen := _run(sim, 14.0)
+	check(sim.crates[0].items == [] and sim.crates[1].items == [] and "mate_loot" in seen and not "opened" in seen, "가까운 상자 둘을 비움")
+	check(sim.crates[2].items == null and sim.crates[3].items.size() == 1, "반경 밖의 상자와 내가 버린 더미는 그대로")
+	check(not a.kit.backpack.is_empty() and a.pos.distance_to(sim.player.pos) < 3.5 and sim.hud().ally.what == "", "다 주우면 곁으로: %s" % [a.kit.backpack.map(func(s): return s.id)])
+
+	# 무게 한도: 비싼 것부터, 넘치는 것은 둔다
+	a.kit.backpack = []
+	sim.crates = [{"pos": Vector2(12.5, 12.5), "table": "", "items": range(6).map(func(_i): return Inventory.new_stack(db.items, "vest_plate", 1)) + [Inventory.new_stack(db.items, "gold_watch", 1)], "search_sec": 0.0, "body": false}]
+	a.tried = {}
+	_run(sim, 5.0)
+	check(_in_kit(sim, "gold_watch") == 1 and AllyBag.weight(sim) <= AllyBag.limit(sim) and sim.crates[0].items.size() == 3 and a.kit.equipment.armor.id == "vest_plate", "25kg까지만 담고, 주운 조끼를 입음: %.1fkg, 남은 %d개" % [AllyBag.weight(sim), sim.crates[0].items.size()])
+	var still: Vector2 = a.pos
+	_run(sim, 3.0)
+	check(a.pos.distance_to(still) < 1.0 and sim.crates[0].items.size() == 3, "다 못 담은 상자로 되풀이해 가지 않음")
+
+	# 적과 싸우는 동안은 줍지 않고, 잠긴 방의 상자는 포기한다
+	var locked := _split_layout(Grid.DOOR, "key_office")
+	locked.crates = [{"cell": Vector2i(12, 10), "table": "crate_common"}]
+	sim = _with_ally(locked, Vector2(7.5, 10.5))
+	sim.ally.order = "collect"
+	_run(sim, 4.0)
+	check(sim.ally.pick == -1 and sim.crates[0].items == null and sim.ally.pos.distance_to(sim.player.pos) < 3.0, "잠긴 방의 상자는 포기하고 곁에 있음")
+	_give(sim, "key_office")
+	sim.player.pos = Vector2(9.4, 10.5)
+	sim.ally.pos = Vector2(7.9, 10.5)
+	sim.loadout.backpack = sim.loadout.backpack.filter(func(s): return s.id != "key_office")
+	Interact.use_door(sim, 0)
+	check(sim.doors[0].open and _in_kit(sim, "key_office") == 0, "곁의 동료가 가진 열쇠로 연다")
+	_run(sim, 8.0)
+	_run(sim, Ally.RETRY)
+	check(sim.crates[0].items == [], "문이 열리면 잠시 뒤 다시 살펴보고 주움")
+
+	# 맡긴 탄과 약도 필요할 때 건넨다. 제가 쏠 한 탄창은 남긴다
+	sim = _with_ally(_room_layout(20, 16), Vector2(8.5, 8.5))
+	sim.ally.gifts = {"ammo": 0, "med": 0}
+	_give(sim, "ammo_9mm", 60)
+	_give(sim, "medkit")
+	sim.loadout.backpack = []
+	sim.player.mag.primary = 0
+	sim.player.hp = 40.0
+	_run(sim, 5.0)
+	check(Inventory.count(sim.loadout.backpack, "medkit") == 1 and sim.player.mag.primary + Inventory.count(sim.loadout.backpack, "ammo_9mm") == 24 and _in_kit(sim, "ammo_9mm") == 36, "맡긴 약과 탄을 건넴: %s" % [sim.loadout.backpack])
+
+
+## 0.55 정산: 함께 탈출하면 창고로, 두고 오거나 내가 쓰러지면 잃는다
+func _test_ally_settle_055() -> void:
+	for c in [["extracted", false, 2], ["extracted", true, 0], ["died", false, 0]]:
+		var p := SaveCodec.new_profile(db)
+		p.credits = 5000
+		p.ally.id = "scout"
+		p.stash = [Inventory.new_stack(db.items, "ammo_556", 10)]
+		var out := RaidRules.deploy(p, db, "factory")
+		var sim = RaidSim.new(db, "factory", out.loadout, 1, _room_layout(20, 16))
+		sim.loadout.backpack = []
+		sim.ally.pos = sim.player.pos + Vector2(1, 0)
+		sim.ally.kit.equipment.armor = Inventory.new_stack(db.items, "vest_plate", 1)
+		sim.ally.kit.backpack = [Inventory.new_stack(db.items, "ammo_556", 30)]
+		if c[1]:
+			Ally.hurt(sim, 999.0)
+		if c[0] == "died":
+			sim.abandon()
+		else:
+			sim.player.pos = sim.center(sim.layout.extracts[0])
+			_run(sim, float(sim.map_def.extract_hold_sec) + 0.5)
+		check(sim.outcome == c[0] and sim.loadout.ally_loot.size() == c[2], "%s: 짐 %s" % [c, sim.loadout.ally_loot])
+		var done: Dictionary = RaidRules.settle(out.profile, db, sim.outcome, sim.loadout).profile
+		check(Inventory.count(done.stash, "ammo_556") == (40 if c[2] else 10) and Inventory.count(done.stash, "vest_plate") == c[2] / 2 and Inventory.count(done.stash, "smg_v9") == 0, "%s: 창고 %s" % [c, done.stash])
+		check(done.stash.size() == 1 + c[2] / 2, "같은 탄은 합쳐짐")
+		var sum := HideoutLogic.raid_summary(p, done, db, sim.loadout.ally_loot)
+		check((["vest_plate", 1] in sum.gained) == (c[2] > 0) and sum.delta_value == (int(db.items.vest_plate.price) + 30 * int(db.items.ammo_556.price) if c[2] else 0), "결과 화면의 획득에 더함: %s" % [sum.gained])
+	# 창고가 가득이어도 잃지 않고, 비울 때까지 더 넣지 못한다
+	var full := SaveCodec.new_profile(db)
+	full.raid = {"map_id": "factory", "ally_rest": 1}
+	full.stash = range(Loadout.capacity(full, db, "stash")).map(func(_i): return Inventory.new_stack(db.items, "fuel_can", 1))
+	full = RaidRules.settle(full, db, "extracted", {"equipment": full.equipment, "backpack": [Inventory.new_stack(db.items, "bandage", 1)], "pouch": [], "ally_rest": 0, "ally_loot": [Inventory.new_stack(db.items, "vest_plate", 1)]}).profile
+	check(full.stash.size() == 61 and SaveCodec.decode(SaveCodec.encode(full), db).profile.stash.size() == 61, "가득 찬 창고에도 들어오고 저장됨")
+	check(not Loadout.move(full, db, "backpack", 0, "stash").ok and Shop.sell(full, db, 60).ok and Loadout.sort(full, db, "stash", []).ok, "넘친 동안은 넣지 못하고 팔 수는 있음")
+
+
+## 0.55 창: 가방은 왼쪽, 소프카는 오른쪽. 끌어 놓기, 두 번 누르기, 귀속품, 멀 때, 20:9와 16:9
+func _test_ally_window_055() -> void:
+	var L := _room_layout(60, 40)
+	L.spawn = Vector2i(30, 20)
+	L.extracts = [Vector2i(5, 5)]
+	L.map = db.maps.factory
+	var lo := _raid_loadout()
+	lo.ally = "scout"
+	lo.backpack.append_array([Inventory.new_stack(db.items, "rifle_m7", 1), Inventory.new_stack(db.items, "ammo_762", 60)])
+	var raid := Raid.new()
+	root.add_child(raid)
+	raid.start(db, "factory", lo, load("res://skins/player.png"), 1, {}, L)
+	raid.set_process(false)
+	raid.set_physics_process(false)
+	var sim = raid.sim
+	var hud = raid.hud
+	for i in 20:
+		raid._physics_process(1.0 / 60.0)
+	_touch(hud, 5, hud._ally.get_global_rect().get_center(), true)
+	_touch(hud, 5, hud._ally.get_global_rect().get_center(), false)
+	await process_frame
+	var w = hud.window
+	var cell := func(at: Dictionary) -> Button:
+		for c in w.page.find_children("*", "Button", true, false):
+			if "at" in c and c.at == at and not c.is_queued_for_deletion():
+				return c
+		return null
+	var has := func(text: String) -> bool: return w.page.find_children("*", "Label", true, false).any(func(l): return l.text == text)
+	check(w.is_open and sim.trade and has.call("소프카") and has.call("0.0 / 25kg") and sim.ally.order == "follow", "동료 판을 누르면 창이 열리고 명령은 그대로")
+	var mine: Rect2 = cell.call({"src": "backpack", "index": 0}).get_global_rect()
+	var hers: Rect2 = cell.call({"src": "mate_slot", "slot": "primary"}).get_global_rect()
+	check(mine.end.x < 640.0 and hers.position.x > 640.0, "가방은 왼쪽, 소프카는 오른쪽")
+	check(w.page.find_children("*", "Button", true, false).all(func(b): return root.get_visible_rect().encloses(b.get_global_rect())), "모든 칸이 화면 안")
+	check(w.page.find_children("*", "Label", true, false).filter(func(l): return l.text == "귀속").size() == 6, "귀속품 여섯: 총, 헬멧, 조끼, 배낭, 탄, 약")
+	check(cell.call({"src": "mate_slot", "slot": "armor"}).disabled and cell.call({"src": "mate_slot", "slot": "armor"})._get_drag_data(Vector2.ZERO) == null, "귀속품은 끌 수 없음")
+	check(not HideoutLogic.SLOT_NAMES.drone in w.page.find_children("*", "Label", true, false).filter(func(l): return l.global_position.x > 640.0).map(func(l): return l.text), "드론 칸은 없음")
+
+	# 두 번 누르면 소프카에게, 탄까지 주면 바꿔 들고, 끌어서 도로 가져온다
+	var at := {"src": "backpack", "index": 2}
+	cell.call(at).double_tapped.emit()
+	check(_in_kit(sim, "rifle_m7") == 1, "두 번 누르면 소프카에게")
+	w.pick({"src": "backpack", "index": 2})
+	var give := _find_button(w, "소프카에게")
+	check(give != null, "고르면 '소프카에게' 버튼")
+	give.pressed.emit()
+	check(sim.ally.kit.equipment.primary.id == "rifle_m7" and cell.call({"src": "mate_slot", "slot": "primary"}).stack.id == "rifle_m7", "탄을 주면 스스로 바꿔 들고 화면도 바뀜")
+	var gun: Button = cell.call({"src": "mate_slot", "slot": "primary"})
+	cell.call({"src": "backpack", "index": sim.loadout.backpack.size()})._drop_data(Vector2.ZERO, {"src": "mate_slot", "slot": "primary"})
+	check(sim.ally.kit.equipment.primary == null and Inventory.count(sim.loadout.backpack, "rifle_m7") == 1, "끌어서 도로 가져옴")
+	at = {"src": "backpack", "index": sim.loadout.backpack.size() - 1}
+	cell.call({"src": "mate_slot", "slot": "secondary"})._drop_data(Vector2.ZERO, at)
+	check(sim.ally.kit.equipment.secondary.id == "rifle_m7", "장비 칸에 끌어 놓으면 그 칸에")
+	w.pick({"src": "mate_slot", "slot": "secondary"})
+	check(_find_button(w, "배낭으로") != null and w.page.find_children("*", "ScrollContainer", true, false).is_empty(), "소프카의 총은 상세와 배낭으로만")
+	sim.ally.kit.backpack.append(Inventory.new_stack(db.items, "helmet_heavy", 1))
+	w.pick({"src": "mate", "index": sim.ally.kit.backpack.size() - 1})
+	_find_button(w, "소프카 헬멧 장착").pressed.emit()
+	check(sim.ally.kit.equipment.helmet.id == "helmet_heavy", "버튼으로 입히기")
+
+	sim.ally.kit.equipment.bag = Inventory.new_stack(db.items, "bag_large", 1)
+	raid._open_bag()
+	await process_frame
+	check(AllyBag.slots(sim) == 24 and w.page.find_children("*", "Button", true, false).all(func(b): return root.get_visible_rect().encloses(b.get_global_rect())), "대형 배낭을 줘도 모든 칸이 화면 안")
+
+	# 멀어지면 흐려지고 옮길 수 없다. 가까워지면 다시 그린다
+	sim.ally.order = "hold"
+	sim.ally.pos = sim.player.pos + Vector2(8, 0)
+	sim.ally.post = sim.ally.pos
+	raid._physics_process(1.0 / 60.0)
+	await process_frame
+	check(has.call("소프카 · 멀리 있음"), "멀어지면 창이 알림")
+	cell.call({"src": "backpack", "index": 0}).double_tapped.emit()
+	check(has.call("⚠ 손이 닿지 않습니다"), "멀면 이유를 보여 줌")
+	w.close()
+	check(not sim.trade and not w.is_open, "닫으면 끝")
+	# 상자를 열면 오른쪽은 전리품이고, 곁에 있으면 '소프카에게'
+	sim.ally.pos = sim.player.pos + Vector2(1.5, 0)
+	sim.crates.append({"pos": sim.player.pos, "table": "", "items": [Inventory.new_stack(db.items, "gold_watch", 1)], "search_sec": 0.0, "body": false})
+	sim.opened = sim.crates.size() - 1
+	raid._open_bag()
+	check(has.call("전리품 (1)") and not has.call("소프카"), "상자를 열면 오른쪽은 전리품")
+	w.pick({"src": "loot", "index": 0})
+	_find_button(w, "소프카에게").pressed.emit()
+	check(_in_kit(sim, "gold_watch") == 1 and sim.crates[-1].items.is_empty(), "전리품을 바로 소프카에게")
+	raid.free()
 
 
 func test_architecture() -> void:
@@ -4109,7 +4438,7 @@ func _test_quick_027() -> void:
 	var out := RaidRules.deploy(p, db, "factory")
 	out.loadout.quick = ["bandage", "", ""]
 	for o in ["extracted", "died", "abandoned"]:
-		check(RaidRules.settle(out.profile, o, out.loadout).profile.quick == (p.quick if o == "abandoned" else ["bandage", "", ""]), "정산 뒤 퀵슬롯 (%s)" % o)
+		check(RaidRules.settle(out.profile, db, o, out.loadout).profile.quick == (p.quick if o == "abandoned" else ["bandage", "", ""]), "정산 뒤 퀵슬롯 (%s)" % o)
 
 	# 레이드: 지정한 약은 바로 쓰고, 투척물은 바로 던진다
 	var lo := _raid_loadout()
@@ -6600,7 +6929,7 @@ func _test_ally_raid_screen_053() -> void:
 				raid._process(1.0 / 60.0)
 		sim.enemies[0].hp = 0.0
 		step.call(20)
-		var panel: Vector2 = hud._ally.get_global_rect().get_center()
+		var panel: Vector2 = hud._order.get_global_rect().get_center()  # 명령 버튼
 		var key: Vector2 = hud.controls.pads.ally.get_global_rect().get_center()
 		if not with_mate:
 			check(not hud._ally.visible and not hud.controls.pads.ally.visible and raid._mate == null and hud.controls.target_at(panel) != "order", "혼자면 동료 판도 키도 없음")
@@ -6611,23 +6940,28 @@ func _test_ally_raid_screen_053() -> void:
 			_touch(hud, 5, at, false)
 			step.call(2)
 		var bar := func(): return hud._bars.items.filter(func(b): return b.id == Gunplay.ALLY)
-		check(hud._ally.visible and hud._ally_name.text == "서하" and hud._ally_what.text == "따라오는 중" and hud._ally_hp.value == 100.0 and raid._mate.visible, "동료 판과 모습")
+		check(hud._ally.visible and hud._ally_name.text == "소프카" and hud._ally_what.text == "" and hud._order_name.text == "따라오기" and hud._ally_hp.value == 100.0 and raid._mate.visible, "동료 판과 모습")
 		check(raid._mate.position.distance_to(raid._at(sim.ally.pos)) < 0.01 and bar.call().size() == 1, "모습과 체력 막대가 제자리")
 		check(not hud._ally.get_global_rect().intersects(hud._hp.get_parent().get_parent().get_global_rect()) and not hud._ally.get_global_rect().intersects(hud.fx.exit_area), "판은 체력 판과 탈출 표시에 겹치지 않음")
+		var button: Rect2 = hud._order.get_global_rect()
+		check(not button.intersects(hud._ally.get_global_rect()) and button.position.x - hud._ally.get_global_rect().end.x < 12.0 and absf(button.get_center().y - hud._ally.get_global_rect().get_center().y) < 2.0 \
+				and button.size.y >= 48.0 and not button.intersects(hud.fx.exit_area), "명령 버튼은 체력 막대 바로 옆: %s" % button)
 		tap.call(panel)
-		check(hud._ally_what.text == "기다리는 중" and bar.call()[0].say in db.allies.scout.lines.hold, "판을 누르면 기다리고 말풍선이 뜸: %s" % [bar.call()])
+		check(hud._order_name.text == "수집" and sim.ally.order == "collect" and bar.call()[0].say in db.allies.scout.lines.collect, "명령 버튼을 누르면 수집하고 말풍선이 뜸: %s" % [bar.call()])
 		tap.call(key)
-		check(hud._ally_what.text == "따라오는 중", "동료 키도 같은 일을 함")
+		check(hud._order_name.text == "기다리기" and hud.controls.pads.ally.text == "기다리기", "동료 키도 같은 일을 하고 지금 명령을 보여 줌")
+		tap.call(panel)
+		check(hud._order_name.text == "따라오기", "세 번 누르면 처음으로")
 		hud.controls.aim_stick.press(hud.controls.aim_stick.home)
 		hud.controls.aim_stick.drag(hud.controls.aim_stick.home + Vector2(60, 0))
 		step.call(30)
 		tap.call(panel)
 		step.call(150)
 		hud.controls.aim_stick.release()
-		check(hud._ally_what.text == "기다리는 중" and sim.ally.pos.distance_to(sim.player.pos) > 5.0, "겨누면서 누르면 그 자리로: %.1fm" % sim.ally.pos.distance_to(sim.player.pos))
+		check(hud._order_name.text == "기다리기" and sim.ally.pos.distance_to(sim.player.pos) > 5.0, "겨누면서 누르면 그 자리로: %.1fm" % sim.ally.pos.distance_to(sim.player.pos))
 		step.call(5)
 		tap.call(panel)
-		check(hud._ally_what.text == "따라오는 중", "조준을 뗀 뒤 누르면 다시 따라옴")
+		check(hud._order_name.text == "따라오기", "조준을 뗀 뒤 누르면 다시 따라옴")
 		# 내가 맞힌 것만 숫자가 뜬다. 그녀가 맞힌 것은 번쩍이기만
 		for by in [Gunplay.ALLY, -1]:
 			hud.fx._nums.clear()
@@ -6643,7 +6977,7 @@ func _test_ally_raid_screen_053() -> void:
 		sim.ally.say_t = 0.0
 		step.call(2)
 		var far: Array = bar.call()
-		check(hud._ally_what.text.begins_with("쓰러짐 45초") and far.size() == 1 and far[0].say == "서하 45초" and hud.fx.exit_area.grow(1.0).has_point(far[0].pos), "화면 밖에 쓰러지면 가장자리에 표시: %s" % [far])
+		check(hud._ally_what.text.begins_with("쓰러짐 45초") and far.size() == 1 and far[0].say == "소프카 45초" and hud.fx.exit_area.grow(1.0).has_point(far[0].pos), "화면 밖에 쓰러지면 가장자리에 표시: %s" % [far])
 		check(far[0].pos.x > 640.0 and is_equal_approx(raid._mate.rotation.x, -PI / 2.0), "동료가 있는 쪽이고, 누워 있음")
 		sim.ally.pos = sim.player.pos + Vector2(0.9, 0)
 		step.call(2)
@@ -6656,7 +6990,7 @@ func _test_ally_raid_screen_053() -> void:
 		raid.free()
 
 
-## 0.53 거점의 동료: 숙소 앞의 서하, 고르면 따라다님, 동료 화면, 출격 점검의 한 줄, 결과 화면
+## 0.53 거점의 동료: 숙소 앞의 소프카, 고르면 따라다님, 동료 화면, 출격 점검의 한 줄, 결과 화면
 func _test_ally_base_screen_053() -> void:
 	GameState.delete_slot(SAVE)
 	var g := GameState.new()
@@ -6673,10 +7007,10 @@ func _test_ally_base_screen_053() -> void:
 	_find_button(h, "함께 출격").pressed.emit()
 	check(g.profile.ally.id == "scout" and _find_button(h, "혼자 출격") != null, "함께 출격으로 고름")
 	h.open_page("deploy")
-	check(line.call("동료   서하 · 출격 비용 800"), "출격 점검에 이름과 비용")
+	check(line.call("동료   소프카 · 출격 비용 800"), "출격 점검에 이름과 비용")
 	g.profile.credits = 799
 	h.refresh()
-	check(line.call("동료   서하 · 크레딧 부족"), "크레딧이 모자라면 이유")
+	check(line.call("동료   소프카 · 크레딧 부족"), "크레딧이 모자라면 이유")
 	g.profile.ally.rest = 2
 	h.open_page("ally")
 	check(line.call("2판 쉬는 중"), "쉬는 동안의 이유")
@@ -6715,8 +7049,8 @@ func _test_ally_base_screen_053() -> void:
 	var res := ResultScreen.new()
 	root.add_child(res)
 	var none := {"gained": [], "lost": [], "delta_value": 0, "xp": 0, "levels": [1, 1], "to_next": 100}
-	res.setup(db, "extracted", none, {"map": "폐공장 지구", "time_sec": 10.0, "kills": 1, "ally": "서하 · 2판 쉼"})
-	check(res.find_children("*", "Label", true, false).any(func(l): return l.text == "서하 · 2판 쉼"), "결과 화면의 동료 줄")
+	res.setup(db, "extracted", none, {"map": "폐공장 지구", "time_sec": 10.0, "kills": 1, "ally": "소프카 · 2판 쉼"})
+	check(res.find_children("*", "Label", true, false).any(func(l): return l.text == "소프카 · 2판 쉼"), "결과 화면의 동료 줄")
 	res.free()
 
 

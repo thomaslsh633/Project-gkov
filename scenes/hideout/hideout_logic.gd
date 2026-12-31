@@ -10,6 +10,7 @@ const Combat = preload("res://core/combat.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const Progress = preload("res://core/progress.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 const CATEGORY_NAMES := {
 	"weapon": "무기", "mod": "부착물", "ammo": "탄약", "helmet": "헬멧", "armor": "방어구",
@@ -23,7 +24,7 @@ const TRIGGER_NAMES := {"auto": "연사", "semi": "단발", "burst": "점사"}
 const MOD_EFFECTS := {"focus_mult": ["조준 모이는 시간 %+.0f%%", 100.0, -100.0], "move_spread_mult": ["이동 중 퍼짐 %+.0f%%", 100.0, -100.0],
 	"kick_mult": ["반동 %+.0f%%", 100.0, -100.0], "kick_decay_mult": ["반동 회복 %+.0f%%", 100.0, -100.0],
 	"assist_deg": ["자동 조준 ±%.0f°", 1.0, 0.0], "look_ahead": ["시야 앞당김 %+.0fm", 1.0, 0.0]}
-const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니", "loot": "전리품"}
+const CONTAINER_NAMES := {"stash": "창고", "backpack": "배낭", "pouch": "안전 주머니", "loot": "전리품", "mate": "동료"}
 const MOVE_LABELS := {"stash": "창고로", "backpack": "배낭으로", "pouch": "주머니로", "loot": "상자로"}
 ## 창고 필터: 이름 -> 포함 카테고리 (빈 배열 = 전체)
 const FILTERS := [
@@ -51,6 +52,18 @@ static func actions(sel: Dictionary, profile: Dictionary, db: Dictionary, page: 
 	if src == "slot" and sel.slot == "drone":
 		out.append_array(_care_actions(stack, profile, db))
 	if page == "raid":
+		if src == "mate_slot":
+			return [_act(MOVE_LABELS.backpack, "mate_take", [sel.slot])] if profile.mate_near else out
+		if src == "mate":
+			if profile.mate_near:
+				for to in ["backpack", "pouch"]:
+					out.append(_act(MOVE_LABELS[to], "move", [src, sel.index, to]))
+				for slot in AllyBag.SLOTS:
+					if Loadout.fits(db, slot, stack.id):
+						out.append(_act("%s %s 장착" % [profile.mate_name, SLOT_NAMES[slot]], "mate_wear", [src, sel.index, slot]))
+			return out
+		if profile.get("mate_near", false):
+			out.append(_act("%s에게" % profile.mate_name, "unequip", [sel.slot, "mate"]) if src == "slot" else _act("%s에게" % profile.mate_name, "move", [src, sel.index, "mate"]))
 		if src == "slot":
 			out.append(_act("해제 → 배낭", "unequip", [sel.slot, "backpack"]))
 		else:
@@ -129,11 +142,15 @@ static func _care_actions(drone: Dictionary, profile: Dictionary, db: Dictionary
 	return acts.values()
 
 
-## from 자리의 물건을 to 자리에 놓았을 때 할 일. 장비 칸이 낀 경우만 (칸끼리 옮기기는 core/bag.gd의 move). 할 게 없으면 {}
+## from 자리의 물건을 to 자리에 놓았을 때 할 일. 나와 동료의 장비 칸이 낀 경우만 (칸끼리 옮기기는 core/bag.gd의 move). 할 게 없으면 {}
 static func drop_action(from: Dictionary, to: Dictionary, profile: Dictionary, db: Dictionary) -> Dictionary:
 	var stack = Loadout.at(profile, from)
 	if stack == null or from == to:
 		return {}
+	if from.src == "mate_slot":
+		return _act("해제", "mate_take", [from.slot]) if to.src in ["backpack", "pouch"] else {}
+	if to.src == "mate_slot":
+		return _act("동료에게", "unequip", [from.slot, "mate"]) if from.src == "slot" else _act("동료 장착", "mate_wear", [from.src, from.index, to.slot])
 	if from.src == "slot":
 		return {} if to.src == "slot" else _act("해제", "unequip", [from.slot, to.src])
 	if to.src != "slot":
@@ -363,9 +380,9 @@ static func value_at_risk(profile: Dictionary, db: Dictionary) -> int:
 
 
 ## 출격 시점과 정산 후의 차이 -> {gained: [[id, qty]], lost: [[id, qty]], delta_value, xp(얻은 경험치), levels: [전, 후], to_next}
-static func raid_summary(before: Dictionary, after: Dictionary, db: Dictionary) -> Dictionary:
+static func raid_summary(before: Dictionary, after: Dictionary, db: Dictionary, hauled := []) -> Dictionary:
 	var counts := {}
-	for s in _carried(after, true):
+	for s in _carried(after, true) + hauled:
 		counts[s.id] = counts.get(s.id, 0) + int(s.qty)
 	for s in _carried(before, true):
 		counts[s.id] = counts.get(s.id, 0) - int(s.qty)

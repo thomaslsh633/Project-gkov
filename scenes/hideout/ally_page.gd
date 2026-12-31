@@ -84,7 +84,8 @@ func show_ally(profile: Dictionary, db: Dictionary) -> void:
 	for c in _stats.get_children():
 		_stats.remove_child(c)
 		c.queue_free()
-	for row in [["체력", str(int(def.hp))], ["총", gun], ["방탄복", db.items[def.armor].name],
+	for row in [["체력", str(int(def.hp))], ["총", gun], ["헬멧", db.items[def.helmet].name], ["방탄복", db.items[def.armor].name],
+			["배낭", "%s %d칸 · %dkg" % [db.items[def.bag].name, int(db.items[def.bag].bag.slots), int(def.carry)]],
 			["탄약 건네기", "%d번" % int(def.ammo_gifts)], ["치료제 건네기", "%s %d번" % [db.items[def.med].name, int(def.med_gifts)]]]:
 		var h := HBoxContainer.new()
 		_stats.add_child(h)

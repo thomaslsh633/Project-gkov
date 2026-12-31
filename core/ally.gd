@@ -1,10 +1,12 @@
-## 함께 출격한 동료 한 명(sim.ally)의 한 tick: 따라오기와 명령, 엄호 사격, 탄과 약 건네기, 쓰러짐과 일으키기. sim = RaidSim. 수치는 data/allies.json.
+## 함께 출격한 동료 한 명(sim.ally)의 한 tick: 따라오기와 명령, 엄호 사격, 탄과 약 건네기, 줍기, 쓰러짐과 일으키기. sim = RaidSim. 수치는 data/allies.json.
+## 입고 든 것과 짐, 총을 고르고 탄을 채우는 일은 ally_bag.gd에 있다.
 ## 걷기·문·돌기(EnemyAI), 숨을 자리(Cover), 총알(Gunplay), 폭발 피하기(Throwables)는 적과 같은 함수를 쓴다. 그래서 sim.ally는 적과 같은 모양의 사전이다.
 ## 몰래 다니는 나를 들키게 하지 않는다: 이미 교전에 들어간 적만 쏘고, 교전에 들어간 적만 동료를 알아본다 (EnemyAI의 prey)
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const Combat = preload("res://core/combat.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 const Inventory = preload("res://core/inventory.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
@@ -34,24 +36,27 @@ const PEEK_SEC := 1.0        # 나와서 이만큼 봐도 적이 안 보이면 �
 const RETRY_SEC := 1.5       # 숨을 자리를 못 찾았을 때 다시 찾기까지
 const SAY_GAP := 8.0         # 같은 말을 되풀이하는 간격
 const WEAK := 0.4            # 내 체력이 이 비율 아래면 엄호가 필요하다
+const ORDERS := {"follow": "collect", "collect": "hold", "hold": "follow"}  # 명령 버튼을 누를 때마다: 따라오기 -> 수집(따라오면서 둘레의 물건을 줍기) -> 기다리기
+const PICK_SEC := 12.0       # 이만큼 걸려도 닿지 못한 물건은 그만둔다
+const RETRY := 15.0          # 닿지 못한 물건을 다시 살펴보기까지: 그 사이 내가 문을 열거나 가까이 갔을 수 있다
+const DETOUR := 3.0          # 주우러 가는 길이 collect_range의 이 배보다 멀면 가지 않는다
 
 
 ## 처음 상태. 출격할 때 한 번
 static func join(sim, id: String) -> Dictionary:
 	var def: Dictionary = sim.db.allies[id]
-	var gun := Combat.apply_mods(sim.db.items[def.weapon].weapon, def.mods.map(func(m): return sim.db.items[m].mod))
-	return {
-		"id": id, "gun": Combat.with_ammo(gun, sim.db.items[gun.ammo].ammo), "pos": sim.player.pos, "facing": sim.player.facing, "moving": false,
-		"hp": float(def.hp), "hp_max": float(def.hp), "armor_dur": float(sim.db.items[def.armor].armor.durability), "calm_t": 0.0,
-		"order": "follow", "post": sim.player.pos,  # follow 따라오기 | hold 그 자리(post)를 지키기
+	return AllyBag.make(sim, id).merged({
+		"id": id, "pos": sim.player.pos, "facing": sim.player.facing, "moving": false,
+		"hp": float(def.hp), "hp_max": float(def.hp), "calm_t": 0.0,
+		"order": "follow", "post": sim.player.pos,  # follow 따라오기 | collect 따라오면서 줍기 | hold 그 자리(post)를 지키기
 		"foe": -1, "last_known": Vector2.ZERO, "aim_t": 0.0, "lost_t": INF, "spot": [], "spot_t": 0.0,
-		"mag": int(gun.mag_size), "fire_cd": 0.0, "reload_left": 0.0, "burst": 0, "rest": 0.0,  # burst: 이번에 이어 쏠 남은 발 수, rest: 다음에 쏠 때까지
+		"fire_cd": 0.0, "reload_left": 0.0, "burst": 0, "rest": 0.0,  # burst: 이번에 이어 쏠 남은 발 수, rest: 다음에 쏠 때까지
 		 "covering": false,
 		"gift": {}, "give_t": 0.0, "gifts": {"ammo": int(def.ammo_gifts), "med": int(def.med_gifts)},
 		"down": 0.0, "raises": int(def.raises), "say": "", "say_t": 0.0, "said": {}, "think_t": 0.0, "duck_t": 0.0,
 		# EnemyAI의 걷기가 쓰는 것. seen: 발소리와 문소리를 '보이지 않는 적의 소리'로 알리지 않게
 		"seen": true, "state": "follow", "act": "", "path": [], "repath_t": 0.0, "hold_t": 0.0, "cut_t": 0.0, "door_t": 0.0, "vel": Vector2.ZERO, "jam": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0,
-	}
+	})
 
 
 ## 서서 싸울 수 있는지 (쓰러지거나 없으면 적도 총알도 상대하지 않는다)
@@ -80,7 +85,10 @@ static func update(sim, dt: float) -> void:
 	if a.reload_left > 0.0:
 		a.reload_left -= dt
 		if a.reload_left <= 0.0:
-			a.mag = int(a.gun.mag_size)
+			AllyBag.fill(sim)
+	if a.news != "":
+		_say(sim, a, a.news)
+		a.news = ""
 	if a.think_t <= 0.0:
 		a.think_t = THINK_SEC
 		var was: int = a.foe
@@ -88,6 +96,12 @@ static func update(sim, dt: float) -> void:
 		if a.foe != was:
 			a.aim_t = 0.0
 		a.gift = _need(sim, a)
+		var was_pick: int = a.pick
+		a.pick = AllyBag.seek(sim) if a.order == "collect" and not sim.trade and not fighting(sim) and a.gift.is_empty() else -1
+		if a.pick != was_pick:
+			a.pick_t = 0.0
+			a.path = []
+			a.repath_t = 0.0
 	var seen: bool = a.foe >= 0 and sim.enemies[a.foe].hp > 0.0 and _spots(sim, a, sim.enemies[a.foe])
 	if seen:
 		a.last_known = sim.enemies[a.foe].pos
@@ -110,8 +124,10 @@ static func update(sim, dt: float) -> void:
 		_hand(sim, a, dt)
 	else:
 		a.give_t = 0.0
+	if a.pick >= 0 and a.act != "dodge":
+		_rummage(sim, a, dt)
 	var far: float = _gap(sim, a)
-	var pace: float = float(def.move_speed) * PACES[PACES.find_custom(func(p): return far < p[0])][1]
+	var pace: float = float(def.move_speed) * AllyBag.pace(sim) * PACES[PACES.find_custom(func(p): return far < p[0])][1]
 	EnemyAI.follow(sim, a, pace * (EnemyAI.DASH if a.act == "dodge" else 1.0), dt, not fight)
 	if not a.moving and a.vel != Vector2.ZERO:
 		EnemyAI.walk(sim, a, Vector2.ZERO, dt)
@@ -121,14 +137,14 @@ static func update(sim, dt: float) -> void:
 		if a.act != "dodge":
 			_shoot(sim, a, def, seen, dt)
 	elif not a.moving and a.gift.is_empty():
-		EnemyAI.face(sim, a, sim.player.facing, dt)
-		if a.reload_left <= 0.0 and a.mag < int(a.gun.mag_size):  # 싸움이 끝나면 채워 둔다
+		EnemyAI.face(sim, a, sim.player.facing if a.pick < 0 else sim.crates[a.pick].pos - a.pos, dt)
+		if a.reload_left <= 0.0 and AllyBag.can_fill(sim):  # 싸움이 끝나면 채워 둔다
 			a.reload_left = float(a.gun.reload_sec)
 
 
 # ---------- 명령 ----------
 
-## 동료 버튼: 따라오기 ↔ 여기서 기다리기. 겨누면서 누르면 겨눈 자리로 가서 지킨다
+## 명령 버튼: 누를 때마다 ORDERS 차례로 바뀐다. 겨누면서 누르면 겨눈 자리로 가서 지킨다
 static func command(sim) -> void:
 	var a: Dictionary = sim.ally
 	if not standing(sim):
@@ -139,13 +155,11 @@ static func command(sim) -> void:
 		a.post = sim.center(Grid.cell_of(p.pos + p.facing * maxf(0.0, d - EnemyAI.RADIUS)))
 		a.order = "hold"
 		_say(sim, a, "go")
-	elif a.order == "follow":
-		a.post = sim.center(Grid.cell_of(a.pos))
-		a.order = "hold"
-		_say(sim, a, "hold")
 	else:
-		a.order = "follow"
-		_say(sim, a, "follow")
+		a.post = sim.center(Grid.cell_of(a.pos))
+		a.order = ORDERS[a.order]
+		_say(sim, a, a.order)
+	a.tried = {}
 	a.path = []
 	a.spot = []
 	a.think_t = 0.0
@@ -153,7 +167,7 @@ static func command(sim) -> void:
 
 # ---------- 움직임 ----------
 
-## 갈 자리를 정해 길을 잡는다: 건네러 가기 → 지키는 자리 → 싸울 때 숨을 자리 → 내 뒤쪽
+## 갈 자리를 정해 길을 잡는다: 건네러 가기 → 지키는 자리 → 싸울 때 숨을 자리 → 주울 물건 → 내 뒤쪽
 static func _go(sim, a: Dictionary, fight: bool) -> void:
 	var goal: Vector2 = a.pos
 	if not a.gift.is_empty():
@@ -162,12 +176,38 @@ static func _go(sim, a: Dictionary, fight: bool) -> void:
 		goal = a.post
 	elif fight and _gap(sim, a) < LEASH and _take_cover(sim, a):
 		goal = a.spot[1] if a.rest <= 0.0 and a.reload_left <= 0.0 else a.spot[0]  # 나와서 쏘고, 쉬거나 재장전할 때는 숨는다
+	elif a.pick >= 0:
+		goal = sim.crates[a.pick].pos if not _at_pick(sim, a) else a.pos
 	else:
 		goal = _slot(sim, a)
 	if a.repath_t <= 0.0 and (sim.floor_of(goal) != sim.floor_of(a.pos) or sim.flat(goal).distance_to(sim.flat(a.pos)) > (0.3 if goal in a.spot else CLOSE)) \
 			and (a.path.is_empty() or a.path[-1].distance_to(goal) > CLOSE):
 		EnemyAI.path_to(sim, a, goal)
 		a.repath_t = THINK_SEC
+		if a.pick >= 0 and goal == sim.crates[a.pick].pos and (a.path.is_empty() or a.path[-1].distance_to(goal) > CLOSE or a.path.size() > float(sim.db.allies[a.id].collect_range) * DETOUR):
+			a.tried[a.pick] = sim.time_left - RETRY  # 잠긴 방처럼 갈 수 없거나 너무 돌아가는 곳
+			a.pick = -1
+			a.path = []
+
+
+## 주울 물건에 손이 닿는지
+static func _at_pick(sim, a: Dictionary) -> bool:
+	var at: Vector2 = sim.crates[a.pick].pos
+	return a.pos.distance_to(at) <= float(sim.rules.interact_range) and Grid.line_of_sight(sim.layout.walls, sim.layout.size, a.pos, at)
+
+
+## 주울 물건을 뒤진다. 처음 여는 상자는 내가 여는 것과 같은 시간이 걸린다
+static func _rummage(sim, a: Dictionary, dt: float) -> void:
+	if not _at_pick(sim, a):
+		a.pick_t += dt
+		if a.pick_t > PICK_SEC:
+			a.tried[a.pick] = sim.time_left - RETRY
+			a.pick = -1
+		return
+	a.path = []
+	a.pick_t = minf(a.pick_t, 0.0) - dt  # 닿은 뒤로는 0 아래로 센다
+	if -a.pick_t >= maxf(HAND_SEC, float(sim.crates[a.pick].search_sec) if sim.crates[a.pick].items == null else 0.0):
+		AllyBag.loot(sim, a.pick)
 
 
 ## 나까지의 거리. 층이 다르면 아주 먼 것으로 친다
@@ -267,7 +307,8 @@ static func _pick(sim, a: Dictionary) -> int:
 
 
 static func _spots(sim, a: Dictionary, e: Dictionary) -> bool:
-	return sim.toward(a.pos, e.pos).length() <= minf(float(a.gun.range), float(sim.db.allies[a.id].vision_range) * float(sim.cond.get("vision", 1.0))) and Heights.sight(sim, a.pos, e.pos)
+	var eye := float(sim.db.allies[a.id].vision_range) * float(sim.cond.get("vision", 1.0)) * float(sim.db.items[AllyBag.worn(sim, "helmet").id].armor.get("vision_mult", 1.0))
+	return sim.toward(a.pos, e.pos).length() <= minf(float(a.gun.range), eye) and Heights.sight(sim, a.pos, e.pos)
 
 
 ## 짧게 끊어 쏘고 쉰다. 내가 위험하면 덜 쉬고, 숨은 적의 자리에도 쏴서 고개를 못 들게 한다
@@ -278,16 +319,14 @@ static func _shoot(sim, a: Dictionary, def: Dictionary, seen: bool, dt: float) -
 			or not seen and not (a.covering and to.length() <= float(a.gun.range) and Heights.reach(sim, a.pos, a.last_known) >= to.length() - PIN_NEAR):
 		return
 	a.fire_cd = Combat.fire_interval(a.gun)
-	Gunplay.shoot(sim, a.pos, to.normalized(), a.gun, float(def.spread_mult), Gunplay.ALLY, 1.0, Heights.slope(sim, a.pos, a.last_known))
+	Gunplay.shoot(sim, a.pos, to.normalized(), a.gun, float(def.spread_mult) * AllyBag.wear_spread(sim), Gunplay.ALLY, 1.0, Heights.slope(sim, a.pos, a.last_known))
 	EnemyAI.hear_shot(sim, a.pos, float(a.gun.get("noise", INF)), a.pos)
 	a.burst -= 1
 	if a.burst <= 0:
-		a.burst = sim.rng.randi_range(int(def.burst[0]), int(def.burst[1]))
+		a.burst = maxi(1, roundi(sim.rng.randi_range(int(def.burst[0]), int(def.burst[1])) * AllyBag.burst_mult(sim)))
 		a.rest = sim.rng.randf_range(float(def.rest_sec[0]), float(def.rest_sec[1]))
 	a.mag -= 1
-	if a.mag <= 0:
-		a.reload_left = float(a.gun.reload_sec)
-		_say(sim, a, "reload")
+	AllyBag.spent(sim)
 
 
 ## 동료의 총알이 from에서 to로 지나갔다 (lofty: 층을 뺀 평면 자리): 스친 적은 조준이 흐트러져 처음부터 다시 겨눈다 (쏘지 못하는 것은 아니다)
@@ -301,16 +340,20 @@ static func suppress(sim, from: Vector2, to: Vector2, lofty: bool) -> void:
 
 # ---------- 건네기 ----------
 
-## 나에게 필요한 것 {kind: ammo|med, id, qty}. 없으면 {}. 약: 다쳤는데 쓸 약이 없다. 탄: 든 총에 남은 탄이 한 탄창이 안 된다
+## 나에게 필요한 것 {kind: ammo|med, id, qty, from: own(귀속 보급품)|kit(내가 맡긴 것)}. 없으면 {}. 약: 다쳤는데 쓸 약이 없다. 탄: 든 총에 남은 탄이 한 탄창이 안 된다
 static func _need(sim, a: Dictionary) -> Dictionary:
 	var p: Dictionary = sim.player
 	var def: Dictionary = sim.db.allies[a.id]
-	if a.gifts.med > 0 and (p.bleeding or p.hp < float(def.med_below) * float(sim.rules.player.hp)) and p.heal_left <= 0.0 and Supplies.pick_heal(sim) == "":
-		return {"kind": "med", "id": def.med, "qty": 1}
+	if sim.trade:  # 내가 동료의 짐을 정리하는 중이다
+		return {}
+	var out := {}
+	if (p.bleeding or p.hp < float(def.med_below) * float(sim.rules.player.hp)) and p.heal_left <= 0.0 and Supplies.pick_heal(sim) == "":
+		out = {"kind": "med", "id": def.med, "qty": 1, "from": "own"} if a.gifts.med > 0 else AllyBag.spare(sim, "med", {}, 1)
 	var gun: Dictionary = sim.defs.get(p.slot, {}).get("weapon", {})
-	if a.gifts.ammo > 0 and gun.has("ammo") and p.mag[p.slot] + Supplies.reserve(sim, gun) < int(gun.mag_size):
-		return {"kind": "ammo", "id": gun.ammo, "qty": mini(int(def.ammo_mags) * int(gun.mag_size), int(sim.db.items[gun.ammo].max_stack))}
-	return {}
+	if out.is_empty() and gun.has("ammo") and p.mag[p.slot] + Supplies.reserve(sim, gun) < int(gun.mag_size):
+		var n := mini(int(def.ammo_mags) * int(gun.mag_size), int(sim.db.items[gun.ammo].max_stack))
+		out = {"kind": "ammo", "id": gun.ammo, "qty": n, "from": "own"} if a.gifts.ammo > 0 else AllyBag.spare(sim, "ammo", gun, n)
+	return out
 
 
 static func _hand(sim, a: Dictionary, dt: float) -> void:
@@ -321,9 +364,12 @@ static func _hand(sim, a: Dictionary, dt: float) -> void:
 		EnemyAI.face(sim, a, sim.toward(a.pos, sim.player.pos), dt)
 	if a.give_t < HAND_SEC:
 		return
-	Bag.stow(sim, Inventory.new_stack(sim.db.items, a.gift.id, a.gift.qty))
-	sim.events.append({"type": "loot", "name": sim.db.items[a.gift.id].name, "qty": a.gift.qty})
-	a.gifts[a.gift.kind] -= 1
+	var stack := Inventory.new_stack(sim.db.items, a.gift.id, a.gift.qty) if a.gift.from == "own" else AllyBag.pull(sim, a.gift.id, a.gift.qty)
+	if not stack.is_empty():
+		Bag.stow(sim, stack)
+		sim.events.append({"type": "loot", "name": sim.db.items[stack.id].name, "qty": int(stack.qty)})
+	if a.gift.from == "own":
+		a.gifts[a.gift.kind] -= 1
 	a.gift = {}
 	a.give_t = 0.0
 
@@ -347,6 +393,7 @@ static func hurt(sim, damage: float) -> void:
 	a.path = []
 	a.vel = Vector2.ZERO
 	a.gift = {}
+	a.pick = -1
 	a.covering = false
 	_say(sim, a, "down")
 	sim.events.append({"type": "ally", "what": "down" if a.down > 0.0 else "out"})
@@ -390,19 +437,21 @@ static func hud(sim) -> Dictionary:
 	var a: Dictionary = sim.ally
 	if a.is_empty():
 		return {}
-	var what := "따라오는 중" if a.order == "follow" else "기다리는 중"
+	var what := ""  # 명령(order) 말고 지금 따로 하는 일
+	if a.order == "collect":
+		what = "수집 중" if a.pick >= 0 else "가방 가득" if AllyBag.full(sim) else ""
 	if a.hp <= 0.0:
 		what = "쓰러짐 %d초 · %dm" % [ceili(a.down), roundi(sim.toward(sim.player.pos, a.pos).length())] if a.down > 0.0 else "부상"
 	elif a.give_t > 0.0 or not a.gift.is_empty():
 		what = "건네는 중"
 	elif fighting(sim):
 		what = "엄호 중"
-	return {"name": sim.db.allies[a.id].name, "what": what, "hp": a.hp / a.hp_max, "up": a.hp > 0.0, "help": helpable(sim)}
+	return {"name": sim.db.allies[a.id].name, "what": what, "order": a.order, "hp": a.hp / a.hp_max, "up": a.hp > 0.0, "help": helpable(sim)}
 
 
 ## 말풍선: 다른 말을 하고 있지 않고, 같은 말을 한 지 오래됐을 때만
 static func _say(sim, a: Dictionary, kind: String) -> void:
-	var urgent: bool = kind in ["down", "up", "follow", "hold", "go"]
+	var urgent: bool = kind in ["down", "up", "follow", "collect", "hold", "go"]
 	if not urgent and (a.say_t > 0.0 or sim.time_left > a.said.get(kind, INF) - SAY_GAP):
 		return
 	var lines: Array = sim.db.allies[a.id].lines[kind]

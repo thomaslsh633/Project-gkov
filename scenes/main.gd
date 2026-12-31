@@ -154,6 +154,8 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		}
 		if final_loadout.has("ally"):
 			stats.ally = "%s · %s" % [_db.allies[final_loadout.ally].name, "무사" if final_loadout.ally_rest == 0 else "%d판 쉼" % final_loadout.ally_rest]
+			if not final_loadout.ally_loot.is_empty():
+				stats.ally += " · 짐 %d개" % final_loadout.ally_loot.size()
 		var kills := {}
 		for e in raid.sim.enemies:
 			if e.hp <= 0.0:
@@ -168,7 +170,7 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		_base.active = false
 		var result := ResultScreen.new()
 		add_child(result)
-		result.setup(_db, outcome, HideoutLogic.raid_summary(before, Game.profile, _db), stats)
+		result.setup(_db, outcome, HideoutLogic.raid_summary(before, Game.profile, _db, final_loadout.get("ally_loot", [])), stats)
 		result.closed.connect(func(): _base.active = true))
 
 

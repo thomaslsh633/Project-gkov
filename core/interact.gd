@@ -10,6 +10,7 @@ const Lift = preload("res://core/lift.gd")
 const Supplies = preload("res://core/supplies.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 
 ## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
@@ -46,13 +47,18 @@ static func nearest_crate(sim) -> int:
 
 
 static func open_crate(sim, i: int) -> void:
+	fill(sim, i)
+	sim.opened = i
+	sim.player.search = -2  # 버튼을 뗄 때까지 다시 열지 않는다
+	sim.events.append({"type": "opened", "index": i})
+
+
+## 처음 여는 상자나 시체에 든 것을 정한다
+static func fill(sim, i: int) -> void:
 	var c: Dictionary = sim.crates[i]
 	if c.items == null:
 		c.items = (Loot.carried(sim.db, sim.enemies[c.enemy], sim.rng) if c.body else []) \
 				+ Loot.roll(sim.db.loot_tables[c.table], sim.rng).map(func(r): return Inventory.new_stack(sim.db.items, r.id, int(r.qty)))
-	sim.opened = i
-	sim.player.search = -2  # 버튼을 뗄 때까지 다시 열지 않는다
-	sim.events.append({"type": "opened", "index": i})
 
 
 ## 손이 닿는 가장 가까운 문의 번호 (-1 없음). 누가 문간에 서 있는 열린 문은 닫을 수 없으니 뺀다
@@ -95,10 +101,11 @@ static func use_door(sim, i: int) -> void:
 	sim.player.search = -2  # 버튼을 뗄 때까지 다시 여닫지 않는다
 	if d.key != "":
 		var name: String = sim.db.items[d.key].name
-		if Inventory.count(sim.loadout.backpack + sim.loadout.pouch, d.key) == 0:
+		if Inventory.count(sim.loadout.backpack + sim.loadout.pouch, d.key) > 0:
+			Supplies.remove_carried(sim, d.key, 1)
+		elif not AllyBag.near(sim) or AllyBag.pull(sim, d.key, 1).is_empty():  # 곁의 동료가 주워 둔 열쇠도 쓴다
 			sim.events.append({"type": "locked", "name": name})
 			return
-		Supplies.remove_carried(sim, d.key, 1)
 		d.key = ""
 		sim.astar.connect_points(sim.point_id(d.cell), sim.point_id(d.cell + d.dir))
 		sim.events.append({"type": "unlocked", "name": name})

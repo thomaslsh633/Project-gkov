@@ -41,7 +41,7 @@ func setup(p_db: Dictionary, p_save_path: String) -> void:
 	notices.clear()
 	profile = _load_profile()
 	if profile.raid != null:
-		profile = RaidRules.settle(profile, "abandoned", {}).profile
+		profile = RaidRules.settle(profile, db, "abandoned", {}).profile
 		notices.append("지난 레이드가 비정상 종료되어 사망으로 처리했습니다.")
 	var starter := Loadout.ensure_starter(profile, db)
 	if starter.granted:
@@ -217,7 +217,7 @@ func deploy(map_id: String) -> Dictionary:
 
 ## report: {map, kills: {적 id: 수}} -> 의뢰 진행도와 경험치 (정산과 같은 저장 한 번에 반영)
 func finish_raid(outcome: String, loadout: Dictionary, report := {}) -> Dictionary:
-	var settled := RaidRules.settle(profile, outcome, loadout)
+	var settled := RaidRules.settle(profile, db, outcome, loadout)
 	if settled.ok:
 		report = report.merged({"outcome": outcome})
 		settled = Quests.on_raid(settled.profile, db, report)

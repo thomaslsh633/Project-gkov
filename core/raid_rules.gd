@@ -1,11 +1,12 @@
 ## 출격·정산 규칙. 장비가 '위험 상태'가 되는 시점을 한곳에서 정한다.
 ##  - 출격: profile.raid를 채운 프로필을 즉시 저장한다 (호출 측 책임).
 ##  - 레이드 중 변화(루팅, 소모)는 loadout 사본에만 쌓이고 저장되지 않는다.
-##  - 정산: extracted = 사본 그대로 반영 / died = 안전 주머니만 보존 /
+##  - 정산: extracted = 사본 그대로 반영, 동료가 든 짐은 창고로 / died = 안전 주머니만 보존 /
 ##          abandoned(앱 강제 종료 뒤 재실행) = 출격 전 안전 주머니만 보존.
 extends RefCounted
 
 const Facilities = preload("res://core/facilities.gd")
+const Inventory = preload("res://core/inventory.gd")
 
 const OUTCOMES := ["extracted", "died", "abandoned"]
 
@@ -90,7 +91,7 @@ static func deploy(profile: Dictionary, db: Dictionary, map_id: String) -> Dicti
 	return {"ok": true, "profile": p, "loadout": loadout}
 
 
-static func settle(profile: Dictionary, outcome: String, loadout: Dictionary) -> Dictionary:
+static func settle(profile: Dictionary, db: Dictionary, outcome: String, loadout: Dictionary) -> Dictionary:
 	if profile.raid == null or not outcome in OUTCOMES:
 		return {"ok": false, "profile": profile, "reason": "정산할 레이드 없음"}
 	var p := profile.duplicate(true)
@@ -99,6 +100,8 @@ static func settle(profile: Dictionary, outcome: String, loadout: Dictionary) ->
 			p.equipment = loadout.equipment.duplicate(true)
 			p.backpack = loadout.backpack.duplicate(true)
 			p.pouch = loadout.pouch.duplicate(true)
+			for s in loadout.get("ally_loot", []):  # 창고가 가득이어도 잃지 않는다: 넘친 창고는 비우기 전까지 더 넣지 못할 뿐이다
+				p.stash = Inventory.add(p.stash, 1 << 20, db.items, s).stacks
 			p.stats.extracted = int(p.stats.extracted) + 1
 		"died", "abandoned":
 			for slot in p.equipment:

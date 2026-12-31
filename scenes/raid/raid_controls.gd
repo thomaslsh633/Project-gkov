@@ -2,14 +2,15 @@
 ## 손가락 번호별로 직접 추적한다 (이동하면서 사격하기 위해).
 ## 조작: 왼쪽 스틱 이동(안쪽 = 조용히 걷기), 오른쪽 스틱 조준(방향만), 사격 버튼(오른쪽 위, 누르는 동안. 위아래로 끌면 겨누는 층이 바뀐다),
 ## 버튼 상호작용·재장전·구르기·퀵 1~3. 퀵 버튼에 지정한 약은 누르면 쓰고, 투척물은 누른 채 끌어 방향을 정하고 떼면 던진다.
-## 취소는 치료·재장전 중에만. 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를, 동료에게 명령은 왼쪽 위 동료 판을 누른다.
+## 취소는 치료·재장전 중에만. 투척을 그만두려면 취소 버튼 위까지 끌어가서 뗀다. 상호작용 버튼은 대상 가까이에서만 켜지고, 무기 교체는 오른쪽 위 무기 정보를 누른다. 왼쪽 위 동료 판을 누르면 동료의 인벤토리가 열리고, 그 옆의 명령 버튼은 누를 때마다 명령이 바뀐다.
 ## 드론을 조종하는 동안은 왼쪽 스틱이 이동, 오른쪽 스틱의 위아래가 상승·하강이고, 버튼은 드론(회수) 하나만 남는다.
 ## 조작키의 종류·자리·크기는 설정의 조작키 편집을 따른다 (touch_controls.gd의 layout). 왼손 모드는 조작부 전체를 좌우로 뒤집는다.
-## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, PgUp·PgDn 겨누는 층, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, F 드론, Q 동료.
+## 데스크톱 확인용 키: WASD 이동(Ctrl 걷기), 방향키 조준+사격, Space 바라보는 쪽 사격, PgUp·PgDn 겨누는 층, Shift 구르기, R 재장전, X 취소, E 수색, 1~3 퀵슬롯, Tab 무기 교체, F 드론, Q 동료 명령.
 extends Control
 
 signal bag_requested
 signal pause_requested
+signal mate_requested
 
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
 const Bag = preload("res://core/bag.gd")
@@ -18,6 +19,7 @@ const Stick = TouchControls.Stick
 
 const LOB_PADS := ["throw", "quick1", "quick2", "quick3"]  # 투척물이 들어갈 수 있는 버튼
 const RAISE_PX := 55.0   # 사격 버튼을 이만큼 위아래로 끌 때마다 겨누는 층이 하나씩 바뀐다
+const ORDER_NAMES := {"follow": "따라오기", "collect": "수집", "hold": "기다리기"}  # 동료의 명령
 const THROW_AIM := 0.4   # 투척물 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 
 var vibration := true    # 설정: 진동
@@ -26,7 +28,8 @@ var aim_stick: Stick
 var pads := {}           # 이름 -> Pad
 var _quick_slots: int
 var _gear_panel: Control  # 무기 정보: 누르면 무기 교체
-var _ally_panel: Control  # 동료의 상태: 누르면 명령
+var _ally_panel: Control  # 동료의 상태: 누르면 인벤토리
+var _order_key: Control   # 그 옆의 명령 버튼
 var _fingers := {}       # 손가락 번호 -> "stick" | 패드 이름
 var _keys_prev := {}
 var _lobs := {}          # 투척물이 든 버튼 -> 투척물 id
@@ -41,10 +44,11 @@ var _dead := 0.0         # 이동 스틱이 이보다 조금 밀리면 서 있�
 
 
 ## keys: TouchControls.layout의 결과. 트리에 넣고 화면에 꽉 채운 뒤에 부른다
-func setup(keys: Dictionary, rules: Dictionary, gear_panel: Control, ally_panel: Control) -> void:
+func setup(keys: Dictionary, rules: Dictionary, gear_panel: Control, ally_panel: Control, order_key: Control) -> void:
 	_quick_slots = int(rules.quick_slots)
 	_gear_panel = gear_panel
 	_ally_panel = ally_panel
+	_order_key = order_key
 	_dead = float(rules.controls.move_dead)
 	stick = _add_stick(keys.move.at, float(rules.controls.walk_zone))
 	aim_stick = _add_stick(keys.aim.at, 0.0)  # 조준 스틱은 방향만: 안쪽 구간 없음
@@ -74,6 +78,8 @@ func touch(event: InputEvent) -> void:
 					_swap_edge = true
 				"order":
 					_order_edge = true
+				"mate":
+					mate_requested.emit()
 				_:
 					pads[target].set_held(true)
 					if target in LOB_PADS:
@@ -92,7 +98,7 @@ func touch(event: InputEvent) -> void:
 					stick.release()
 				"aim":
 					aim_stick.release()
-				"gear", "order":
+				"gear", "order", "mate":
 					pass
 				_:
 					pads[target].set_held(false)
@@ -126,15 +132,16 @@ func reach() -> float:
 	return clampf(inverse_lerp(THROW_AIM, 1.0, _throw_aim.length()), 0.0, 1.0) if _throw_aim.length() > THROW_AIM else 1.0
 
 
-## 화면의 p를 누르면 쓰는 것: 패드 이름 | "gear" | "order" | "stick" | "aim" | ""
+## 화면의 p를 누르면 쓰는 것: 패드 이름 | "gear" | "mate" | "order" | "stick" | "aim" | ""
 func target_at(p: Vector2) -> String:
 	for name in pads:
 		if pads[name].hit(p):
 			return name
 	if _gear_panel.get_global_rect().has_point(p):
 		return "gear"
-	if _ally_panel.visible and _ally_panel.get_global_rect().has_point(p):
-		return "order"
+	for k in [["mate", _ally_panel], ["order", _order_key]]:
+		if k[1].visible and k[1].get_global_rect().has_point(p):
+			return k[0]
 	for s in [["stick", stick], ["aim", aim_stick]]:
 		if p.distance_to(s[1].home) <= TouchControls.STICK_RADIUS:
 			return s[0]
@@ -238,6 +245,7 @@ func show_state(s: Dictionary, covered: bool) -> void:
 	pads.drone.text = {"fly": "회수", "home": "조종"}.get(s.drone.get("state"), "드론")
 	pads.ally.visible = not s.ally.is_empty() and not covered
 	pads.ally.enabled = s.ally.get("up", false)
+	pads.ally.text = ORDER_NAMES.get(s.ally.get("order"), "동료")
 	pads.fire.text = "공격" if s.melee else "사격"
 	pads.fire2.text = pads.fire.text
 	pads.fire.notes = {}

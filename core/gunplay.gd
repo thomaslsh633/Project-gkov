@@ -12,6 +12,7 @@ const Drone = preload("res://core/drone.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Heights = preload("res://core/heights.gd")
 const Ally = preload("res://core/ally.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
 const ALLY := -3       # 총알의 주인(by)이나 맞은 대상(hit)이 내 동료 (-1 나, 0+ 적, -2 없음)
@@ -338,11 +339,15 @@ static func hit_player(sim, w: Dictionary, dir: Vector2, flown := 0.0) -> void:
 		sim.events.append({"type": "bleed"})
 
 
-## 동료가 맞았다. 방어구는 이번 레이드 동안만 닳고, 출혈은 없다
+## 동료가 맞았다. 출혈은 없다. 입던 것이 부서지면 다른 것으로 바꿔 입는다
 static func hit_ally(sim, w: Dictionary, flown := 0.0) -> void:
-	var worn := {"dur": sim.ally.armor_dur}
-	var r := Combat.hit(w, worn, sim.db.items[sim.db.allies[sim.ally.id].armor].armor, sim.rules, flown, _head(sim, w), float(sim.diff.enemy_damage))
-	sim.ally.armor_dur = maxf(0.0, r.armor_dur)
+	var head := _head(sim, w)
+	var worn: Dictionary = AllyBag.worn(sim, "helmet" if head else "armor")
+	var r := Combat.hit(w, worn, sim.db.items[worn.id].armor, sim.rules, flown, head, float(sim.diff.enemy_damage))
+	var whole: bool = worn.dur > 0.0
+	worn.dur = maxf(0.0, r.armor_dur)
+	if whole and worn.dur == 0.0:
+		AllyBag.changed(sim)
 	Ally.hurt(sim, r.damage)
 
 

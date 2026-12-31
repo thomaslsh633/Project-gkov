@@ -1,9 +1,9 @@
-## 레이드에서 여는 창: 가방(장비·주머니·배낭) + 고른 물건의 상세·총기 모딩 + 전리품, 그리고 엘리베이터의 층 선택.
+## 레이드에서 여는 창: 가방(장비·주머니·배낭) + 고른 물건의 상세·총기 모딩 + 전리품이나 동료의 인벤토리, 그리고 엘리베이터의 층 선택.
 ## 칸을 고르는 것만 여기서 하고, 옮기기·장착·부착은 신호로 보내면 받는 쪽(raid.gd)이 실행한 뒤 show_bag으로 다시 넘겨준다.
 extends Control
 
 signal closed
-signal transfer_requested(from: String, index: int)  # from: loot | backpack | pouch
+signal transfer_requested(from: String, index: int)  # from: loot | backpack | pouch | mate(동료의 배낭)
 signal take_all_requested
 signal move_requested(from: String, index: int, to: String, to_index: int)  # 끌어 놓기
 signal drop_requested(from: String, index: int)                           # 창 밖으로 끌어 버리기
@@ -16,6 +16,7 @@ const ItemCell = preload("res://scenes/ui/item_cell.gd")
 const ModPanel = preload("res://scenes/ui/mod_panel.gd")
 const HideoutLogic = preload("res://scenes/hideout/hideout_logic.gd")
 const Loadout = preload("res://core/loadout.gd")
+const AllyBag = preload("res://core/ally_bag.gd")
 
 const LIFT_W := 260.0    # 층 선택 창의 폭
 const COLS := 5          # 가방·전리품 창 한 줄 칸 수 (가운데에 상세 판이 들어갈 자리를 남긴다)
@@ -53,7 +54,7 @@ class DropZone extends Control:
 	var window: Control
 
 	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
-		return data is Dictionary and data.get("src") in ["backpack", "pouch", "slot"]
+		return data is Dictionary and data.get("src") in ["backpack", "pouch", "slot", "mate"]
 
 	func _drop_data(_at: Vector2, data: Variant) -> void:
 		if data.src == "slot":
@@ -72,14 +73,14 @@ var time := "":          # 제목 줄의 남은 시간 (가운데 판이 위쪽 
 		if is_instance_valid(_clock):
 			_clock.text = v
 var _clock: Label
-var _shown := [{}, null]  # 창에 그린 [휴대품, 전리품]
+var _shown := [{}, null, {}, false]  # 창에 그린 [휴대품, 전리품, 동료의 짐, 동료의 인벤토리를 띄웠는지]
 var _mod_slot := ""       # 모딩 판에서 고른 부착 칸
 
 
 ## 왼쪽에 가방(장비·주머니·배낭), 가운데에 누른 물건의 상세(총이면 모딩 판), 오른쪽에 전리품.
-## loot가 null이면 열린 상자가 없어 전리품은 안 뜬다. 열려 있으면 내용만 다시 그린다. note: 하지 못한 이유 한 줄
-func show_bag(loadout: Dictionary, loot, note := "") -> void:
-	_shown = [loadout, loot]
+## loot가 null이면 열린 상자가 없어 전리품은 안 뜬다. trade면 그 자리에 동료의 인벤토리(mate: AllyBag.view). 열려 있으면 내용만 다시 그린다. note: 하지 못한 이유 한 줄
+func show_bag(loadout: Dictionary, loot, note := "", mate := {}, trade := false) -> void:
+	_shown = [loadout, loot, mate, trade]
 	_open()
 	var view := get_viewport_rect().size
 	var m := Style.safe_margins(self)
@@ -120,19 +121,71 @@ func show_bag(loadout: Dictionary, loot, note := "") -> void:
 	var cap := Loadout.capacity(loadout, db, "backpack")
 	bag.add_child(Style.label("배낭  %d/%d" % [loadout.backpack.size(), cap], 14, Style.DIM))
 	_grid(bag, loadout.backpack.size(), cap, "backpack", COLS)
-	var whole: PanelContainer = bag.get_parent()  # 배낭과 주머니를 끝까지 늘려 화면보다 길어지면 그만큼만 줄인다
-	whole.scale = Vector2.ONE * minf(1.0, (view.y - m.top - m.bottom) / whole.get_combined_minimum_size().y)
+	var tall: float = view.y - m.top - m.bottom
+	_fit(bag.get_parent(), tall)
 
 	var free_end: float = view.x - m.right
-	if loot != null:
+	if loot != null or trade:
 		free_end -= side_w + 8.0
+	if loot != null:
 		_loot_panel(loot, Vector2(free_end + 8.0, m.top))
-	_detail_panel(m.left + side_w + 8.0, free_end, m.top, view.y - m.top - m.bottom)
+	elif trade:
+		var hers := _mate_panel(mate, Vector2(free_end + 8.0, m.top))
+		hers.pivot_offset.x = _panel_w(COLS)  # 줄어도 오른쪽 끝에 붙는다
+		_fit(hers, tall)
+	_detail_panel(m.left + side_w + 8.0, free_end, m.top, tall)
 
 
-## 창에 그린 것을 Loadout.at으로 찾을 수 있는 한 묶음으로 (전리품은 loot)
+## 배낭이 커서 화면보다 길어진 판은 그만큼만 줄인다
+func _fit(whole: Control, tall: float) -> void:
+	whole.scale = Vector2.ONE * minf(1.0, tall / whole.get_combined_minimum_size().y)
+
+
+## 창에 그린 것을 Loadout.at으로 찾을 수 있는 한 묶음으로 (전리품은 loot, 동료의 배낭은 mate, 장비 칸은 mate_gear)
 func shown() -> Dictionary:
-	return _shown[0] if _shown[1] == null else _shown[0].merged({"loot": _shown[1]})
+	var p: Dictionary = _shown[0] if _shown[1] == null else _shown[0].merged({"loot": _shown[1]})
+	var mate: Dictionary = _shown[2]
+	return p if mate.is_empty() else p.merged({"mate": mate.backpack, "mate_slots": mate.slots, "mate_gear": mate.equipment, "mate_near": mate.near, "mate_name": mate.name})
+
+
+## 동료의 인벤토리: 장비 칸 6개와 배낭. 귀속품은 흐리게 보이고 꺼낼 수 없다. 손이 닿지 않으면 모두 흐리다
+func _mate_panel(mate: Dictionary, at: Vector2) -> Control:
+	var v := _panel(at, Vector2(_panel_w(COLS), 0))
+	v.add_theme_constant_override("separation", 6)
+	var head := HBoxContainer.new()
+	head.custom_minimum_size.y = 48
+	v.add_child(head)
+	var title := Style.label(mate.name if mate.near else mate.name + " · 멀리 있음", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(Style.label("%s%.1f / %dkg" % ["⚠ " if mate.weight > mate.limit else "", mate.weight, mate.limit], 16, Style.TEXT if mate.weight > mate.limit else Style.DIM))
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	body.modulate.a = 1.0 if mate.near else 0.4
+	v.add_child(body)
+	var eq := _cell_grid(body, COLS)
+	for slot in AllyBag.SLOTS:
+		var c := _cell(eq, {"src": "mate_slot", "slot": slot}, HideoutLogic.SLOT_NAMES[slot])
+		if c.stack == null and mate.own.has(slot):
+			_bound(c, mate.own[slot])
+	body.add_child(Style.label("배낭  %d/%d" % [mate.backpack.size(), mate.slots], 14, Style.DIM))
+	var grid := _cell_grid(body, COLS)
+	for g in mate.gifts:
+		_bound(_cell(grid, {"src": "mate", "index": mate.backpack.size()}), g)
+	for i in maxi(mate.backpack.size(), mate.slots):
+		_cell(grid, {"src": "mate", "index": mini(i, mate.backpack.size())})
+	return v.get_parent()
+
+
+## 귀속품을 그린 칸: 고르거나 끌 수 없다. 물건을 놓는 자리로는 쓴다
+func _bound(c: DragCell, stack: Dictionary) -> void:
+	c.setup(stack, db, false)
+	c.disabled = true
+	c.modulate.a = 0.55
+	var tag := Style.label("귀속", 12, Style.ACCENT)
+	tag.mouse_filter = MOUSE_FILTER_IGNORE
+	c.add_child(tag)
+	tag.position = Vector2(6, Style.CELL_SIZE - 28)
 
 
 func _loot_panel(loot: Array, at: Vector2) -> void:
@@ -154,7 +207,7 @@ func _detail_panel(from: float, to: float, top: float, height: float) -> void:
 	if stack == null:
 		return
 	var w := minf(to - from, DETAIL_W)
-	var gun := HideoutLogic.moddable(stack, db)
+	var gun: bool = HideoutLogic.moddable(stack, db) and not sel.src.begins_with("mate")  # 동료의 총은 내 가방에서 모딩한다
 	var v := _panel(Vector2((from + to - w) / 2.0, top), Vector2(w, height if gun else 0.0))
 	if gun:
 		var scroll := ScrollContainer.new()
@@ -191,7 +244,7 @@ func _detail_panel(from: float, to: float, top: float, height: float) -> void:
 ## 칸을 골라 다시 그린다
 func pick(at: Dictionary) -> void:
 	sel = at
-	show_bag(_shown[0], _shown[1])
+	show_bag(_shown[0], _shown[1], "", _shown[2], _shown[3])
 
 
 ## 엘리베이터 안의 층 선택: 층 버튼(위층이 위)과 문 열기·닫기. 무엇을 누르든 창은 닫힌다
@@ -286,7 +339,9 @@ func _cell(parent: Control, at: Dictionary, hint := "") -> DragCell:
 	c.long_pressed.connect(func(): pick(at))
 	c.double_tapped.connect(func():
 		if at.src == "slot":
-			gear_requested.emit({"method": "unequip", "args": [at.slot, "backpack"]})
+			gear_requested.emit({"method": "unequip", "args": [at.slot, "mate" if _shown[3] else "backpack"]})
+		elif at.src == "mate_slot":
+			gear_requested.emit({"method": "mate_take", "args": [at.slot]})
 		else:
 			transfer_requested.emit(at.src, at.index))
 	c.pressed.connect(func():

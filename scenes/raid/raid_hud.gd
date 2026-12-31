@@ -4,6 +4,7 @@
 extends CanvasLayer
 
 signal bag_requested
+signal mate_requested  # 동료의 인벤토리
 
 const Style = preload("res://scenes/ui/ui_style.gd")
 const TouchControls = preload("res://scenes/ui/touch_controls.gd")
@@ -16,6 +17,7 @@ const PauseMenu = preload("res://scenes/raid/pause_menu.gd")
 
 const DRONE_NOTES := {"signal": "여기서는 드론 신호가 닿지 않습니다", "empty": "드론 배터리가 없습니다", "broken": "드론이 고장 났습니다 · 수리 키트 필요", "docked": "드론을 회수했습니다",
 	"dead": "드론 배터리가 떨어져 내려앉았습니다", "crash": "드론이 부서져 떨어졌습니다"}
+const ORDER_W := 104.0
 const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (raid.gd의 폭풍 연출과 같이 켜진다)
 
 var db: Dictionary       # add_child 전에 넣는다
@@ -41,7 +43,9 @@ var _hp_text: Label
 var _status: Label
 var _stamina: ProgressBar
 var _battery: ProgressBar  # 떠 있는 드론의 배터리
-var _ally: PanelContainer   # 함께 온 동료: 이름, 하는 일, 체력. 누르면 명령 (raid_controls.gd)
+var _ally: PanelContainer   # 함께 온 동료: 이름, 하는 일, 체력. 누르면 인벤토리 (raid_controls.gd)
+var _order: PanelContainer  # 그 옆의 명령 버튼: 지금 명령을 보여 주고, 누를 때마다 바뀐다
+var _order_name: Label
 var _ally_name: Label
 var _ally_what: Label
 var _ally_hp: ProgressBar
@@ -92,6 +96,15 @@ func _ready() -> void:
 	pal.get_child(1).free()  # 막대의 제목은 윗줄이 대신한다
 	_ally_hp.custom_minimum_size.y = 14
 	_ally.visible = false
+	_order = PanelContainer.new()
+	_order.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_order.custom_minimum_size = Vector2(ORDER_W, 0)
+	_root.add_child(_order)
+	_order_name = Style.label("", 17)
+	_order_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_order_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_order.add_child(_order_name)
+	_order.visible = false
 
 	# 가운데 위: 시간·날씨, 남은 시간
 	var mid := VBoxContainer.new()
@@ -154,9 +167,10 @@ func _ready() -> void:
 	var keys := TouchControls.layout(view, m, settings)
 	_fill(controls)
 	controls.vibration = vibration
-	controls.setup(keys, db.rules, gear.get_parent(), _ally)  # 무기 정보를 누르면 무기 교체, 동료 판을 누르면 명령
+	controls.setup(keys, db.rules, gear.get_parent(), _ally, _order)  # 무기 정보를 누르면 무기 교체, 동료 판을 누르면 동료의 인벤토리
 	controls.bag_requested.connect(bag_requested.emit)
 	controls.pause_requested.connect(_open_menu)
+	controls.mate_requested.connect(mate_requested.emit)
 	fx.exit_area = _free_area(view, Rect2(m.left + 20.0, m.top + 140.0, view.x - m.left - m.right - 40.0, view.y - m.top - m.bottom - 310.0), keys)
 	stage = Rect2(fx.exit_area.position.x, m.top + 150.0, fx.exit_area.size.x, view.y - m.top - m.bottom - 194.0)  # 맨 아래에 서면 진행 막대보다 아래고, 발밑에 뒤쪽 적 화살표가 들어갈 자리가 남는다
 	if mate:  # 동료 판 아래에서만
@@ -251,12 +265,19 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_battery.visible = s.drone.get("state", "") != ""
 	_battery.get_parent().get_child(_battery.get_index() - 1).visible = _battery.visible
 	_ally.visible = not s.ally.is_empty() and not window.is_open
+	_order.visible = _ally.visible
 	if _ally.visible:
 		var above: Control = _hp.get_parent().get_parent()
 		_ally.position.y = above.position.y + above.get_combined_minimum_size().y + 10.0
 		_ally_name.text = s.ally.name
 		_ally_what.text = s.ally.what
 		_ally_hp.value = s.ally.hp * 100.0
+		_order.position = _ally.position + Vector2(_ally.size.x + 8.0, 0)
+		_order.size.y = _ally.size.y
+		if _order_name.text != RaidControls.ORDER_NAMES[s.ally.order]:
+			_order_name.text = RaidControls.ORDER_NAMES[s.ally.order]
+			_order.add_theme_stylebox_override("panel", Style.box(Style.CELL, Style.LINE if s.ally.order == "follow" else Style.ACCENT, 1))
+		_order.modulate.a = 1.0 if s.ally.up else 0.4
 	var t := maxi(0, int(ceil(s.time_left)))
 	_time.text = "%02d:%02d" % [t / 60, t % 60]
 	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
@@ -275,6 +296,8 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_flash.color.a = 0.45
 			"loot":
 				_notify("+%s ×%d" % [e.name, e.qty])
+			"mate_loot":
+				_notify("%s +%s ×%d" % [s.ally.name, e.name, e.qty])
 			"bag_full":
 				_notify("배낭이 가득 찼습니다")
 			"lift_blocked":
@@ -318,11 +341,11 @@ func show_ring(screen_pos, ratio: float) -> void:
 
 # ---------- 창 ----------
 
-## 가방 창. loot가 null이면 열린 상자가 없어 전리품은 안 뜬다. 열려 있으면 내용만 다시 그린다. note: 하지 못한 이유 한 줄
-func show_window(loadout: Dictionary, loot, note := "") -> void:
+## 가방 창. loot가 null이면 열린 상자가 없어 전리품은 안 뜬다. mate: 함께 온 동료의 짐 (AllyBag.view), trade: 그 자리에 동료의 인벤토리를 띄울지. 열려 있으면 내용만 다시 그린다. note: 하지 못한 이유 한 줄
+func show_window(loadout: Dictionary, loot, note := "", mate_bag := {}, trade := false) -> void:
 	_cover(true)
 	_time.get_parent().visible = false  # 남은 시간은 창의 제목 줄에 있다
-	window.show_bag(loadout, loot, note)
+	window.show_bag(loadout, loot, note, mate_bag, trade)
 
 
 ## 엘리베이터 안의 층 선택
@@ -360,7 +383,7 @@ func _cover(on: bool) -> void:
 		controls.release_all()
 	for c in _root.get_children():
 		if c not in [window, story, menu, _flash, _time.get_parent()]:
-			c.visible = not on and (mate or c != _ally)
+			c.visible = not on and (mate or c not in [_ally, _order])
 	_time.get_parent().visible = true
 	_progress.get_parent().visible = false  # 다음 show_state가 상황에 맞게 다시 켠다
 

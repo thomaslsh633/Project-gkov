@@ -6,7 +6,7 @@ extends RefCounted
 const Inventory = preload("res://core/inventory.gd")
 const Facilities = preload("res://core/facilities.gd")
 
-const CONTAINERS := ["stash", "backpack", "pouch", "loot"]  # loot: 레이드에서 열어 둔 상자 (bag.gd의 gear가 잠깐 넣어 준다)
+const CONTAINERS := ["stash", "backpack", "pouch", "loot", "mate"]  # loot: 레이드에서 열어 둔 상자, mate: 동료의 배낭 (bag.gd의 gear가 잠깐 넣어 준다)
 const QUICK_CATEGORIES := ["consumable", "throw"]  # 퀵슬롯에 등록할 수 있는 물건
 const MELEE_SLOT := "melee"
 
@@ -30,6 +30,8 @@ static func capacity(profile: Dictionary, db: Dictionary, container: String) -> 
 			return 0 if bag == null else int(db.items[bag.id].bag.slots) + int(db.rules.me.bag_slots)
 		"loot":
 			return 1 << 20  # 상자에는 얼마든지 되돌려 놓는다
+		"mate":
+			return int(profile.mate_slots)
 	return 0
 
 
@@ -38,11 +40,13 @@ static func _has(profile: Dictionary, container: String) -> bool:
 
 
 ## 자리(sel)에 있는 스택. 없으면 null
-## sel: {src: 컨테이너, index} / {src: "slot", slot: 장비 칸}
+## sel: {src: 컨테이너, index} / {src: "slot", slot: 장비 칸} / {src: "mate_slot", slot: 동료의 장비 칸 (profile.mate_gear)}
 static func at(profile: Dictionary, sel: Dictionary):
 	var src: String = sel.get("src", "")
 	if src == "slot":
 		return profile.equipment.get(sel.slot)
+	if src == "mate_slot":
+		return profile.get("mate_gear", {}).get(sel.slot)
 	var list: Array = profile[src] if _has(profile, src) else []
 	if sel.get("index", -1) < 0 or sel.index >= list.size():
 		return null
