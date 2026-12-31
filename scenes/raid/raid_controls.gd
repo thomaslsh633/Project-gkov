@@ -19,6 +19,7 @@ const Stick = TouchControls.Stick
 
 const LOB_PADS := ["throw", "quick1", "quick2", "quick3"]  # 투척물이 들어갈 수 있는 버튼
 const RAISE_PX := 55.0   # 사격 버튼을 이만큼 위아래로 끌 때마다 겨누는 층이 하나씩 바뀐다
+const CALM_KEYS := ["interact", "run", "walk"]
 const ORDER_NAMES := {"follow": "따라오기", "collect": "수집", "hold": "기다리기"}  # 동료의 명령
 const THROW_AIM := 0.4   # 투척물 버튼에서 이만큼(스틱 반지름 비율) 끌면 그 방향으로 던진다
 
@@ -26,6 +27,7 @@ var vibration := true    # 설정: 진동
 var stick: Stick
 var aim_stick: Stick
 var pads := {}           # 이름 -> Pad
+var calm := false        # 거점의 사격장 밖: 걷기와 상호작용만
 var _quick_slots: int
 var _gear_panel: Control  # 무기 정보: 누르면 무기 교체
 var _ally_panel: Control  # 동료의 상태: 누르면 인벤토리
@@ -137,19 +139,19 @@ func target_at(p: Vector2) -> String:
 	for name in pads:
 		if pads[name].hit(p):
 			return name
-	if _gear_panel.get_global_rect().has_point(p):
+	if _gear_panel.visible and _gear_panel.get_global_rect().has_point(p):
 		return "gear"
 	for k in [["mate", _ally_panel], ["order", _order_key]]:
 		if k[1].visible and k[1].get_global_rect().has_point(p):
 			return k[0]
 	for s in [["stick", stick], ["aim", aim_stick]]:
-		if p.distance_to(s[1].home) <= TouchControls.STICK_RADIUS:
+		if s[1].visible and p.distance_to(s[1].home) <= TouchControls.STICK_RADIUS:
 			return s[0]
 	# 스틱은 자기 쪽 절반 어디를 눌러도 그 자리에서 시작한다
 	var w := get_viewport_rect().size.x
 	if p.y <= 160 or absf(p.x - w / 2.0) < w * 0.05:
 		return ""
-	return "stick" if (p.x < w / 2.0) == (stick.home.x < aim_stick.home.x) else "aim"
+	return "stick" if (p.x < w / 2.0) == (stick.home.x < aim_stick.home.x) else "" if calm else "aim"
 
 
 func release_all() -> void:
@@ -239,9 +241,10 @@ func show_state(s: Dictionary, covered: bool) -> void:
 		stick.queue_redraw()
 	var fly: bool = s.drone.get("state") == "fly"
 	for id in pads:
-		pads[id].visible = not fly
-	covered = covered or fly
-	pads.drone.visible = s.drone.get("state", "down") != "down"
+		pads[id].visible = not fly and (not calm or id in CALM_KEYS)
+	aim_stick.visible = not calm
+	covered = covered or fly or calm
+	pads.drone.visible = s.drone.get("state", "down") != "down" and not calm
 	pads.drone.text = {"fly": "회수", "home": "조종"}.get(s.drone.get("state"), "드론")
 	pads.ally.visible = not s.ally.is_empty() and not covered
 	pads.ally.enabled = s.ally.get("up", false)

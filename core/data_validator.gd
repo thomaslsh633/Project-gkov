@@ -3,7 +3,7 @@
 extends RefCounted
 
 const DataShape = preload("res://core/data_shape.gd")
-const BaseLayout = preload("res://core/base_layout.gd")
+const BaseMap = preload("res://core/base_map.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Loadout = preload("res://core/loadout.gd")
 const Quests = preload("res://core/quests.gd")
@@ -25,8 +25,8 @@ const THROW_KINDS := {"frag": ["damage", "penetration"], "smoke": ["sec"], "lure
 const TRIGGERS := ["auto", "semi", "burst"]  # 연사: 누르고 있으면 계속 / 단발: 한 번 누를 때 한 발 / 점사: burst_count발씩, 누르고 있으면 묶음 반복
 const SKILL_ROWS := 3  # 스킬 화면에 들어가는 줄 수
 const PART_IDS := ["head", "body", "arm_r", "arm_l", "leg_r", "leg_l"]
-## 거점 시설이 여는 화면 (title = 시작 화면으로, range = 사격장)
-const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "ally", "deploy", "title", "range"]
+## 거점 시설이 여는 화면 (title = 시작 화면으로)
+const BASE_PAGES := ["mod", "gear", "trader", "workbench", "quests", "facilities", "skills", "ally", "deploy", "title"]
 
 
 ## 총의 부착 칸: 레벨이 정한 수만큼, 칸마다 맞는 부착물이 하나 이상
@@ -236,39 +236,43 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("rules: equipment_slots.%s 카테고리 오류" % slot)
 
 	_validate_rig(e, db.rig)
-	_validate_base(e, db.get("base", {}))
+	_validate_base(e, db)
 	_validate_quests(e, db)
 	_validate_facilities(e, db)
 	_validate_skills(e, db)
 	_validate_recipes(e, db)
 	_validate_levels(e, db)
-	_validate_range(e, db)
 	return e
 
 
-static func _validate_base(e: PackedStringArray, base: Dictionary) -> void:
-	var rows: Array = base.layout
-	var stations: Dictionary = base.stations
-	if rows.is_empty():
-		e.append("base: layout 비어 있음")
+static func _validate_base(e: PackedStringArray, db: Dictionary) -> void:
+	var base: Dictionary = db.base
+	var owner := {}  # 칸 -> 방 id
+	for r in base.rooms:
+		for a in r.areas:
+			for i in int(a[2]) * int(a[3]):
+				var c := Vector2i(int(a[0]) + i % int(a[2]), int(a[1]) + i / int(a[2]))
+				if owner.has(c):
+					e.append("base: %s와 %s가 %s에서 겹침" % [owner[c], r.id, c])
+					return
+				owner[c] = r.id
+	var spots: Array = [["spawn", base.spawn]] + base.npcs.map(func(n): return ["npcs %s" % n.id, n.cell])
+	for s in base.stations + base.stairs:
+		if not s.page in BASE_PAGES:
+			e.append("base: %s의 page는 %s 중 하나" % [s.name, BASE_PAGES])
+		spots.append([s.name, s.get("cell", s.get("area"))])
+	var out: Array = spots.filter(func(s): return not owner.has(Vector2i(int(s[1][0]), int(s[1][1]))))
+	if not out.is_empty():
+		e.append("base: 방 밖에 놓은 것 %s" % [out])
 		return
-	var spawns := 0
-	for r in rows:
-		if r.length() != rows[0].length():
-			e.append("base: layout 줄 길이가 모두 같아야 함")
-			return
-		for ch in r:
-			if ch == "P":
-				spawns += 1
-			elif not ch in ["#", ".", "|", "-", " "] and not stations.has(ch):
-				e.append("base: '%s' 글자가 stations에 없음" % ch)
-	if spawns != 1:
-		e.append("base: 시작 위치 P는 정확히 하나")
-		return
-	for key in stations:
-		if not stations[key].page in BASE_PAGES:
-			e.append("base: stations.%s.page는 %s 중 하나" % [key, BASE_PAGES])
-	var cut := BaseLayout.unreachable(BaseLayout.parse(base))
+	for n in base.npcs:
+		if not db.npcs.has(n.id):
+			e.append("base: npcs의 '%s' 없음" % n.id)
+	if db.enemies.get(base.range.target, {}).get("behavior") != "dummy":
+		e.append("base: range.target은 behavior가 dummy인 적")
+	elif base.range.targets.any(func(t): return owner.get(Vector2i(int(t[0]), int(t[1]))) != base.range.room):
+		e.append("base: range.targets는 range.room 안에")
+	var cut := BaseMap.unreachable(BaseMap.build(db))
 	if not cut.is_empty():
 		e.append("base: 시작 위치에서 닿지 않는 시설 %s" % [cut])
 
@@ -360,17 +364,6 @@ static func _validate_levels(e: PackedStringArray, db: Dictionary) -> void:
 	for where in costs:
 		if not int(costs[where].get("level", 1)) in range(1, levels.size() + 1):
 			e.append("%s: level은 1~%d" % [where, levels.size()])
-
-
-static func _validate_range(e: PackedStringArray, db: Dictionary) -> void:
-	var r: Dictionary = db.range
-	var text := "".join(r.layout)
-	if text.count("P") != 1 or text.count("E") < 1 or text.count("T") < 1:
-		e.append("range: layout에 P 하나, E와 T 하나 이상")
-	if r.layout.any(func(row): return row.length() != r.layout[0].length()):
-		e.append("range: layout 줄 길이가 모두 같아야 함")
-	if db.enemies.get(r.target, {}).get("behavior") != "dummy":
-		e.append("range: target은 behavior가 dummy인 적")
 
 
 static func _validate_rig(e: PackedStringArray, rig: Dictionary) -> void:

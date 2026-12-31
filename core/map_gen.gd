@@ -15,6 +15,7 @@ const Grid = preload("res://core/grid.gd")
 const WELL := Vector2i(4, 5)
 const BAY := 4          # 건물의 기본 칸(m). 건물 크기·방 폭·계단실 폭·창 간격이 모두 이 배수라 층끼리 줄이 맞는다
 const LANDING := 2      # 층계참 줄 수
+const RAMP_END := 1.0   # 거점의 곧은 계단 끝의 평평한 자리(m)
 const CORRIDOR := 2     # 대형 건물의 복도 폭
 const ROOM_DEPTH := 5   # 대형 건물의 방 깊이
 const LIFT := Vector2i(BAY, 3)  # 대형 건물의 엘리베이터 칸. 문은 남쪽 가운데 2칸, 그 앞 두 줄은 복도로 트인 자리
@@ -177,6 +178,12 @@ static func lowest(b: Dictionary) -> int:
 
 ## story층 바닥의 높이 (m). 계단에서는 오르내린 만큼 더한다. at: 층을 뺀 평면 위치
 static func height(layout: Dictionary, story: int, at: Vector2) -> float:
+	for r in layout.get("ramps", []):  # 거점의 곧은 계단: 끝의 RAMP_END만큼은 평평하다
+		var q := Rect2(r.rect)
+		if q.has_point(at):
+			var long: float = absf(q.size.dot(Vector2(r.dir)))
+			var gone := long / 2.0 + (at - q.get_center()).dot(Vector2(r.dir))
+			return r.rise * clampf(gone / (long - RAMP_END), 0.0, 1.0)
 	for b in layout.get("buildings", []):
 		for p in b.stairs:
 			var well := Rect2(p, WELL)

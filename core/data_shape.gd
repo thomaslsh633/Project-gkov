@@ -92,10 +92,14 @@ const SHAPE := {
 	"facilities": {"*": {"id": "text", "name": "text", "levels": [{
 		"level?": "int>0", "credits": "int>=0", "items": [STACK], "effect": {"stash_slots?": "int>0", "safe_pouch_slots?": "int>0"}}]}},
 	"recipes": {"*": {"id": "text", "qty": "int>0", "level?": "int>0", "credits?": "int>=0", "items": [STACK]}},
-	"base": {"legend?": "text", "layout": ["text"], "stations": {"*": {"name": "text", "page": "text"}}, "interact_range": "num>0", "move_speed": "num>0"},
-	"range": {
-		"name": "text", "legend?": "text", "layout": ["text"], "target": "text", "exit_progress?": "text", "free_ammo_stacks": "int>=0",
-		"time_limit_sec": "num>0", "extract_hold_sec": "num>0", "crate_search_sec": "num>0", "body_search_sec": "num>0",
+	"base": {  # 거점의 평면도 (core/base_map.gd)
+		"legend?": "text", "spawn": ["int>=0", 2],
+		"rooms": [{"id": "text", "name": "text", "areas": [["int>=0", 4]]}],
+		"openings": [["int>=0", 4]], "partitions": [["int>=0", 4]],
+		"stations": [{"name": "text", "page": "text", "cell": ["int>=0", 2]}],
+		"stairs": [{"name": "text", "page": "text", "area": ["int>=0", 4], "dir": ["num", 2], "rise": "num"}],
+		"npcs": [{"id": "text", "cell": ["int>=0", 2]}],
+		"range": {"room": "text", "target": "text", "free_ammo_stacks": "int>=0", "targets": [["int>=0", 3]]},
 	},
 	"rig": {
 		"texture_size": "int>0", "meters_per_texel": "num>0", "outer_inflate": "num>=0", "facing?": "text",

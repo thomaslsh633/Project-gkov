@@ -1,4 +1,4 @@
-## 레이드의 일시정지 메뉴: 계속하기, 포기(한 번 더 확인). 사격장(practice)에서는 잃는 것이 없어 '나가기'가 된다.
+## 레이드의 일시정지 메뉴: 계속하기, 포기(한 번 더 확인). 거점(home)에서는 포기 대신 메인 메뉴로 나간다.
 extends Control
 
 signal abandon_requested
@@ -6,14 +6,14 @@ signal abandon_requested
 const Style = preload("res://scenes/ui/ui_style.gd")
 
 var is_open := false
-var practice := false
+var home := false
 var _page: Control
 
 
 func open() -> void:
 	is_open = true
-	if practice:
-		_show("사격장", [["계속하기", close], ["나가기", abandon_requested.emit]])
+	if home:
+		_show("거점", [["계속하기", close], ["메인 메뉴", abandon_requested.emit]])
 		return
 	_show("일시정지", [["계속하기", close], ["레이드 포기", _confirm_abandon]])
 

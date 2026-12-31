@@ -13,12 +13,12 @@ const Ally = preload("res://core/ally.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
 
 
-## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
+## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc, station(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 static func target(sim) -> Dictionary:
 	var help: bool = not Drone.piloting(sim) and Ally.helpable(sim)
 	if help or Drone.piloting(sim):
-		return {"crate": -1, "door": -1, "lift": -1, "npc": -1, "ally": help}
-	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim)}
+		return {"crate": -1, "door": -1, "lift": -1, "npc": -1, "station": -1, "ally": help}
+	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim), "station": _near_station(sim)}
 	var best := ""
 	var best_d := INF
 	for k in found:
@@ -83,6 +83,20 @@ static func _near_npc(sim) -> int:
 		if at.distance_to(sim.player.pos) <= float(sim.rules.interact_range) and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, at):
 			return i
 	return -1
+
+
+## 거점의 시설: 차지한 자리의 가장자리에서 잰다 (계단은 넓다)
+static func _near_station(sim) -> int:
+	var best := -1
+	var best_d := float(sim.rules.interact_range)
+	for i in sim.stations.size():
+		var s: Dictionary = sim.stations[i]
+		var at: Vector2 = sim.player.pos.clamp(s.rect.position, s.rect.end)
+		var d: float = at.distance_to(sim.player.pos)
+		if d <= best_d and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, at):
+			best = i
+			best_d = d
+	return best
 
 
 ## 말을 건다: 서로 마주 보고, 화면이 스토리 연출을 연다

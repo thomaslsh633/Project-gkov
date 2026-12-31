@@ -148,14 +148,14 @@ class FogFan extends Node2D:
 
 
 ## settings: 전역 설정 사전 (GameState.SETTINGS_DEFAULT). 빠진 키는 기본값
-## layout을 주면 지도를 만들지 않고 그 배치를 쓴다 (사격장: 배치에 "map" 정의가 딸려 오고 결과는 정산하지 않는다)
+## layout을 주면 지도를 만들지 않고 그 배치를 쓴다 (거점: core/base_map.gd)
 ## condition: 시간·날씨 (data/conditions.json의 한 항목). 비우면 맑은 낮
 func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Texture2D, seed: int, settings := {}, layout := {}, condition := {}) -> void:
 	_opts = settings
 	sim = RaidSim.new(db, map_id, loadout, seed, layout, RaidRules.difficulty(db, settings), condition)
 	hud = RaidHud.new()
 	hud.db = db
-	hud.practice = layout.has("map")
+	hud.home = layout.get("inside", false)
 	hud.mate = not sim.ally.is_empty()
 	hud.condition = condition.get("name", "")
 	hud.vibration = settings.get("vibration", true)
@@ -190,14 +190,30 @@ func start(db: Dictionary, map_id: String, loadout: Dictionary, player_skin: Tex
 		_after_transfer(r))
 	hud.window.lift_requested.connect(func(floor: int): Lift.go(sim, _lift, floor))
 	hud.window.lift_shut_requested.connect(func(): Lift.shut(sim, _lift))
-	hud.menu.abandon_requested.connect(func(): sim.abandon(); finished.emit(sim.outcome, sim.loadout))
+	hud.menu.abandon_requested.connect(_leave)
 	_build_world(db, player_skin)
+
+
+## 일시정지 메뉴에서 나간다
+func _leave() -> void:
+	sim.abandon()
+	finished.emit(sim.outcome, sim.loadout)
+
+
+## 이번 tick의 조작
+func _read() -> Dictionary:
+	return hud.controls.read()
+
+
+## 거점의 시설을 썼다 (scenes/base/base.gd)
+func _use_station(_i: int) -> void:
+	pass
 
 
 func _physics_process(dt: float) -> void:
 	if sim == null or sim.outcome != "" or hud.menu.is_open or not _shot.is_empty():
 		return
-	_input = {} if hud.window.is_open else hud.controls.read()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
+	_input = {} if hud.window.is_open else _read()  # 창이 열려 있으면 서 있는다 (적은 계속 움직인다)
 	for k in ["move", "aim"]:  # 스틱은 화면 방향이다
 		if _input.has(k):
 			_input[k] = _input[k].rotated(-CAMERA_YAW)
@@ -215,6 +231,8 @@ func _physics_process(dt: float) -> void:
 				hud.show_lift(_lift.floors, _lift.at)
 			"talk":
 				_talk(e.index)
+			"station":
+				_use_station(e.index)
 			"enemy_hit":
 				if e.by == -1:  # 동료가 맞힌 것은 번쩍이기만 한다
 					hud.fx.hit(_screen(e.at, sim.enemies[e.index].perch), e.damage, sim.enemies[e.index].hp <= 0.0, e.head)
@@ -317,6 +335,9 @@ func _process(dt: float) -> void:
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
+	for i in sim.stations.size():
+		if sim.stations[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
+			show["station%d" % i] = _hole(sim.stations[i].pos, HOLE_CRATE)
 	var tops := _aimed_floor() + sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > 0).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
 	_blocks.update(dt, here, story, eye.far if _flying else minf(eye.far, RaidBlocks.NEAR), show, _ride, tops)
 	_update_fog(dt, story, eye)
@@ -364,6 +385,8 @@ func _process(dt: float) -> void:
 		hud.show_ring(_cam.unproject_position(_at(Lift.door_pos(sim, sim.lifts[_state.lift], story), 1.0)), -1.0)
 	elif _state.get("npc", -1) >= 0:
 		hud.show_ring(_cam.unproject_position(_at(sim.npcs[_state.npc].pos, 1.0)), -1.0)
+	elif _state.get("station", -1) >= 0:
+		hud.show_ring(_cam.unproject_position(_at(sim.stations[_state.station].pos, 1.0)), -1.0)
 	elif i >= 0 and i < sim.crates.size():
 		var c: Dictionary = sim.crates[i]
 		var center: Vector3 = _enemies[c.enemy].to_global(Vector3(0, 0.9, 0)) if c.body else _crates[i].global_position  # 시체는 누운 몸의 가운데
@@ -408,8 +431,8 @@ func _process(dt: float) -> void:
 		_cam.set_cull_mask_value(f + 2, story >= f and _ride < 0)
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
-	_env.background_color = SKY if outside else VOID
-	_fx.follow_weather(here + _lead, not hud.practice and sim.time_left <= RaidHud.STORM_SEC, outside)
+	_env.background_color = SKY if outside and not hud.home else VOID
+	_fx.follow_weather(here + _lead, sim.time_left <= RaidHud.STORM_SEC, outside and not hud.home)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
@@ -437,11 +460,14 @@ func _process(dt: float) -> void:
 		return
 	var exit: Vector2 = _state.get("extract_vec", Vector2.ZERO)
 	var exit_seen := exit.length() < 30.0 and view.has_point(_screen((sim.flat(sim.player.pos) if story >= 0 else sim.player.pos) + exit))  # 멀면 카메라 뒤로 넘어가 좌표를 믿을 수 없다
-	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized().rotated(CAMERA_YAW), ("출구 %dm" if hud.practice else ("탈출 %dm" if story >= 0 else "계단 %dm")) % int(exit.length()))
+	hud.fx.set_exit(Vector2.ZERO if exit_seen else exit.normalized().rotated(CAMERA_YAW), ("탈출 %dm" if story >= 0 else "계단 %dm") % int(exit.length()))
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
 func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
+	if hud.home:  # 거점은 어디든 다 보인다
+		_ground_fog.visible = false
+		return
 	_fog_fan.position = (sim.flat(eye.pos) - eye.pos) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
 	var seen := Senses.vision_polygon(sim)
@@ -614,7 +640,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	zone.bottom_radius = zone.top_radius
 	zone.height = 0.02
 	for c in L.extracts:
-		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5), _surface).add_child(Style.world_sign("출구" if hud.practice else "탈출", Vector3(0, 0.6, 0)))
+		_add_mesh(zone, _mat(Color(1, 1, 1, 0.25), true), Vector3(c.x + 0.5, 0.02, c.y + 0.5), _surface).add_child(Style.world_sign("탈출", Vector3(0, 0.6, 0)))
 
 	# 시야 mask: 보이는 영역을 또렷하게 그리고(sharp), 반 크기로 흐리게 거른 것(mask)을 바닥과 벽이 읽는다
 	_fog_fan = FogFan.new()
@@ -692,7 +718,7 @@ func _mask_view(size: Vector2, what: CanvasItem) -> ViewportTexture:
 	var v := SubViewport.new()
 	v.size = Vector2i(size)
 	v.disable_3d = true
-	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	v.render_target_update_mode = SubViewport.UPDATE_DISABLED if hud.home else SubViewport.UPDATE_ALWAYS
 	var black := ColorRect.new()
 	black.color = Color.BLACK
 	black.size = size

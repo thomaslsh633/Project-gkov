@@ -13,7 +13,6 @@ const Base = preload("res://scenes/base/base.gd")
 const LoadingScreen = preload("res://scenes/ui/loading_screen.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const RaidRules = preload("res://core/raid_rules.gd")
-const RangeLayout = preload("res://core/range_layout.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const Skills = preload("res://core/skills.gd")
@@ -27,6 +26,7 @@ var _slot := 1
 var _title: Control
 var _hideout: Control
 var _base: Node3D
+var _built := []  # 지금 거점을 지을 때의 _base_key
 
 
 func _ready() -> void:
@@ -49,9 +49,9 @@ func _ready() -> void:
 	_show_title()
 
 
-## 프레임과 3D 해상도: 메뉴·거점은 늘 30프레임(발열·배터리), 레이드는 설정대로. 저사양이면 3D를 작게 그려 늘린다
-func _video(in_raid: bool) -> void:
-	Engine.max_fps = 60 if in_raid and Game.settings.fps60 else 30
+## 프레임과 3D 해상도: 메뉴는 늘 30프레임(발열·배터리), 걸어 다니는 동안(레이드·거점)은 설정대로. 저사양이면 3D를 작게 그려 늘린다
+func _video(walking: bool) -> void:
+	Engine.max_fps = 60 if walking and Game.settings.fps60 else 30
 	get_viewport().scaling_3d_scale = LOW_SCALE if Game.settings.fx_low else 1.0
 
 
@@ -74,42 +74,65 @@ func _start_game(slot: int, fresh: bool) -> void:
 		_hideout.bind(Game, _db, _skin)
 		_hideout.hide()
 		_hideout.raid_requested.connect(_start_raid)
-		_hideout.closed.connect(func(): _base.active = true)
+		_hideout.closed.connect(_resume_base)
 		_enter_base())
 	if not Game.notices.is_empty():  # 세이브 복구 알림 등은 은신처 화면에서 보여 준다
-		_base.active = false
-		_hideout.open_page("gear")
+		_open_page("gear")
 
 
 func _back_to_title() -> void:
+	_video(false)
 	_base.queue_free()
 	_hideout.queue_free()
 	_show_title()
 
 
-## 거점은 레이드마다 새로 짓는다 (카메라가 겹치지 않게 레이드 동안은 없앤다)
-func _enter_base() -> void:
-	_video(false)
+## 거점은 레이드마다 새로 짓는다 (카메라가 겹치지 않게 레이드 동안은 없앤다). was: 이어받을 내 자리 (Base.build)
+func _enter_base(was := {}) -> void:
+	_video(true)
+	_built = _base_key()
 	_base = Base.new()
 	add_child(_base)
 	move_child(_base, 0)  # 은신처 화면이 위에 그려지게
-	_base.build(_db, _skin, Game.settings)
+	_base.build(Game.db, _skin, Game.settings, Game.profile, _built[1], was)
 	_base.station_opened.connect(func(page: String):
 		if page == "title":
 			_back_to_title()
-			return
-		if page == "range":
-			_start_range()
-			return
-		_base.active = false
-		_hideout.open_page(page))
+		else:
+			_open_page(page))
+	_base.finished.connect(func(_outcome: String, _loadout: Dictionary):  # 사격장에서 자기 수류탄에 쓰러졌다
+		_base.queue_free()
+		_enter_base())
 	_update_badges()
+
+
+func _open_page(page: String) -> void:
+	_video(false)
+	_base.active = false
+	_hideout.open_page(page)
+
+
+## 시설 화면을 닫았다. 스킬이나 함께 다닐 동료가 바뀌었으면 선 자리에서 거점을 새로 짓는다
+func _resume_base() -> void:
+	if _built == _base_key():
+		_video(true)
+		_base.active = true
+		return
+	_base.queue_free()
+	_enter_base(_base.sim.player)
+
+
+## 거점의 규칙과 사람을 정하는 것: 연 스킬, 데리고 다닐 동료의 id (없거나 쉬는 중이면 "")
+func _base_key() -> Array:
+	var mate: String = Game.profile.ally.id
+	return [Game.profile.skills.duplicate(true), mate if RaidRules.ally_lack(Game.profile, _db, mate) == "" else ""]
 
 
 ## 거점 이름표 배지: 받을 의뢰 보상, 지금 할 수 있는 시설 업그레이드와 스킬
 func _update_badges(_p = null) -> void:
 	if not is_instance_valid(_base):
 		return
+	_base.profile = Game.profile
 	var ready := Quests.ready_count(Game.profile, _db)
 	_base.set_badge("quests", "보상 %d" % ready if ready > 0 else "")
 	var can: int = _db.facilities.keys().filter(func(id):
@@ -117,25 +140,9 @@ func _update_badges(_p = null) -> void:
 		return next != null and Facilities.lack(Game.profile, _db, next) == "").size()
 	_base.set_badge("facilities", "가능 %d" % can if can > 0 else "")
 	var skills := Skills.all(_db).filter(func(n): return Skills.lack(Game.profile, _db, n) == "").size()
-	var mate: String = Game.profile.ally.id
 	var rest := int(Game.profile.ally.rest)
 	_base.set_badge("ally", "%d판 쉬는 중" % rest if rest > 0 else "")
-	_base.set_heeling(mate != "" and rest == 0)
 	_base.set_badge("skills", "가능 %d" % skills if skills > 0 else "")
-
-
-## 사격장: 지금 장비의 사본으로 표적을 쏴 본다. 공짜 탄, 저장·정산 없음.
-func _start_range() -> void:
-	var raid := Raid.new()
-	await _loading("사격장", func():
-		_video(true)
-		_base.queue_free()
-		add_child(raid)
-		raid.start(Game.db, "range", RangeLayout.practice_loadout(Game.profile, Game.db), _skin, randi(), Game.settings, RangeLayout.build(_db.range)))
-	raid.finished.connect(func(_outcome: String, _loadout: Dictionary):
-		await _loading("거점으로", func():
-			raid.queue_free()
-			_enter_base()))
 
 
 func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> void:
@@ -167,11 +174,12 @@ func _start_raid(map_id: String, loadout: Dictionary, before: Dictionary) -> voi
 		if not r.ok:
 			_hideout.toast(r.reason)
 			return
+		_video(false)
 		_base.active = false
 		var result := ResultScreen.new()
 		add_child(result)
 		result.setup(_db, outcome, HideoutLogic.raid_summary(before, Game.profile, _db, final_loadout.get("ally_loot", [])), stats)
-		result.closed.connect(func(): _base.active = true))
+		result.closed.connect(_resume_base))
 
 
 func _loading(title: String, work: Callable) -> void:

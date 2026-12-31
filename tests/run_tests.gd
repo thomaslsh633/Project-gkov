@@ -21,7 +21,7 @@ const Throwables = preload("res://core/throwables.gd")
 const Flight = preload("res://core/flight.gd")
 const RaidSim = preload("res://core/raid_sim.gd")
 const Lift = preload("res://core/lift.gd")
-const BaseLayout = preload("res://core/base_layout.gd")
+const BaseMap = preload("res://core/base_map.gd")
 const Base = preload("res://scenes/base/base.gd")
 const Title = preload("res://scenes/title/title.gd")
 const ResultScreen = preload("res://scenes/ui/result_screen.gd")
@@ -38,7 +38,6 @@ const ControlsEditor = preload("res://scenes/title/controls_editor.gd")
 const ItemCellScript = preload("res://scenes/ui/item_cell.gd")
 const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
-const RangeLayout = preload("res://core/range_layout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
 const Squad = preload("res://core/squad.gd")
@@ -152,6 +151,7 @@ func _initialize() -> void:
 		_test_sound_dir_031()
 		_test_sprint_hud_032()
 		_test_hud_parts_034()
+		_test_base_059()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -160,7 +160,6 @@ func _initialize() -> void:
 		_test_ally_raid_screen_053()
 		_test_ally_base_screen_053()
 		await _test_ally_window_055()
-		_test_base_steps_0551()
 		await test_stash_scroll()
 		await test_hud_layout()
 		await test_controls_editor()
@@ -412,7 +411,7 @@ func _test_extra_keys_050() -> void:
 	lo.equipment.melee = Inventory.new_stack(db.items, "melee_pipe", 1)
 	var raid := Raid.new()
 	root.add_child(raid)
-	raid.start(db, "factory", lo, null, 1, {"controls": controls}, RangeLayout.build(db.range))
+	raid.start(db, "factory", lo, null, 1, {"controls": controls}, _range_field())
 	raid.set_process(false)
 	raid.set_physics_process(false)
 	var sim = raid.sim
@@ -635,14 +634,18 @@ func test_validator_catches_bad_refs() -> void:
 	bad.rig.parts = bad.rig.parts.filter(func(p): return p.id != "leg_l")
 	bad.enemies.scrapper.behavior = "rsh"
 	bad.rules.player.radius = 0.6
-	bad.range.layout[1] += "."
+	bad.base.stations[0].cell = [40, 40]
 	var errs := _errs(bad)
-	for want in ["missing_ammo", "nope", "uv가 128x128", "파츠 'leg_l' 없음", "scrapper: behavior는", "player.radius는", "range: layout 줄 길이"]:
+	for want in ["missing_ammo", "nope", "uv가 128x128", "파츠 'leg_l' 없음", "scrapper: behavior는", "player.radius는", "방 밖에 놓은 것"]:
 		check(want in errs, "검증기: %s" % want)
-	var bad_base := {"layout": ["#####", "#P#G#", "#####"], "stations": {"G": {"name": "g", "page": "nowhere"}}, "interact_range": 1, "move_speed": 1}
-	var berrs := PackedStringArray()
-	DataValidator._validate_base(berrs, bad_base)
-	check("page는" in "\n".join(berrs) and "닿지 않는 시설" in "\n".join(berrs), "거점: 잘못된 화면·닿지 않는 시설 잡음")
+	var bent := func(change: Callable) -> String:
+		var d: Dictionary = db.duplicate(true)
+		change.call(d.base)
+		return _errs(d)
+	check("page는" in bent.call(func(b): b.stations[0].page = "nowhere"), "거점: 없는 화면")
+	check("겹침" in bent.call(func(b): b.rooms[1].areas[0] = [11, 1, 2, 14]), "거점: 겹친 방")
+	check("닿지 않는 시설" in bent.call(func(b): b.openings.remove_at(4)) and "출격" in bent.call(func(b): b.openings.remove_at(4)), "거점: 막힌 출격 복도")
+	check("behavior가 dummy" in bent.call(func(b): b.range.target = "scrapper") and "range.room 안에" in bent.call(func(b): b.range.targets[0] = [12, 20, 0]), "거점: 사격장 표적")
 
 
 func test_box_mesh_uv() -> void:
@@ -931,7 +934,6 @@ func test_raid_sim() -> void:
 	_test_controls()
 	_test_vision()
 	_test_drag()
-	_test_base_layout()
 	_test_difficulty()
 	_test_fx()
 	_test_inventory_012()
@@ -1188,17 +1190,6 @@ func _test_drag() -> void:
 	sim.tick(1.0 / 30.0, {})
 	sim.tick(1.0 / 30.0, {"interact": true})
 	check(sim.opened == n, "더미는 수색 없이 바로 열림")
-
-
-func _test_base_layout() -> void:
-	var L := BaseLayout.parse(db.base)
-	check(L.stations.size() == db.base.stations.size() and BaseLayout.unreachable(L).is_empty(), "거점: 시설이 모두 배치되고 닿을 수 있음")
-	check(not Grid.is_wall(L.walls, L.size, Grid.cell_of(L.spawn)), "거점: 시작 위치는 바닥")
-	var s0: Dictionary = L.stations[0]
-	check(Grid.is_wall(L.walls, L.size, s0.cell), "거점: 시설 칸은 막힘")
-	var near := Vector2(s0.cell) + Vector2(0.5, 1.5)
-	check(BaseLayout.nearest_station(L, near, float(db.base.interact_range)) == 0, "거점: 가까운 시설 찾기")
-	check(BaseLayout.nearest_station(L, L.spawn + Vector2(40, 40), 1.6) == -1, "거점: 멀면 없음")
 
 
 func _test_difficulty() -> void:
@@ -2441,35 +2432,133 @@ func _test_smooth_steps_0551() -> void:
 	check(r[0] < 0.5 and r[1] == 0 and sim.enemies[1].pos.x > 17.0, "뒤따르는 적도 고르게 걸음 (떨림 %.1f, 멈춤 %d, %.1f)" % [r[0], r[1], sim.enemies[1].pos.x])
 
 
-## 0.55.1 거점의 동료: 스틱을 조금만 밀어도 같은 빠르기로 따라오고, 다리가 멈춘 자세로 튀지 않는다
-func _test_base_steps_0551() -> void:
+## 표적이 선 빈 마당 (사격 시험용 고정 지도): T 바닥, 2·3 그 층 높이의 받침
+func _range_field() -> Dictionary:
+	var rows := ["..................", "..............T...", ".....T............", "..........T.......", "......2...........", "..3............2..",
+		".....T......T.....", "..................", "..................", ".E......P.........", ".................."]
+	var out := {"size": Vector2i(18, 11), "walls": PackedByteArray(), "spawn": Vector2i(8, 9), "extracts": [Vector2i(1, 9)], "crates": [], "enemies": [], "map": BaseMap.MAP}
+	out.walls.resize(18 * 11)
+	for i in 18 * 11:
+		var ch: String = rows[i / 18][i % 18]
+		if ch in ["T", "2", "3"]:
+			out.enemies.append({"id": "target_dummy", "cell": Vector2i(i % 18, i / 18), "perch": maxi(int(ch) - 1, 0)})
+	return out
+
+
+## 거점의 at에서 지도의 way 쪽으로 스틱을 밀고 n tick
+func _base_go(base: Base, at: Vector2, way: Vector2, n: int) -> void:
+	var stick: TouchControls.Stick = base.hud.controls.stick
+	base.sim.player.pos = at
+	_touch(base.hud, 0, stick.home, true)
+	stick.drag(stick.home + way.rotated(Base.CAMERA_YAW) * TouchControls.STICK_RADIUS)
+	for i in n:
+		base._physics_process(1.0 / 60.0)
+	_touch(base.hud, 0, stick.home, false)
+
+
+## 0.59 새 거점: 평면도 수정안의 방과 크기, 벽과 트인 곳, 계단, 시설, 걷기·달리기, 사격장, 동료
+func _test_base_059() -> void:
+	var L := BaseMap.build(db)
+	var room := func(id: String) -> Array: return db.base.rooms.filter(func(r): return r.id == id)[0].areas
+	check(room.call("hall")[0][2] >= 12 and room.call("hall")[0][3] >= 12, "메인 홀 12×12 이상")
+	check(db.base.rooms.all(func(r): return r.id in ["lobby", "gate"] or r.areas.all(func(a): return a[2] >= 3 and a[3] >= 3)), "다른 방 3×3 이상 (복도 둘은 폭 2)")
+	check(room.call("range")[0][2] == 24.0 and room.call("range")[0][3] == 12.0 and room.call("crew").size() == 2 and db.base.rooms.any(func(r): return r.name == "유저 숙소"), "수정안: 사격장 24×12, 넓힌 대원 숙소, 유저 숙소")
+	var pages: Array = L.stations.map(func(s): return s.page)
+	check(pages.size() == DataValidator.BASE_PAGES.size() and DataValidator.BASE_PAGES.all(func(p): return p in pages) and BaseMap.unreachable(L).is_empty(), "시설과 계단이 모두 있고 닿을 수 있음")
+	var side := func(x: int, y: int, dir: Vector2i) -> int: return Grid.side(L.walls, L.size, Vector2i(x, y), dir)
+	check(side.call(18, 26, Vector2i.RIGHT) == Grid.WALL and side.call(18, 28, Vector2i.RIGHT) == Grid.OPEN and side.call(16, 25, Vector2i.UP) == Grid.WALL
+			and side.call(44, 15, Vector2i.RIGHT) == Grid.WALL and side.call(11, 45, Vector2i.DOWN) == Grid.WALL and side.call(0, 12, Vector2i.LEFT) == Grid.WALL, "방 사이의 벽, 트인 곳, 칸막이, 바깥벽")
+	check(Grid.at(L.walls, L.size, Vector2i(20, 15)) == Grid.WALL and Grid.at(L.walls, L.size, Vector2i(8, 14)) == Grid.COVER, "방 밖은 빈 곳, 시설 칸은 막힘")
+	var high := func(y: float) -> float: return MapGen.height(L, 0, Vector2(12, y))
+	check(absf(high.call(0.5) - Grid.STORY) < 0.01 and high.call(5.0) == 0.0 and high.call(3.0) > 0.0 and high.call(3.0) < high.call(2.0), "로비 계단은 한 층 올라감")
+	check(absf(high.call(45.5) + Grid.STORY) < 0.01 and high.call(41.0) == 0.0 and high.call(43.0) < 0.0, "출격 계단은 한 층 내려감")
+
+	var profile := _raid_loadout().merged({"facilities": {}, "quick": []})
+	var was := profile.duplicate(true)
 	var base := Base.new()
 	root.add_child(base)
-	base.build(db, load("res://skins/player.png"), {})
+	base.build(db, load("res://skins/player.png"), {}, profile)
 	base.set_process(false)
-	base.set_heeling(true)
-	var right := Vector2(base._cam.global_basis.x.x, base._cam.global_basis.x.z).normalized()
-	for push in [0.25, 0.5, 1.0]:
-		base.pos = Vector2(10.5, 7.0)
-		base._mate.position = Vector3(9.5, 0, 7.0)
-		base._stick.press(Vector2(200, 500))
-		var v := []
-		var snaps := 0
-		var leg := 0.0
-		for i in int(30 * 2.4 / push / float(db.base.move_speed)):  # 방 안에서 2.4m를 걷는 동안
-			base._stick.drag(Vector2(200, 500) + Vector2(right.x, -right.y) * TouchControls.STICK_RADIUS * push)
-			var was: Vector3 = base._mate.position
-			base._process(1.0 / 30.0)
-			v.append(base._mate.position.distance_to(was) * 30.0)
-			snaps += int(base._mate.parts.leg_r.rotation.x == 0.0 and absf(leg) > 0.05)
-			leg = base._mate.parts.leg_r.rotation.x
-		var r := _rough(v, 30.0)
-		check(r[1] == 0 and snaps == 0 and absf(v[-1] - push * float(db.base.move_speed)) < 0.2, "스틱 %d%%: 멈춤 %d, 다리가 튐 %d, %.2fm/s" % [push * 100, r[1], snaps, v[-1]])
-	base._stick.release()
-	for i in 45:
-		base._process(1.0 / 30.0)
-	var gap := Vector2(base._mate.position.x, base._mate.position.z).distance_to(base.pos)
-	check(gap > 0.9 and gap < 1.1 and absf(base._mate.parts.leg_r.rotation.x) < 0.02, "멈추면 곁에 가만히 섬: %.2fm" % gap)
+	base.set_physics_process(false)
+	var sim = base.sim
+	var p: Dictionary = sim.player
+	var con = base.hud.controls
+	var opened := []
+	base.station_opened.connect(func(page: String): opened.append(page))
+	for k in [[0.4, 2.0, "걷기"], [0.8, 4.0, "달리기"], [1.0, 6.0, "전력질주"]]:
+		_base_go(base, Vector2(7, 20), Vector2(k[0], 0), 60)
+		check(absf(p.pos.distance_to(Vector2(7, 20)) - k[1]) < 0.15, "거점에서 %s %.1fm/s" % [k[2], p.pos.distance_to(Vector2(7, 20))])
+	check(p.stamina < float(db.rules.player.stamina), "거점의 전력질주도 스태미나를 씀")
+	_base_go(base, Vector2(17, 20), Vector2(0.8, 0), 60)
+	check(p.pos.x < 19.0 and p.pos.x > 18.4, "벽에 막힘")
+
+	for s in sim.stations:
+		opened.clear()
+		var at: Vector2 = s.pos if s.rect.get_area() > 1.0 else Vector2.INF
+		for dir in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
+			if at == Vector2.INF and Grid.line_of_sight(L.walls, L.size, s.pos, s.pos + dir * 1.2) and not Grid.is_wall(L.walls, L.size, Grid.cell_of(s.pos + dir)):
+				at = s.pos + dir
+		_base_go(base, at, Vector2.ZERO, 2)
+		check(con.pads.interact.enabled and con.pads.interact.text == s.name, "%s 앞: 버튼 '%s'" % [s.name, con.pads.interact.text])
+		for down in [true, false]:
+			_touch(base.hud, 1, con.pads.interact.get_global_rect().get_center(), down)
+			base._physics_process(1.0 / 60.0)
+		check(opened == [s.page], "%s: 화면 %s" % [s.name, opened])
+	_base_go(base, Vector2(12, 20), Vector2.ZERO, 2)
+	check(not con.pads.interact.enabled, "홀 가운데에는 쓸 것이 없음")
+
+	# 사격장 밖에서는 걷기와 상호작용만
+	check(con.pads.keys().filter(func(id): return con.pads[id].visible and con.pads[id].position.x > 0.0) == ["interact"] and not con.aim_stick.visible, "거점의 버튼은 상호작용 하나")
+	check(con.target_at(con.aim_stick.home) == "" and p.slot == "" and base.hud.place == "메인 홀" and base.hud._time.text == "메인 홀", "조준도 무기도 없고 방 이름이 보임")
+	_base_go(base, Vector2(26, 23.5), Vector2(0, -0.8), 60)
+	check(base.hud.place == "사격장" and not base.hud.calm and con.aim_stick.visible and con.pads.fire.visible, "사격장에 들어서면 레이드의 조작키")
+	var gun: Dictionary = sim.defs.primary.weapon
+	check(p.slot == "primary" and p.mag.primary == int(gun.mag_size) and Inventory.count(sim.loadout.backpack, gun.ammo) >= int(db.items[gun.ammo].max_stack), "지금 장비의 사본과 공짜 탄")
+	check(sim.enemies.map(func(e): return e.perch).count(0) == 5 and sim.enemies.map(func(e): return e.perch).max() == 2, "표적: 바닥 5, 높은 곳은 3층까지")
+	var t: Dictionary = sim.enemies[0]
+	var t0: Vector2 = t.pos
+	p.pos = t0 - Vector2(6, 0)
+	for i in 90:
+		sim.tick(1.0 / 60.0, {"aim": Vector2.RIGHT, "fire": true})
+	check(t.hp < t.hp_max and t.pos == t0 and t.state == "patrol" and p.hp == float(db.rules.player.hp), "표적이 맞음. 움직이지도 쏘지도 않음")
+	p.hp = 50.0
+	_base_go(base, Vector2(26, 21), Vector2(0, 0.8), 60)
+	check(base.hud.calm and p.slot == "" and p.hp == float(db.rules.player.hp) and t.hp == t.hp_max and sim.loadout.backpack.is_empty(), "나가면 무기를 놓고 표적과 체력이 처음으로")
+	check(profile == was, "사격장은 프로필을 바꾸지 않음")
+
+	# 소프카: 안 골랐으면 숙소에 서 있고 말을 걸면 동료 화면, 골랐으면 따라다닌다
+	base._process(1.0 / 60.0)
+	check(sim.enemies.all(func(e): return e.seen) and not base._ground_fog.visible and base._blocks.mat.get_shader_parameter("darkness") in [null, 0.0], "거점은 시야각 없이 모두 보임")
+	check(sim.ally.is_empty() and sim.npcs.size() == 1 and BaseMap.room_at(db.base, L, sim.npcs[0].pos).name == "대원 숙소", "안 골랐으면 대원 숙소에")
+	opened.clear()
+	_base_go(base, sim.npcs[0].pos + Vector2(-1.0, 0), Vector2.ZERO, 2)
+	sim.tick(1.0 / 60.0, {"interact": true})
+	check(sim.events.any(func(e): return e.type == "talk"), "소프카에게 말을 걸 수 있음")
+	base._talk(0)
+	check(opened == ["ally"], "말을 걸면 동료 화면")
+	base.active = false
+	check(not base.hud.visible and not base.is_physics_processing(), "시설 화면이 뜨면 거점이 멈춤")
+	base.free()
+
+	base = Base.new()
+	root.add_child(base)
+	base.build(db, load("res://skins/player.png"), {}, profile, "scout", {"pos": Vector2(12.2, 30.4), "facing": Vector2.LEFT, "stamina": 40.0})
+	base.set_process(false)
+	base.set_physics_process(false)
+	sim = base.sim
+	p = sim.player
+	con = base.hud.controls
+	check(p.pos == Vector2(12.2, 30.4) and p.facing == Vector2.LEFT and p.stamina == 40.0 and sim.npcs.is_empty() and not sim.ally.is_empty(), "다시 지어도 선 자리 그대로, 고른 동료는 곁에")
+	_base_go(base, p.pos, Vector2(0, 0.8), 210)
+	check(base.hud.place == "출격 복도" and p.pos.y > 42.0 and sim.ally.pos.distance_to(p.pos) < 4.0, "출격 복도로 따라옴: %.1fm" % sim.ally.pos.distance_to(p.pos))
+	check(not base.hud._ally.visible, "사격장 밖에는 동료 판이 없음")
+	_base_go(base, Vector2(26, 23.5), Vector2(0, -0.8), 60)
+	sim.ally.pos = p.pos + Vector2(-1.5, 0)
+	var told := 0
+	for i in 240:
+		sim.tick(1.0 / 60.0, {"aim": (sim.enemies[0].pos - p.pos).normalized(), "fire": i % 20 < 10})
+		told += sim.events.filter(func(e): return e.type == "spotted" or e.type == "shot" and e.by == Gunplay.ALLY).size()
+	check(told == 0 and base.hud._ally.visible, "소프카는 표적을 쏘지도 알리지도 않음")
 	base.free()
 
 
@@ -2559,29 +2648,11 @@ func _test_base_015() -> void:
 	g.free()
 	DirAccess.remove_absolute(SAVE)
 
-	# 사격장: 움직이지 않는 표적, 공짜 탄, 원래 프로필은 그대로
-	var rp := SaveCodec.new_profile(db)
-	rp.equipment.primary = Inventory.new_stack(db.items, "smg_v9", 1)
-	var before := rp.duplicate(true)
-	var lo := RangeLayout.practice_loadout(rp, db)
-	check(rp == before and Inventory.count(lo.backpack, "ammo_9mm") == 2 * int(db.items.ammo_9mm.max_stack), "사격장 공짜 탄, 프로필은 안 바뀜")
-	var lay := RangeLayout.build(db.range)
-	check(lay.enemies.map(func(e): return e.perch).count(0) == 5 and lay.enemies.size() == 8 and lay.extracts.size() == 1, "사격장 배치: 바닥 표적 5, 높은 표적 3, 출구 1")
-	var sim = RaidSim.new(db, "range", lo, 1, lay)
-	var t0: Vector2 = sim.enemies[0].pos
-	sim.enemies[0].state = "search"
-	for i in 60:
-		sim.tick(1.0 / 30.0, {"fire": true, "aim": (t0 - sim.player.pos).normalized()})
-	check(sim.enemies[0].pos == t0 and sim.enemies[0].state == "patrol" and sim.player.hp == float(db.rules.player.hp), "표적은 움직이지도 쏘지도 경계하지도 않음")
-	check(sim.enemies.any(func(e): return e.hp < e.hp_max) and sim.outcome == "", "표적이 맞음")
-	check(db.base.stations.values().map(func(s): return s.page).has("range"), "거점에 사격장 정류장")
-
 	# 검증기: 새 데이터의 잘못된 참조
 	var bad: Dictionary = db.duplicate(true)
 	bad.quests.q_first_haul.goal.id = "nothing"
-	bad.range.target = "scrapper"
 	var errs := _errs(bad)
-	check("q_first_haul: goal.id 'nothing'" in errs and "range: target" in errs, "의뢰·사격장 데이터 검사")
+	check("q_first_haul: goal.id 'nothing'" in errs, "의뢰 데이터 검사")
 	bad.facilities.storage.levels[0].effect = {"speed": 2}
 	check("모르는 항목 'levels[0].effect.speed'" in _errs(bad), "없는 시설 효과")
 
@@ -3070,7 +3141,7 @@ func _test_crafting_018() -> void:
 	h.free()
 	g.free()
 	GameState.delete_slot(SAVE)
-	check(db.base.stations.values().any(func(s): return s.page == "workbench"), "거점에 작업대 정류장")
+	check(db.base.stations.any(func(s): return s.page == "workbench"), "거점에 작업대 정류장")
 
 	# 검증기: 제작·레벨·안내 글씨
 	var bad: Dictionary = db.duplicate(true)
@@ -4305,7 +4376,7 @@ func _test_skill_screen_052() -> void:
 	h.open_page("skills")
 	var node := func(id: String) -> Button: return h.find_child(id, true, false)
 	check(_find_button(h, "신체 강화\n0 / 16") != null and _find_button(h, "스킬 강화\n0 / 16") != null and _find_button(h, "생존 스킬\n0 / 16") != null and not _find_button(h, "상인").visible, "스킬 화면: 페이지 버튼 셋, 탭은 숨김")
-	check(db.base.stations.values().any(func(s): return s.page == "skills"), "거점에 스킬 강화대")
+	check(db.base.stations.any(func(s): return s.page == "skills"), "거점에 스킬 강화대")
 	var go := _find_button(h, "해금")
 	check(go != null and not go.disabled, "첫 스킬이 골라져 있고 열 수 있음")
 	go.pressed.emit()
@@ -5439,7 +5510,7 @@ func _test_sprint_hud_032() -> void:
 func _test_height_aim_049() -> void:
 	var raid := Raid.new()
 	root.add_child(raid)
-	raid.start(db, "factory", _raid_loadout(), null, 1, {}, RangeLayout.build(db.range))
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, _range_field())
 	var sim = raid.sim
 	var p: Dictionary = sim.player
 	var hud: RaidHud = raid.hud
@@ -5567,7 +5638,7 @@ func _test_height_aim_049() -> void:
 func _test_aim_fan_035() -> void:
 	var raid := Raid.new()
 	root.add_child(raid)
-	raid.start(db, "factory", _raid_loadout(), null, 1, {}, RangeLayout.build(db.range))
+	raid.start(db, "factory", _raid_loadout(), null, 1, {}, _range_field())
 	var sim = raid.sim
 	sim.player.pos = Vector2(10.1, 6.6)
 	for e in sim.enemies:
@@ -7461,32 +7532,6 @@ func _test_ally_base_screen_053() -> void:
 	g.free()
 	GameState.delete_slot(SAVE)
 
-	var base := Base.new()
-	root.add_child(base)
-	base.build(db, load("res://skins/player.png"))
-	base.set_process(false)
-	var home: Vector2 = Vector2(base._mate.position.x, base._mate.position.z)
-	var walk := func(way: Vector2, n: int) -> float:
-		var worst := 0.0
-		base._stick.press(base._stick.home)
-		base._stick.drag(base._stick.home + way * 70.0)
-		for i in n:
-			base._process(1.0 / 30.0)
-			worst = maxf(worst, Vector2(base._mate.position.x, base._mate.position.z).distance_to(base.pos))
-		base._stick.release()
-		return worst
-	check(base.layout.stations.any(func(s): return s.page == "ally" and Vector2(s.cell).distance_to(home) < 2.0), "안 골랐으면 숙소 앞")
-	walk.call(Vector2.RIGHT, 30)
-	check(Vector2(base._mate.position.x, base._mate.position.z) == home, "안 골랐으면 따라오지 않음")
-	base.set_heeling(true)
-	var gap := 0.0
-	for way in [Vector2(1, 0.5), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 1), Vector2(0, -1)]:
-		gap = maxf(gap, walk.call(way, 60))
-	check(gap < 2.0 and gap > 1.0, "고르면 뒤를 따라옴: 가장 멀 때 %.1fm" % gap)
-	base.set_heeling(false)
-	check(Vector2(base._mate.position.x, base._mate.position.z) == home, "그만두면 숙소 앞으로")
-	base.free()
-
 	var res := ResultScreen.new()
 	root.add_child(res)
 	var none := {"gained": [], "lost": [], "delta_value": 0, "xp": 0, "levels": [1, 1], "to_next": 100}
@@ -7495,14 +7540,13 @@ func _test_ally_base_screen_053() -> void:
 	res.free()
 
 
-## HUD의 부품(조작부·창·일시정지 메뉴)이 서로 이어져 있는지. 사격장이면 메뉴가 다르다
+## HUD의 부품(조작부·창·일시정지 메뉴)이 서로 이어져 있는지. 거점이면 메뉴가 다르다
 func _test_hud_parts_034() -> void:
-	for practice in [false, true]:
+	for home in [false, true]:
 		var L := _room_layout(90, 90)
 		L.spawn = Vector2i(45, 45)
 		L.extracts = [Vector2i(80, 80)]
-		if practice:
-			L.map = db.maps.factory
+		L.inside = home
 		var raid := Raid.new()
 		root.add_child(raid)
 		raid.start(db, "factory", _raid_loadout(), null, 1, {}, L)
@@ -7519,7 +7563,7 @@ func _test_hud_parts_034() -> void:
 		check(not stick.active, "창이 떠 있으면 조작부가 눌리지 않음")
 		sim.time_left = 50.0
 		raid._physics_process(1.0 / 60.0)
-		check(_find_label(hud.window.page, "⚠ 00:50") != null, "가방 창의 남은 시간")
+		check((_find_label(hud.window.page, "⚠ 00:50") != null) != home, "가방 창의 남은 시간 (거점에는 없음)")
 		hud.window.page._drop_data(Vector2.ZERO, {"src": "slot", "slot": "primary"})
 		check(sim.loadout.equipment.primary == null and sim.crates[-1].get("pile", false), "장비를 창 밖에 놓으면 발밑에 버림")
 		sim.opened = sim.crates.size() - 1
@@ -7529,7 +7573,7 @@ func _test_hud_parts_034() -> void:
 		_touch(hud, 0, stick.home, true)
 		hud._open_menu()
 		check(stick.active == false and hud.menu.is_open, "일시정지하면 스틱이 풀림")
-		check((_find_button(hud.menu, "나가기") != null) == practice and (_find_button(hud.menu, "레이드 포기") != null) != practice, "사격장은 '나가기', 레이드는 '포기'")
+		check((_find_button(hud.menu, "메인 메뉴") != null) == home and (_find_button(hud.menu, "레이드 포기") != null) != home, "거점은 '메인 메뉴', 레이드는 '포기'")
 		var t: float = sim.time_left
 		raid._physics_process(1.0 / 60.0)
 		check(sim.time_left == t, "일시정지 중에는 시간이 멈춤")
@@ -7590,7 +7634,7 @@ func _test_mod_screen_027() -> void:
 	check(h._bar_panel.get_global_rect().end.y <= 720 and h._body.get_children().all(func(c): return c.get_global_rect().end.y <= h._bar_panel.position.y + 12), "장비 탭이 화면 안에 들어감 (주머니 4칸)")
 
 	# 거점의 모딩대에서 바로 열면 뒤로는 거점으로. 총이 없어도 열린다
-	check(db.base.stations.values().any(func(s): return s.page == "mod"), "거점에 총기 모딩대")
+	check(db.base.stations.any(func(s): return s.page == "mod"), "거점에 총기 모딩대")
 	g.profile.equipment.primary = null
 	g.profile.stash = []
 	h.open_page("mod")

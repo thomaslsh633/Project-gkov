@@ -1,5 +1,5 @@
 ## 레이드의 땅·벽·엄폐물·건물·지하 시설. 지붕 투명화(가까운 건물과 겨눈 건물은 지붕과 위층이 사라짐), 벽 컷어웨이, 층 전환을 맡는다.
-## 지도(layout)와 플레이어가 있는 자리만 읽는다. 층마다 노드 하나(블록 묶음, 그리기 1번)라 나중에 3D 모델로 바꿀 때는 _layer만 고치면 된다.
+## 지도(layout)와 플레이어가 있는 자리만 읽는다. 층마다 노드 하나(블록 묶음, 그리기 1번)라 나중에 3D 모델로 바꿀 때는 props만 고치면 된다.
 extends Node3D
 
 const Grid = preload("res://core/grid.gd")
@@ -17,6 +17,7 @@ const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘�
 const FADE_SEC := 0.25
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
+const RAMP_STEPS := 12       # 거점의 한 층짜리 곧은 계단
 const RAIL := 0.95           # 계단 난간의 높이
 const BAR := 0.07            # 난간 봉의 굵기
 const DOOR_HEIGHT := 2.0     # 문·창·출입구의 윗선. 그 위는 벽이 이어진다
@@ -61,6 +62,13 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	var under: Dictionary = layout.get("under", {})
 	if not under.is_empty():
 		_under_row = layout.size.y - _rows
+	if layout.get("inside", false):
+		_solid = layout.walls
+		_over = layout.walls.duplicate()
+		for g in layout.get("gaps", []):
+			Grid.put_side(_over, layout.size, g.cell, g.dir, Grid.WALL)
+		_outdoor = props(_rooms())
+		return
 	_solid = layout.walls.duplicate()
 	for b in layout.get("buildings", []).filter(func(o): return o.floors > 1):
 		for p in b.stairs:
@@ -90,7 +98,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				signs[f].append(Style.world_sign("엘리베이터", Vector3(b.lift.get_center().x, f * STORY + DOOR_HEIGHT + 0.4, b.lift.end.y + 0.2)))
 			for s in signs[f]:
 				layers[f].add_child(s)
-		layers.append(_layer([_box(Rect2(b.rect).grow(Grid.HALF), b.floors * STORY, b.floors * STORY + 0.15, ROOF)]))
+		layers.append(props([_box(Rect2(b.rect).grow(Grid.HALF), b.floors * STORY, b.floors * STORY + 0.15, ROOF)]))
 		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "cellar": MapGen.lowest(b) < 0, "open": false, "top": 0, "left": 0.0})
 		for y in range(b.rect.position.y, b.rect.end.y + 1):
 			for x in range(b.rect.position.x, b.rect.end.x + 1):
@@ -108,11 +116,11 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	for q in [Rect2(-thick, -thick, ground.size.x + thick * 2.0, thick), Rect2(-thick, ground.size.y, ground.size.x + thick * 2.0, thick),
 			Rect2(-thick, 0, thick, ground.size.y), Rect2(ground.size.x, 0, thick, ground.size.y)]:
 		outdoor.append(_box(q, 0.0, WALL_HEIGHT, WALL))
-	_outdoor = _layer(outdoor)
+	_outdoor = props(outdoor)
 	for l in lifts:
 		var car := [_box(Rect2(l.rect), -0.12, 0.012, FLOOR.lightened(0.12))]
 		_walls(car, l.rect, 0.0, STORY)
-		_cars.append([l, _layer(car + l.doors.slice(0, 2).map(func(d): return _leaf(d, 0.0)))])
+		_cars.append([l, props(car + l.doors.slice(0, 2).map(func(d): return _leaf(d, 0.0)))])
 	if not under.is_empty():
 		_under = _furnish(_dig(under), Rect2i(0, int(_under_row), layout.size.x, _rows), doors)
 		for p in under.stairs:
@@ -215,7 +223,7 @@ func _furnish(boxes: Array, part: Rect2i, doors: Array) -> MultiMeshInstance3D:
 	boxes.append_array(here.map(func(d): return _leaf(d, 1.0 if d.open else 0.0)))
 	var glass := _glass(part)
 	boxes.append_array(glass.values())
-	var node := _layer(boxes)
+	var node := props(boxes)
 	for k in here.size():
 		var sign = null
 		if here[k].key != "":
@@ -241,6 +249,27 @@ func _dig(under: Dictionary) -> Array:
 	for p in under.stairs:
 		_flight(out, Rect2(p, Vector2(2, 5)), -STORY, -STORY, -STORY / 2.0)
 		_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), -STORY, 0.0, -STORY / 2.0)
+	return out
+
+
+## 거점: 땅도 하늘도 없이 방에만 바닥을 깔고 벽을 세운다. 나머지는 빈 곳(보이드). 계단은 둘레의 벽이 함께 오르내린다
+func _rooms() -> Array:
+	var part := Rect2i(Vector2i.ZERO, _layout.size)
+	var ramps: Array = _layout.get("ramps", [])
+	var out := []
+	_slab(out, part, func(c): return Grid.at(_layout.walls, _layout.size, c) == Grid.WALL or ramps.any(func(r): return r.rise < 0.0 and r.rect.has_point(c)), -0.12, 0.0, FLOOR)
+	_walls(out, part, 0.0, STORY)
+	for r in ramps:
+		_walls(out, r.rect, minf(r.rise, STORY), maxf(r.rise + STORY, 0.0))
+		var q := Rect2(r.rect)
+		var side := Vector2(r.dir).abs()
+		var deep: float = q.size.dot(side) / RAMP_STEPS
+		for i in RAMP_STEPS:
+			var step := Rect2(q.position + side * deep * i, q.size - side * (q.size - Vector2.ONE * deep))
+			var high := MapGen.height(_layout, 0, step.get_center())
+			out.append(_box(step, minf(0.0, high) - 0.12, high, FLOOR.lightened(0.05 * (i % 2 + 1))))
+		var end := q.get_center() + Vector2(r.dir) * (q.size.dot(side) / 2.0 - Grid.HALF - 0.03)  # 끝의 벽에 난 문
+		out.append(_box(Rect2(end, Vector2.ZERO).grow_individual(0.5 if side.y else 0.03, 0.5 if side.x else 0.03, 0.5 if side.y else 0.03, 0.5 if side.x else 0.03), r.rise, r.rise + DOOR_HEIGHT, DOOR))
 	return out
 
 
@@ -340,7 +369,8 @@ func _box(q: Rect2, low: float, high: float, color: Color) -> Array:
 	return [Transform3D(Basis.from_scale(Vector3(q.size.x, high - low, q.size.y)), Vector3(c.x, (low + high) / 2.0, c.y)), color]
 
 
-func _layer(boxes: Array) -> MultiMeshInstance3D:
+## 블록 묶음 [[Transform3D, 색], ...]을 벽과 같은 재질로 그린다
+func props(boxes: Array) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true

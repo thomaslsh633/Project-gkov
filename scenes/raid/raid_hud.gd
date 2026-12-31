@@ -22,7 +22,14 @@ const STORM_SEC := 60.0  # 남은 시간이 이보다 적으면 폭풍 경고 (r
 
 var db: Dictionary       # add_child 전에 넣는다
 var vibration := true    # 설정: 진동 (add_child 전에 넣는다)
-var practice := false    # 사격장: 시간과 배낭을 숨기고, 일시정지 메뉴가 '나가기'가 된다 (add_child 전에 넣는다)
+var home := false        # 거점: 시간 자리에 방 이름(place)을 보여 주고, 일시정지 메뉴에서 메인 메뉴로 나간다 (add_child 전에 넣는다)
+var place := ""
+var calm := false:       # 거점의 사격장 밖: 무기 정보와 무기를 쓰는 버튼을 숨긴다
+	set(v):
+		calm = v
+		controls.calm = v
+		for c in _armed:
+			c.visible = not v
 var damage_numbers := true  # 설정: 데미지 숫자 (add_child 전에 넣는다)
 var mate := false        # 동료와 함께 나왔는지 (add_child 전에 넣는다)
 var condition := ""      # 시간·날씨 이름 (add_child 전에 넣는다)
@@ -35,6 +42,7 @@ var story := StoryPanel.new()       # 스토리 연출의 대사. 보이는 동�
 var menu := PauseMenu.new()
 
 var _root: Control
+var _armed: Array = []   # calm이면 숨는 것
 var _aim_view: Marks.AimView
 var _ring: Marks.Ring
 var _bars: Marks.HealthBars
@@ -114,7 +122,7 @@ func _ready() -> void:
 	mid.position = Vector2(view.x / 2.0 - 100, m.top - 4)
 	mid.size = Vector2(200, 80)
 	_caption = _center_label(mid, 15)
-	_caption.visible = not practice
+	_caption.visible = not home
 	_time = _center_label(mid, 30)
 
 	# 오른쪽 위: 무기·탄약·배낭
@@ -124,7 +132,7 @@ func _ready() -> void:
 	_ammo = Style.label("", 30)
 	gear.add_child(_ammo)
 	_bag = Style.label("", 15, Style.DIM)
-	_bag.visible = not practice
+	_bag.visible = not home
 	gear.add_child(_bag)
 
 	# 가운데 위, 시간 아래: 획득 알림 (오른쪽은 사격 버튼 자리)
@@ -160,8 +168,8 @@ func _ready() -> void:
 	_fill(fx)
 
 	# 오른쪽 위, 정보 패널 옆: 일시정지·가방
-	_button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu)
-	_button("가방", Vector2(view.x - m.right - 240 - 68, m.top + 64), bag_requested.emit)
+	_armed = [gear.get_parent(), _button("Ⅱ", Vector2(view.x - m.right - 240 - 68, m.top), _open_menu),
+			_button("가방", Vector2(view.x - m.right - 240 - 68, m.top + 64), bag_requested.emit)]
 
 	# 조작부: 자리와 크기는 설정의 조작키 편집과 같은 계산을 쓴다
 	var keys := TouchControls.layout(view, m, settings)
@@ -182,7 +190,7 @@ func _ready() -> void:
 	window.closed.connect(_cover.bind(false))
 	_fill(story)
 	_fill(menu)
-	menu.practice = practice
+	menu.home = home
 
 
 ## 화면 전체를 덮는 부품 하나. 누르는 것은 뒤로 흘려보낸다
@@ -218,10 +226,12 @@ static func _free_area(view: Vector2, area: Rect2, keys: Dictionary) -> Rect2:
 # ---------- 입력 ----------
 
 func _input(event: InputEvent) -> void:
+	if not visible:  # 거점 위에 시설 화면이 떠 있다
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_ESCAPE:
 			_back()
-		elif event.physical_keycode == KEY_I and not menu.is_open and not story.visible:
+		elif event.physical_keycode == KEY_I and not menu.is_open and not story.visible and not calm:
 			if window.is_open:
 				window.close()
 			else:
@@ -232,6 +242,8 @@ func _input(event: InputEvent) -> void:
 
 ## 앱이 뒤로 가면 자동으로 일시정지
 func _notification(what: int) -> void:
+	if not visible:
+		return
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if _root and not menu.is_open:
 			_open_menu()
@@ -264,7 +276,7 @@ func show_state(s: Dictionary, events: Array) -> void:
 	_battery.value = s.drone.get("charge", 0.0) * 100.0
 	_battery.visible = s.drone.get("state", "") != ""
 	_battery.get_parent().get_child(_battery.get_index() - 1).visible = _battery.visible
-	_ally.visible = not s.ally.is_empty() and not window.is_open
+	_ally.visible = not s.ally.is_empty() and not window.is_open and not calm
 	_order.visible = _ally.visible
 	if _ally.visible:
 		var above: Control = _hp.get_parent().get_parent()
@@ -279,9 +291,9 @@ func show_state(s: Dictionary, events: Array) -> void:
 			_order.add_theme_stylebox_override("panel", Style.box(Style.CELL, Style.LINE if s.ally.order == "follow" else Style.ACCENT, 1))
 		_order.modulate.a = 1.0 if s.ally.up else 0.4
 	var t := maxi(0, int(ceil(s.time_left)))
-	_time.text = "%02d:%02d" % [t / 60, t % 60]
+	_time.text = place if home else "%02d:%02d" % [t / 60, t % 60]
 	_caption.text = "⚠ 폭풍이 몰려온다" if s.time_left <= STORM_SEC else ("%s · 폭풍까지" % condition if condition != "" else "폭풍까지")
-	window.time = ("⚠ " if s.time_left <= STORM_SEC else "") + _time.text
+	window.time = "" if home else ("⚠ " if s.time_left <= STORM_SEC else "") + _time.text
 	_weapon.text = s.weapon
 	_ammo.text = "근접" if s.melee else "%d / %d" % [s.mag, s.reserve]
 	_bag.text = "배낭 " + s.bag
@@ -324,7 +336,7 @@ func show_aim(a: Dictionary) -> void:
 
 
 func show_health_bars(items: Array) -> void:
-	_bars.visible = not _covered()
+	_bars.visible = not _covered() and not calm
 	fx.visible = _bars.visible
 	_bars.items = items
 	_bars.queue_redraw()
@@ -397,7 +409,7 @@ func _notify(text: String) -> void:
 
 # ---------- 만들기 도우미 ----------
 
-func _button(text: String, pos: Vector2, on_press: Callable) -> void:
+func _button(text: String, pos: Vector2, on_press: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
@@ -405,6 +417,7 @@ func _button(text: String, pos: Vector2, on_press: Callable) -> void:
 	b.position = pos
 	b.pressed.connect(on_press)
 	_root.add_child(b)
+	return b
 
 
 func _panel(pos: Vector2, width: float) -> VBoxContainer:

@@ -265,6 +265,9 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 			Lift.use(sim, target.lift)
 		elif target.npc >= 0:
 			Interact.talk(sim, target.npc)
+		elif target.station >= 0:
+			p.search = -2  # 버튼을 뗄 때까지 다시 쓰지 않는다
+			sim.events.append({"type": "station", "index": target.station})
 		elif target.crate >= 0 and not p.moving:
 			if sim.crates[target.crate].items != null:
 				Interact.open_crate(sim, target.crate)

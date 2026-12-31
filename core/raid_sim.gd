@@ -14,7 +14,7 @@
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage, head(머리에 맞음), by(-1 나, Gunplay.ALLY 동료)} / player_hit{damage, dir(총알이 날아온 방향)}
-##   talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
+##   station{index}: 거점의 시설을 씀 (stations의 번호) / talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
 ##   lift{index}: 엘리베이터 안에서 상호작용을 누름 (화면이 층 선택 창을 연다) / lift_blocked: 문간에 누가 서 있어 문이 못 닫힘
 ##   drone{what: signal 지하나 엘리베이터라 못 띄움 | empty 배터리가 없음 | broken 고장 | docked 돌아옴 | dead 배터리가 떨어져 내려앉음 | crash 부서져 떨어짐}
 ##   ally{what: down 쓰러짐 | out 더는 못 싸움} / ally_hit: 동료가 맞음
@@ -70,6 +70,7 @@ var posts: Array = []    # 적이 순찰하며 들르는 자리: 상자, 문과 
 var gates := {}          # 문 앞뒤 칸 -> 그 문의 한가운데. 적끼리 길을 양보한다
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
+var stations: Array = [] # 거점의 시설 {name, page, rect, pos} (core/base_map.gd). 레이드에는 없다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
 var stairs: Array = []   # 위아래층이 보이는 계단실 {rect: 층을 뺀 자리, floors: 건물의 층수}
@@ -96,14 +97,13 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	db = p_db
 	cond = condition
 	diff = p_diff if not p_diff.is_empty() else db.difficulty.normal
-	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 사격장은 배치에 지도 정의가 딸려 온다
+	map_def = p_layout.get("map", {}) if p_layout.has("map") else db.maps[map_id]  # 거점은 배치에 지도 정의가 딸려 온다
 	rules = db.rules
 	map_def = map_def.duplicate()
 	for k in [["crate_search_sec", "search"], ["body_search_sec", "search"], ["extract_hold_sec", "extract"]]:  # 내 능력치
 		map_def[k[0]] = float(map_def[k[0]]) * float(rules.me[k[1]])
 	ctl = rules.controls
 	rng.seed = seed
-	loadout = p_loadout.duplicate(true)
 	time_left = float(map_def.time_limit_sec)
 	layout = p_layout if not p_layout.is_empty() else MapGen.generate(map_def, rng, float(diff.enemy_count))
 
@@ -129,14 +129,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0,
 		"heal_left": 0.0, "heal_item": "", "bleeding": false, "numb_t": 0.0, "search": -1, "search_t": 0.0, "help_t": 0.0, "extract_t": 0.0,  # help_t: 쓰러진 동료를 일으킨 시간
 	}
-	for slot in Bag.WEAPON_SLOTS:
-		Bag.fit_gun(self, slot)
-		if defs.has(slot):
-			var ws: Dictionary = defs[slot].weapon
-			player.ammo[slot] = "" if Gunplay.melee(ws) else Supplies.pick_ammo(self, ws, "")
-			player.mag[slot] = 0 if Gunplay.melee(ws) else Supplies.take_ammo(self, player.ammo[slot], int(ws.mag_size))
-			if player.slot == "":
-				player.slot = slot
+	arm(p_loadout)
 
 	for e in layout.enemies:
 		var def: Dictionary = db.enemies[e.id]
@@ -153,6 +146,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		top_story = maxi(top_story, enemies[-1].perch)
 	for c in layout.crates:
 		crates.append({"pos": center(c.cell), "table": c.table, "items": null, "search_sec": float(map_def.crate_search_sec), "body": false})
+	stations = layout.get("stations", [])
 	for n in layout.get("npcs", []).filter(func(n): return n.id != loadout.get("ally", "")):  # 나를 따라온 사람은 거기 서 있지 않다
 		npcs.append({"id": n.id, "pos": center(n.cell), "facing": Vector2.DOWN, "moving": false})
 	for d in layout.get("doors", []):
@@ -174,6 +168,21 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		Drone.open_sky(self)  # 드론을 띄우거나 층 사이로 쏘는 순간 끊기지 않게 로딩 중에
 	if loadout.get("ally", "") != "":
 		ally = Ally.join(self, loadout.ally)
+
+
+## 휴대품을 통째로 바꾸고 총마다 탄창을 채운다
+func arm(p_loadout: Dictionary) -> void:
+	loadout = p_loadout.duplicate(true)
+	player.merge({"slot": "", "mag": {}, "ammo": {}, "fire_cd": 0.0, "reload_left": 0.0, "heal_left": 0.0, "burst_left": 0}, true)
+	defs.clear()
+	for slot in Bag.WEAPON_SLOTS:
+		Bag.fit_gun(self, slot)
+		if defs.has(slot):
+			var ws: Dictionary = defs[slot].weapon
+			player.ammo[slot] = "" if Gunplay.melee(ws) else Supplies.pick_ammo(self, ws, "")
+			player.mag[slot] = 0 if Gunplay.melee(ws) else Supplies.take_ammo(self, player.ammo[slot], int(ws.mag_size))
+			if player.slot == "":
+				player.slot = slot
 
 
 func tick(dt: float, input: Dictionary) -> void:
@@ -213,7 +222,7 @@ func tick(dt: float, input: Dictionary) -> void:
 	Gunplay.update_flak(self, dt)
 	Drone.update(self, dt, input)  # 이번 tick에 내가 맞았는지 본 다음
 	for e in enemies:
-		e.seen = e.hp > 0.0 and Senses.can_see(self, e.pos)
+		e.seen = e.hp > 0.0 and (layout.get("inside", false) or Senses.can_see(self, e.pos))  # 거점에는 시야각이 없다
 	_update_extract(dt)
 	if player.hp <= 0.0:
 		_end("died")
@@ -224,7 +233,6 @@ func hud() -> Dictionary:
 	var w = defs.get(player.slot)
 	var melee: bool = w != null and Gunplay.melee(w.weapon)
 	var loaded: String = player.ammo.get(player.slot, "")
-	var near_extract := _nearest_extract()
 	var target := Interact.target(self)
 	var ride := Lift.riding(self)
 	var progress := {}  # cancel: 취소 버튼으로 멈출 수 있음 (탈출은 구역에서 나가면 멈춘다)
@@ -238,7 +246,7 @@ func hud() -> Dictionary:
 	elif player.help_t > 0.0:
 		progress = {"label": "일으키는 중", "ratio": player.help_t / Ally.raise_sec(self)}
 	elif player.extract_t > 0.0:
-		progress = {"label": map_def.get("exit_progress", "탈출 중"), "ratio": player.extract_t / float(map_def.extract_hold_sec)}
+		progress = {"label": "탈출 중", "ratio": player.extract_t / float(map_def.extract_hold_sec)}
 	return {
 		"hp": player.hp, "hp_max": float(rules.player.hp),
 		"stamina": player.stamina, "stamina_max": float(rules.player.stamina), "sprinting": player.sprinting, "tired": player.tired,
@@ -250,12 +258,13 @@ func hud() -> Dictionary:
 		"reserve": Supplies.reserve(self, w.weapon) if w and not melee else 0,
 		"slot": player.slot, "weapons": player.mag.keys(),  # 들고 있는 무기의 칸, 장착한 무기의 칸들
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": target.ally or target.crate >= 0 or target.door >= 0 or target.npc >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
+		"can_interact": target.ally or target.crate >= 0 or target.door >= 0 or target.npc >= 0 or target.station >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,
 		"door": target.door,
 		"lift": target.lift,
 		"npc": target.npc,
-		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
+		"station": target.station,
+		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else stations[target.station].name if target.station >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": Gunplay.aim_top(self) if floor_of(player.pos) >= 0 else 0,
@@ -264,7 +273,7 @@ func hud() -> Dictionary:
 		"heal": Supplies.quick_state(self, Supplies.pick_heal(self)),
 		"throw": Supplies.quick_state(self, Throwables.next(self)),
 		"quick": Loadout.quick(loadout, db).map(func(id): return Supplies.quick_state(self, id)),
-		"extract_vec": (center(near_extract) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
+		"extract_vec": Vector2.ZERO if layout.extracts.is_empty() else (center(_nearest_extract()) if floor_of(player.pos) >= 0 else _way_up()) - flat(player.pos),
 		"bag": "%d/%d" % [loadout.backpack.size(), Loadout.capacity(loadout, db, "backpack")],
 		"progress": progress,
 		"drone": Drone.hud(self),
@@ -286,7 +295,7 @@ func abandon() -> void:
 # ---------- 탈출·종료 ----------
 
 func _update_extract(dt: float) -> void:
-	if player.pos.distance_to(center(_nearest_extract())) <= float(rules.extract_radius):
+	if not layout.extracts.is_empty() and player.pos.distance_to(center(_nearest_extract())) <= float(rules.extract_radius):
 		player.extract_t += dt
 		if player.extract_t >= float(map_def.extract_hold_sec):
 			_end("extracted")

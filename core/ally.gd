@@ -315,7 +315,7 @@ static func _pick(sim, a: Dictionary) -> int:
 		var e: Dictionary = sim.enemies[i]
 		var gap: float = sim.toward(a.pos, e.pos).length()
 		var told := _shared(sim, a, e)
-		if e.hp <= 0.0 or e.state != "attack" and not (told and (i == mine or e.state != "patrol" or e.glimpse)):
+		if e.hp <= 0.0 or _dummy(sim, e) or e.state != "attack" and not (told and (i == mine or e.state != "patrol" or e.glimpse)):
 			continue
 		var plain := _spots(sim, a, e)
 		var cost: float = gap + (0.0 if plain else HIDDEN) + (4.0 if i == mine and not guard else 0.0) - (3.0 if i == a.foe else 0.0) - (6.0 if guard and e.aim_t > 0.0 and not e.mate else 0.0)
@@ -325,6 +325,11 @@ static func _pick(sim, a: Dictionary) -> int:
 	if best < 0 and a.foe >= 0 and sim.enemies[a.foe].state == "patrol":  # 내가 조준을 거뒀다: 아직 모르는 적은 놓아준다
 		a.lost_t = INF
 	return best if best >= 0 or a.lost_t >= KEEP_SEC else a.foe
+
+
+## 사격장 표적인지: 쏘지도 알리지도 않는다
+static func _dummy(sim, e: Dictionary) -> bool:
+	return sim.db.enemies[e.id].behavior == "dummy"
 
 
 ## 내가 교전 중이라 내 눈에 보이는 적을 동료도 아는지. 총이 닿는 데까지
@@ -350,7 +355,7 @@ static func _report(sim, a: Dictionary) -> void:
 	var fresh := false
 	for i in sim.enemies.size():
 		var e: Dictionary = sim.enemies[i]
-		if e.hp <= 0.0 or not (e.seen or _views(sim, a, e)):
+		if e.hp <= 0.0 or _dummy(sim, e) or not (e.seen or _views(sim, a, e)):
 			continue
 		if not e.seen and sim.time_left < a.known.get(i, INF) - AGAIN:
 			sim.events.append({"type": "spotted", "index": i, "at": e.pos})
