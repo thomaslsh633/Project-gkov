@@ -8,7 +8,7 @@ extends RefCounted
 
 const VALUES := {
 	"text": "글자", "flag": "true 또는 false",
-	"num": "수", "num>=0": "0 이상인 수", "num>0": "0보다 큰 수", "int>=0": "0 이상인 정수", "int>0": "1 이상인 정수",
+	"num": "수", "num>=0": "0 이상인 수", "num>0": "0보다 큰 수", "int": "정수", "int>=0": "0 이상인 정수", "int>0": "1 이상인 정수",
 	"range": "[최소, 최대]", "range>0": "0보다 큰 [최소, 최대]",
 }
 const STACK := {"id": "text", "qty": "int>0"}
@@ -76,12 +76,15 @@ const SHAPE := {
 	}},
 	"sites": {"*": {  # 대형 맵의 도면 (core/site_map.gd, tools/site_plan.py)
 		"id": "text", "legend?": "text", "size": ["int>0", 2], "exits": [["int>=0", 2]],
-		"roads": [{"name": "text", "at": ["num", 2], "width": "num>0", "points": [["num", 2]]}], "rails": [[["num", 2]]], "paths": [[["num", 2]]],  # at: 그림에서 이름을 적을 자리
+		"roads": [{"name": "text", "at": ["num", 2], "width": "num>0", "points": [["num", 2]]}], "rails": [[["num", 2]]], "paths": [[["num", 2]]], "fences?": [[["int>=0", 2]]],  # at: 그림에서 이름을 적을 자리
 		"lawns": [[["num", 2]]], "groves": [[["num", 2]]], "yards": [{"name": "text", "area": [["num", 2]], "grass?": "flag", "marks?": "flag"}],  # marks: 줄 맞춤 선
 		"helipads": [["num>0", 3]], "tanks": [["num", 2]], "chimneys": [["num", 2]], "towers": [["num", 2]],
 		"stands": [["int>=0", 4]],
 		"under?": {"halls": [["int>=0", 4]], "hatches": [["int>=0", 2]], "tables?": [["int>=0", 4]],
-			"rooms": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0"}], "loot": "text"}]},
+			"rooms": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0"}], "loot": "text"}],
+			"bunkers?": [{"name": "text", "area": ["int>=0", 4], "depth": "int>0", "doors": [{"side": "text", "count": "int>0", "width": "int>0", "floors": ["int"]}], "stairs": [["int>=0", 2]],  # 층은 -1(지하 1층)부터 -depth까지
+				"plan": [{"floors": ["int"], "name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
+					"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0"}], "loot?": "text"}]}]}]},
 		"buildings": [{"name": "text", "at": ["int>=0", 2], "label?": ["num", 2], "blind?": "flag",  # blind: 창이 없다
 			"parts": [{"name?": "text", "area": ["int>=0", 4], "floors": "int>0", "roof?": "text", "doors": [{"side": "text", "count": "int>0", "width": "int>0", "floors?": ["int>0"]}], "stairs?": [["int>=0", 2]],
 				"plan": [{"floors": ["int>0"], "name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],

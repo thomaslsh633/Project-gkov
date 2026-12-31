@@ -2,9 +2,9 @@
 ## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}], npcs: [{cell, id}],
 ##   doors: [{cell, dir, key(빈 글자면 안 잠긴 방문), open}](cell의 dir 쪽 경계. 문짝은 cell 쪽으로 열린다),
 ##   buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸], lift: 엘리베이터 칸의 Rect2i (대형 건물만)}],
-##   under: {} 또는 지하 시설 {rooms, halls: [Rect2i], stairs: [계단실 왼쪽 위 칸]} (모두 평면 자리) }
+##   under: {} 또는 지하 시설 {depth: 지하의 층수, rooms, halls: 지하 1층의 [Rect2i], stairs: [{at: 계단실 왼쪽 위 칸, deep: 지하 몇 층까지}], bunkers: 여러 층짜리 [SiteMap의 bunker]} (모두 평면 자리) }
 ## 건물의 층은 같은 격자에 rows줄씩 아래로 이어 붙인다: 1층 (x, y)의 바로 위가 (x, y + rows). 층 사이가 모두 막혀 있어
-## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 지하(under)는 맨 끝 rows줄이고 1층의 아래로 이어진다. 층을 잇는 것은 층계참(Grid.STEP)과 엘리베이터(core/lift.gd)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
+## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 지하(under)는 맨 끝에서부터 거꾸로다: 맨 끝 rows줄이 지하 1층, 그 앞이 지하 2층. 1층의 아래로 이어진다. 층을 잇는 것은 층계참(Grid.STEP)과 엘리베이터(core/lift.gd)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
 ## 플레이어 출발점에서 상자·탈출 지점·적 위치에 모두 걸어갈 수 있는 지도만 돌려준다 (잠긴 문은 열 수 있다고 본다).
 extends RefCounted
 
@@ -22,6 +22,7 @@ const LIFT := Vector2i(BAY, 3)  # 대형 건물의 엘리베이터 칸. 문은 �
 const AJAR := 0.3       # 처음부터 열려 있는 방문의 비율
 const PITCH := 0.35     # ∧자 지붕의 기울기와
 const RISE := 2.4       # 용마루의 최대 높이 (m)
+const SPIRE := 0.7      # 피라미드 지붕의 기울기
 const NPC_NEAR := 14.0  # 말을 걸 수 있는 사람은 출발점에서 이 거리 안에 선다
 const HATCH := Vector2i(4, 8)  # 지하로 내려가는 입구 건물
 const ROOMS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3)]  # 작은 건물과 지하 방의 크기 (BAY 단위)
@@ -57,7 +58,7 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 	var under := _under(walls, size, ground, doors, rng.randi_range(int(map.under.stairs[0]), int(map.under.stairs[1])), rng) if map.has("under") else {}
 
 	# 건물 자리: 지하 입구를 먼저, 그다음 큰 것부터. 서로 3칸, 지도 가장자리에서 4칸, 모서리(출발점·탈출 지점)에서 떨어뜨린다
-	var buildings: Array = under.get("stairs", []).map(func(p): return {"kind": "hatch", "floors": 1, "rect": Rect2i(p, HATCH)})
+	var buildings: Array = under.get("stairs", []).map(func(p): return {"kind": "hatch", "floors": 1, "rect": Rect2i(p.at, HATCH), "cellars": [p]})
 	var plans := []
 	for i in rng.randi_range(int(map.large.count[0]), int(map.large.count[1])):
 		plans.append({"kind": "large", "floors": int(map.large.floors)})
@@ -84,7 +85,7 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 		match b.kind:
 			"large": _large(walls, size, ground.y, b, doors, rng)
 			"vault": _vault(walls, size, b, map.vault, doors, crates, rng)
-			"hatch": hatch(walls, size, b)
+			"hatch": hatch(walls, size, ground.y, b)
 			_: _house(walls, size, ground.y, b, doors, rng)
 
 	# 야외: 얇은 담 조각, 낮은 엄폐물(2~3칸 줄), 풀숲(둥근 덤불). 건물 둘레와 출발점·탈출 지점 둘레는 비워 둔다
@@ -170,7 +171,8 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 
 ## 평면의 칸 c가 그 건물의 계단실이나 엘리베이터(문 앞까지)인지
 static func in_well(b: Dictionary, c: Vector2i) -> bool:
-	return Rect2i(b.get("lift", Rect2i()).position, Vector2i(BAY, ROOM_DEPTH) if b.has("lift") else Vector2i.ZERO).has_point(c) or b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
+	return Rect2i(b.get("lift", Rect2i()).position, Vector2i(BAY, ROOM_DEPTH) if b.has("lift") else Vector2i.ZERO).has_point(c) \
+			or b.stairs.any(func(p): return Rect2i(p, WELL).has_point(c)) or b.get("cellars", []).any(func(s): return Rect2i(s.at, WELL).has_point(c))
 
 
 ## 지붕이 덮는 층수. 옥상(roof = "deck")이 있는 건물의 맨 위층은 지붕 위의 트인 층이다
@@ -187,22 +189,21 @@ static func on_deck(b: Dictionary, story: int) -> bool:
 	return has_deck(b) and story == covered(b)
 
 
-## 평지붕보다 솟은 높이 (m): ∧자 지붕(roof = "gable")은 긴 쪽을 따라 용마루가 있다. at: 평면 자리
+## 평지붕보다 솟은 높이 (m): ∧자 지붕(roof = "gable")은 긴 쪽을 따라 용마루가 있고, 피라미드("pyramid")는 가운데가 뾰족하다. at: 평면 자리
 static func pitch(b: Dictionary, at: Vector2) -> float:
-	if b.get("roof", "") != "gable":
-		return 0.0
 	var r := Rect2(b.rect)
-	var across := 0 if r.size.x <= r.size.y else 1
-	return ridge(b.rect) * maxf(0.0, 1.0 - absf(at[across] - r.get_center()[across]) / (r.size[across] / 2.0))
+	var off := ((at - r.get_center()) / (r.size / 2.0)).abs()
+	var far: float = maxf(off.x, off.y) if b.get("roof", "") == "pyramid" else off.x if r.size.x <= r.size.y else off.y
+	return ridge(b.rect, b.get("roof", "")) * maxf(0.0, 1.0 - far)
 
 
-static func ridge(r: Rect2i) -> float:
-	return minf(mini(r.size.x, r.size.y) / 2.0 * PITCH, RISE)
+static func ridge(r: Rect2i, roof: String) -> float:
+	return {"gable": minf(mini(r.size.x, r.size.y) / 2.0 * PITCH, RISE), "pyramid": mini(r.size.x, r.size.y) / 2.0 * SPIRE}.get(roof, 0.0)
 
 
-## 건물의 맨 아래층 (지하 입구는 -1)
-static func lowest(b: Dictionary) -> int:
-	return -1 if b.kind == "hatch" else 0
+## 격자에서 story층이 시작하는 자리 (-1 = 지하 1층)
+static func origin(size: Vector2i, rows: int, story: int) -> Vector2i:
+	return Vector2i(0, posmod(story * rows, size.y))
 
 
 ## story층 바닥의 높이 (m). 계단에서는 오르내린 만큼 더한다. at: 층을 뺀 평면 위치
@@ -215,13 +216,20 @@ static func height(layout: Dictionary, story: int, at: Vector2) -> float:
 			return r.rise * clampf(gone / (long - RAMP_END), 0.0, 1.0)
 	for b in layout.get("buildings", []):
 		for p in b.stairs:
-			var well := Rect2(p, WELL)
-			if story >= lowest(b) and story < b.floors and well.has_point(at):
-				var half := Grid.STORY / 2.0 * clampf((well.end.y - at.y) / (WELL.y - LANDING), 0.0, 1.0)
-				if at.x >= well.get_center().x:  # 동쪽 두 칸은 아래층에서 올라온 계단
-					return story * Grid.STORY - (half if story > lowest(b) else 0.0)
-				return story * Grid.STORY + (half if story < b.floors - 1 else 0.0)
+			if story >= 0 and story < b.floors and Rect2(p, WELL).has_point(at):
+				return _tread(p, 0, b.floors - 1, story, at)
+		for s in b.get("cellars", []):
+			if story >= -s.deep and story <= 0 and Rect2(s.at, WELL).has_point(at):
+				return _tread(s.at, -s.deep, 0, story, at)
 	return story * Grid.STORY
+
+
+## low층에서 high층까지 이어진 계단실 p의 story층 발판 높이
+static func _tread(p: Vector2i, low: int, high: int, story: int, at: Vector2) -> float:
+	var half := Grid.STORY / 2.0 * clampf((p.y + WELL.y - at.y) / (WELL.y - LANDING), 0.0, 1.0)
+	if at.x >= p.x + WELL.x / 2.0:  # 동쪽 두 칸은 아래층에서 올라온 계단
+		return story * Grid.STORY - (half if story > low else 0.0)
+	return story * Grid.STORY + (half if story < high else 0.0)
 
 
 ## 대형 건물: 가운데 복도 양쪽으로 BAY 폭의 방이 늘어선다. 방 벽·방문·창·계단실·엘리베이터가 모든 층에서 같은 자리에 쌓인다.
@@ -333,16 +341,23 @@ static func _vault(walls: PackedByteArray, size: Vector2i, b: Dictionary, vault:
 
 
 ## 지하 입구: 북쪽은 내려가는 계단실, 남쪽은 트인 현관
-static func hatch(walls: PackedByteArray, size: Vector2i, b: Dictionary) -> void:
+static func hatch(walls: PackedByteArray, size: Vector2i, rows: int, b: Dictionary) -> void:
 	var r: Rect2i = b.rect
-	b.stairs = [r.position]
 	shell(walls, size, r)
-	stairwell(walls, size, r.position, 1, 2, false)
+	shaft(walls, size, rows, b.cellars[0])
 	line(walls, size, Vector2i(r.position.x + 1, r.end.y), Vector2i.RIGHT, 2, Grid.OPEN)
 	_windows(walls, size, b, Vector2i.ZERO)
 
 
 # ---------- 지하 ----------
+
+## 1층에서 지하 deep층까지 같은 자리에 쌓인 계단실. 층 사이가 벽이라 위아래가 보이지 않는다. 층마다 남쪽이 복도나 방으로 트인다
+static func shaft(walls: PackedByteArray, size: Vector2i, rows: int, s: Dictionary) -> void:
+	for k in s.deep + 1:  # 0 = 맨 아래층
+		var p: Vector2i = s.at + origin(size, rows, k - s.deep)
+		shell(walls, size, Rect2i(p, WELL))
+		stairwell(walls, size, p, k, s.deep + 1, false)
+
 
 ## 지하 시설을 맨 끝 rows줄에 판다. 넓은 가로 복도와 좁은 세로 복도가 고리를 이루고 방이 복도 양옆에 붙는다. 계단은 가로 복도의 북쪽으로 난다.
 ## 파지 않은 칸은 빈 곳(Grid.WALL)으로 남는다
@@ -368,9 +383,9 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 	for i in stair_count:
 		var h: Rect2i = left.pop_at(rng.randi_range(0, left.size() - 1))
 		var p := h.position + Vector2i(rng.randi_range(1, h.size.x / BAY - 2) * BAY, -WELL.y)
-		stairs.append(p)
+		stairs.append({"at": p, "deep": 1})
 		taken.append(Rect2i(p, WELL))
-	dig(walls, size, o, halls, stairs)
+	dig(walls, size, o, halls)
 
 	var rooms := []
 	for h in halls:
@@ -395,14 +410,14 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 		for i in rng.randi_range(1, 2):
 			var c := inner.position + Vector2i(rng.randi_range(0, inner.size.x - 1), rng.randi_range(0, inner.size.y - 1))
 			for k in 2:
-				if inner.has_point(c + Vector2i(k, 0)) and not stairs.any(func(p): return Rect2i(p, WELL).grow(3).has_point(c + Vector2i(k, 0))):
+				if inner.has_point(c + Vector2i(k, 0)) and not stairs.any(func(s): return Rect2i(s.at, WELL).grow(3).has_point(c + Vector2i(k, 0))):
 					Grid.put(walls, size, c + Vector2i(k, 0) + o, Grid.COVER)
 
-	return {"rooms": rooms, "halls": halls, "stairs": stairs}
+	return {"depth": 1, "rooms": rooms, "halls": halls, "stairs": stairs, "bunkers": []}
 
 
-## 지하의 복도와, 복도로 내려오는 계단실을 판다. o: 지하의 첫 줄
-static func dig(walls: PackedByteArray, size: Vector2i, o: Vector2i, halls: Array, stairs: Array) -> void:
+## 지하 1층의 복도를 판다. o: 그 첫 줄
+static func dig(walls: PackedByteArray, size: Vector2i, o: Vector2i, halls: Array) -> void:
 	for h in halls:
 		shell(walls, size, Rect2i(h.position + o, h.size))
 	for h in halls:  # 복도끼리 만나는 자리는 튼다
@@ -411,14 +426,22 @@ static func dig(walls: PackedByteArray, size: Vector2i, o: Vector2i, halls: Arra
 			for dir in SIDES:
 				if halls.any(func(q): return q.has_point(c + dir)):
 					Grid.put_side(walls, size, c + o, dir, Grid.OPEN)
-	for p in stairs:
-		shell(walls, size, Rect2i(p + o, WELL))
-		stairwell(walls, size, p + o, 0, 2, false)
 
 
-## 지하의 칸 c(평면 자리)가 파지 않은 빈 곳인지. 계단 밑의 막힌 칸은 빈 곳이 아니다. top: 지하의 첫 줄
-static func is_void(walls: PackedByteArray, size: Vector2i, under: Dictionary, c: Vector2i, top: int) -> bool:
-	return Grid.at(walls, size, c + Vector2i(0, top)) == Grid.WALL and not under.stairs.any(func(p): return Rect2i(p, WELL).has_point(c))
+## 지하 story층에서 파지 않은 빈 곳인 칸들 {평면 칸: true}. 계단 밑의 막힌 칸과 선반이 선 칸은 빈 곳이 아니다
+static func voids(walls: PackedByteArray, size: Vector2i, rows: int, under: Dictionary, story: int) -> Dictionary:
+	var out := {}
+	var from := origin(size, rows, story).y * size.x
+	for i in rows * size.x:
+		if walls[from + i] & 3 == Grid.WALL:
+			out[Vector2i(i % size.x, i / size.x)] = true
+	var filled: Array = under.stairs.filter(func(s): return s.deep >= -story).map(func(s): return Rect2i(s.at, WELL))
+	for b in under.bunkers:
+		filled.append_array(b.goods.filter(func(g): return g.story == story).map(func(g): return g.rect))
+	for r in filled:
+		for i in r.get_area():
+			out.erase(r.position + Vector2i(i % r.size.x, i / r.size.x))
+	return out
 
 
 ## 지하의 상자(방의 벽 쪽 칸)와 적(계단에서 떨어진 방과 복도)
@@ -435,7 +458,7 @@ static func _stock_under(map: Dictionary, walls: PackedByteArray, size: Vector2i
 		var a: Rect2i = areas[rng.randi_range(0, areas.size() - 1)]
 		return o + a.position + Vector2i(rng.randi_range(0, a.size.x - 1), rng.randi_range(0, a.size.y - 1))
 	var bad := func(c: Vector2i) -> bool:
-		return (c - o).distance_to(spawn) < float(map.spawn_safe_radius) or under.stairs.any(func(p): return Rect2i(p, WELL).grow(6).has_point(c - o))
+		return (c - o).distance_to(spawn) < float(map.spawn_safe_radius) or under.stairs.any(func(s): return Rect2i(s.at, WELL).grow(6).has_point(c - o))
 	post(map, walls, size, maxi(1, roundi(rng.randi_range(int(map.under.enemies[0]), int(map.under.enemies[1])) * enemy_mult)), 0, inside, bad, enemies, rng)
 
 
@@ -500,7 +523,7 @@ static func line(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vecto
 		Grid.put_side(walls, size, c + dir * k, Vector2i.UP if dir.x > 0 else Vector2i.LEFT, kind)
 
 
-## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고). open: 오르는 계단과 내려가는 계단 사이가 난간이라 위아래층이 보인다 (Heights.ray). 지하 입구는 벽으로 막는다
+## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고). open: 오르는 계단과 내려가는 계단 사이가 난간이라 위아래층이 보인다 (Heights.ray). 지하로 가는 계단은 벽으로 막는다
 static func stairwell(walls: PackedByteArray, size: Vector2i, p: Vector2i, story: int, floors: int, open := true) -> void:
 	line(walls, size, p, Vector2i.DOWN, WELL.y)
 	line(walls, size, p + Vector2i(WELL.x, 0), Vector2i.DOWN, WELL.y)
@@ -511,7 +534,7 @@ static func stairwell(walls: PackedByteArray, size: Vector2i, p: Vector2i, story
 		for y in range(LANDING, WELL.y):
 			for x in range(WELL.x / 2, WELL.x):
 				Grid.put(walls, size, p + Vector2i(x, y), Grid.WALL)
-	if story == floors - 1:  # 맨 위층의 서쪽 줄은 오를 곳이 없다: 아래층 계단이 내려다보이게 뚫려 있고, 지하 입구에는 바닥을 깔고 층계참 위에 난간을 친다
+	if story == floors - 1:  # 맨 위층의 서쪽 줄은 오를 곳이 없다: 아래층 계단이 내려다보이게 뚫려 있고, 지하로 가는 계단에는 바닥을 깔고 층계참 위에 난간을 친다
 		if open:
 			for i in (WELL.y - LANDING) * WELL.x / 2:
 				Grid.put(walls, size, p + Vector2i(i % (WELL.x / 2), LANDING + i / (WELL.x / 2)), Grid.COVER)

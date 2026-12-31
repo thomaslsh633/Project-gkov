@@ -15,6 +15,7 @@ const TREE_AREA := 60.0   # 숲과 잔디밭의 이 넓이(㎡)마다 나무를 
 const TREE_GAP := 4.0     # 나무끼리, 나무와 길·건물 사이 (m)
 const KEEP_CLEAR := 8.0   # 출발·탈출 자리 둘레는 비워 둔다 (m)
 const HIGHEST := 3        # 적은 처음에 이 층까지만 선다: 땅에서 올려 쏠 수 있는 높이(rules.controls.aim_up)
+const POST := 150         # 지하 벙커의 이 넓이(㎡)마다 적이 설 자리를 건물 한 동만큼으로 친다
 const AROUND := 12        # 적은 건물 안이나 이 거리(m) 안의 둘레에 선다
 
 
@@ -26,21 +27,24 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 			var at := _cell(b.at) + _cell(p.area)
 			buildings.append({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
 				"doors": p.doors, "blind": b.get("blind", false), "plan": p.plan, "goods": _goods(at, p.plan)})
-	var stories: int = buildings.reduce(func(n, b): return maxi(n, b.floors), 1)
-	var size := Vector2i(ground.x, ground.y * (stories + int(site.has("under"))))
+	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물
+	var under := _bury(site.under, buildings) if site.has("under") else {}
+	var stories: int = houses.reduce(func(n, b): return maxi(n, b.floors), 1)
+	var size := Vector2i(ground.x, ground.y * (stories + under.get("depth", 0)))
 	var walls := PackedByteArray()
 	walls.resize(size.x * size.y)
 	for i in range(ground.x * ground.y, walls.size()):
 		walls[i] = Grid.WALL
 	var doors := []
-	_raise(walls, size, ground.y, buildings, doors, rng)
-	var under := {}
-	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물
 	if site.has("under"):
-		under = _tunnel(walls, size, Vector2i(0, ground.y * stories), site.under, doors, rng)
-		for p in under.stairs:
-			buildings.append({"kind": "hatch", "name": "지하도 입구", "rect": Rect2i(p, MapGen.HATCH), "floors": 1})
-			MapGen.hatch(walls, size, buildings[-1])
+		_tunnel(walls, size, MapGen.origin(size, ground.y, -1), under, site.under, doors, rng)
+	_raise(walls, size, ground.y, houses + under.get("bunkers", []), doors, rng)
+	for b in buildings:
+		if b.kind == "hatch":
+			MapGen.hatch(walls, size, ground.y, b)
+		else:
+			for s in b.get("cellars", []):
+				MapGen.shaft(walls, size, ground.y, s)
 
 	var ways := []  # 바닥의 띠 {kind, width, line}. 나무와 엄폐물은 이것을 비켜 선다
 	for r in site.roads:
@@ -49,6 +53,10 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 		ways.append({"kind": "rail", "width": RAIL_WIDTH, "line": smooth(l)})
 	for l in site.paths:
 		ways.append({"kind": "path", "width": 2.0, "line": _points(l)})
+	for l in site.get("fences", []):
+		ways.append({"kind": "fence", "width": 1.0, "line": _points(l)})
+		for s in fence_sides(ways[-1].line):
+			Grid.put_side(walls, size, s[0], s[1], Grid.WALL)
 	var exits: Array = site.exits.map(_cell)
 	var drums := []  # 둥근 것 [가운데, 반지름, 종류]
 	for k in [["tanks", TANK], ["chimneys", CHIMNEY], ["towers", TOWER]]:
@@ -72,7 +80,7 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	_scatter(walls, size, ground, map, ways, solid, exits, rng)
 
 	var crates := []
-	var stock := _stock(walls, size, ground.y, houses, doors, site.get("under", {}).get("rooms", []))
+	var stock := _stock(walls, size, ground.y, houses + under.get("bunkers", []) + site.get("under", {}).get("rooms", []).map(func(r): return {"rect": _rect(r.area), "stairs": [], "plan": [{"floors": [-1.0], "loot": r.loot}]}), doors)
 	for i in rng.randi_range(int(map.crate_count[0]), int(map.crate_count[1])):
 		var room: Array = stock[rng.randi_range(0, stock.size() - 1)]
 		var c: Vector2i = room[1][rng.randi_range(0, room[1].size() - 1)]
@@ -81,11 +89,16 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 
 	var enemies := []
 	var density := rng.randf_range(float(map.enemy_per_1000_cells[0]), float(map.enemy_per_1000_cells[1])) * enemy_mult
+	var lairs: Array = under.get("halls", []).map(func(h): return Rect2i(h.position + MapGen.origin(size, ground.y, -1), h.size))  # 지하의 적이 설 구역
+	for b in under.get("bunkers", []):
+		for f in range(b.low, 0):
+			for k in ceili(b.rect.get_area() / float(POST)):
+				lairs.append(Rect2i(b.rect.position + MapGen.origin(size, ground.y, f), b.rect.size))
 	var spot := func(_i: int) -> Vector2i:
-		var pick := rng.randi_range(0, houses.size() + under.get("halls", []).size() - 1)
+		var pick := rng.randi_range(0, houses.size() + lairs.size() - 1)
 		if pick >= houses.size():
-			var h: Rect2i = under.halls[pick - houses.size()]
-			return h.position + Vector2i(rng.randi_range(0, h.size.x - 1), rng.randi_range(0, h.size.y - 1) + ground.y * stories)
+			var h: Rect2i = lairs[pick - houses.size()]
+			return h.position + Vector2i(rng.randi_range(0, h.size.x - 1), rng.randi_range(0, h.size.y - 1))
 		var b: Dictionary = houses[pick]
 		var story := rng.randi_range(0, mini(b.floors, HIGHEST) - 1)
 		var r: Rect2i = b.rect if story > 0 else b.rect.grow(AROUND).intersection(Rect2i(Vector2i.ZERO, ground).grow(-1))
@@ -93,11 +106,28 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	var bad := func(c: Vector2i) -> bool:
 		var flat := Vector2i(c.x, c.y % ground.y)
 		return flat.distance_to(spawn) < float(map.spawn_safe_radius) or buildings.any(func(b): return MapGen.in_well(b, flat)) \
-				or c.y >= ground.y * stories and under.stairs.any(func(p): return Rect2i(p, MapGen.WELL).grow(6).has_point(flat))
+				or c.y >= ground.y * stories and under.stairs.any(func(s): return Rect2i(s.at, MapGen.WELL).grow(6).has_point(flat))
 	MapGen.post(map, walls, size, maxi(1, roundi(ground.x * ground.y * density / 1000.0)), 0, spot, bad, enemies, rng)
 
 	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": exits.slice(2), "crates": crates, "enemies": enemies, "npcs": [], "doors": doors, "buildings": buildings, "under": under,  # 가장 가까운 길 끝으로는 못 나간다
 		"scenery": {"ways": ways, "yards": site.yards.map(func(y): return {"area": _points(y.area), "grass": y.get("grass", false), "marks": y.get("marks", false)}), "lawns": site.lawns.map(_points), "helipads": site.helipads, "drums": drums, "trees": trees}}
+
+
+## 담이 막는 칸의 경계들 [칸, 방향]. 사선 담은 칸을 따라 계단 모양으로 막는다. shortcut: 곧은 사선으로 그린 담과 판정이 반 칸까지 다르다, 담에 붙어 싸울 때 어색하면 Grid에 사선 벽을 더한다
+static func fence_sides(line: PackedVector2Array) -> Array:
+	var out := []
+	for i in line.size() - 1:
+		var at := Vector2i(line[i])
+		var to := (Vector2i(line[i + 1]) - at).abs()
+		var way := (Vector2i(line[i + 1]) - at).sign()
+		var gone := Vector2i.ZERO
+		while gone != to:
+			var step := Vector2i(1, 0) if (gone.x + 0.5) * to.y < (gone.y + 0.5) * to.x and gone.x < to.x or gone.y == to.y else Vector2i(0, 1)
+			var next := at + step * way
+			out.append([Vector2i(mini(at.x, next.x), mini(at.y, next.y)), Vector2i.UP if step.x else Vector2i.LEFT])
+			at = next
+			gone += step
+	return out
 
 
 ## 꺾인 선을 둥글게: 모퉁이를 세 번 깎는다
@@ -112,33 +142,38 @@ static func smooth(points: Array) -> PackedVector2Array:
 	return line
 
 
-## 건물의 벽, 방, 계단, 선반, 출입구, 창
+## 도면의 층 번호(1 = 1층, -1 = 지하 1층)를 층으로 (0 = 1층, -1 = 지하 1층)
+static func _story(number: float) -> int:
+	return int(number) - int(number > 0.0)
+
+
+## 건물과 벙커의 벽, 방, 계단, 선반, 출입구, 창
 static func _raise(walls: PackedByteArray, size: Vector2i, rows: int, buildings: Array, doors: Array, rng: RandomNumberGenerator) -> void:
 	for b in buildings.filter(MapGen.has_deck):  # 옥상의 난간을 먼저: 더 높은 이웃과 맞닿은 자리는 그 벽이 남는다
 		MapGen.shell(walls, size, Rect2i(b.rect.position + Vector2i(0, rows * MapGen.covered(b)), b.rect.size), Grid.COVER)
 	for b in buildings:  # 이웃과 맞닿은 벽을 다시 막지 않게 껍데기를 먼저 모두 세운다
-		for f in MapGen.covered(b):
-			MapGen.shell(walls, size, Rect2i(b.rect.position + Vector2i(0, rows * f), b.rect.size))
+		for f in range(b.get("low", 0), MapGen.covered(b)):
+			MapGen.shell(walls, size, Rect2i(b.rect.position + MapGen.origin(size, rows, f), b.rect.size))
 	for b in buildings:
 		for p in b.plan:
 			for f in p.floors:
-				var at: Vector2i = b.rect.position + Vector2i(0, rows * (int(f) - 1))
+				var at: Vector2i = b.rect.position + MapGen.origin(size, rows, _story(f))
 				var rooms: Array = p.get("rooms", [])
 				for r in rooms:
 					MapGen.outline(walls, size, Rect2i(at + _cell(r.area), _rect(r.area).size))
 				for r in rooms:
 					_gaps(walls, size, Rect2i(at + _cell(r.area), _rect(r.area).size), r.doors, doors, rng)
-		for f in b.floors:
-			var o := Vector2i(0, rows * f)
+		for f in range(b.get("low", 0), b.floors):
+			var o := MapGen.origin(size, rows, f)
 			for s in b.stairs:
 				MapGen.stairwell(walls, size, s + o, f, b.floors)
 				MapGen.line(walls, size, s + o, Vector2i.RIGHT, MapGen.WELL.x)  # 건물 한가운데의 계단실과 옥상의 계단탑도 북쪽이 막힌다
-			_gaps(walls, size, Rect2i(b.rect.position + o, b.rect.size), b.doors.filter(func(d): return f + 1.0 in d.get("floors", [1.0])), doors, rng)
+			_gaps(walls, size, Rect2i(b.rect.position + o, b.rect.size), b.doors.filter(func(d): return d.get("floors", [1.0]).any(func(n): return _story(n) == f)), doors, rng)
 		for g in b.goods:
 			for i in g.rect.get_area():
-				Grid.put(walls, size, g.rect.position + Vector2i(i % g.rect.size.x, i / g.rect.size.x + rows * g.story), Grid.WALL if g.tall else Grid.COVER)
+				Grid.put(walls, size, g.rect.position + MapGen.origin(size, rows, g.story) + Vector2i(i % g.rect.size.x, i / g.rect.size.x), Grid.WALL if g.tall else Grid.COVER)
 	for b in buildings:
-		if not b.blind:
+		if not b.get("blind", false):
 			_windows(walls, size, rows, b, buildings)
 
 
@@ -170,18 +205,34 @@ static func _windows(walls: PackedByteArray, size: Vector2i, rows: int, b: Dicti
 						Grid.put_side(walls, size, c + o, dir, Grid.WINDOW)
 
 
-## 지하도: 복도, 땅 위의 입구로 오르는 계단, 복도에 붙은 방, 낮은 적재물. o: 지하의 첫 줄
-static func _tunnel(walls: PackedByteArray, size: Vector2i, o: Vector2i, under: Dictionary, doors: Array, rng: RandomNumberGenerator) -> Dictionary:
-	var out := {"halls": under.halls.map(_rect), "stairs": under.hatches.map(_cell), "rooms": under.rooms.map(func(r): return _rect(r.area))}
-	MapGen.dig(walls, size, o, out.halls, out.stairs)
-	for r in out.rooms:
+## 지하의 얼개: 지하도와 벙커. 벙커의 계단은 그 위에 선 건물의 1층으로 오르고(그 건물의 cellars), 지하도의 입구는 buildings에 더한다
+static func _bury(under: Dictionary, buildings: Array) -> Dictionary:
+	var out := {"depth": 1, "halls": under.halls.map(_rect), "rooms": under.rooms.map(func(r): return _rect(r.area)), "stairs": [], "bunkers": []}
+	for u in under.get("bunkers", []):
+		var r := _rect(u.area)
+		var down: Array = u.stairs.map(func(s): return {"at": r.position + _cell(s), "deep": int(u.depth)})
+		out.depth = maxi(out.depth, int(u.depth))
+		out.stairs.append_array(down)
+		out.bunkers.append({"kind": "bunker", "name": u.name, "rect": r, "low": -int(u.depth), "floors": 0, "stairs": [], "cellars": down, "doors": u.doors, "blind": true, "plan": u.plan, "goods": _goods(r.position, u.plan)})
+		for s in down:
+			for b in buildings.filter(func(o): return o.rect.has_point(s.at)):
+				b.get_or_add("cellars", []).append(s)
+	for h in under.hatches:
+		out.stairs.append({"at": _cell(h), "deep": 1})
+		buildings.append({"kind": "hatch", "name": "지하도 입구", "rect": Rect2i(_cell(h), MapGen.HATCH), "floors": 1, "stairs": [], "cellars": [out.stairs[-1]]})
+	return out
+
+
+## 지하도: 복도, 복도에 붙은 방, 낮은 적재물. o: 지하 1층의 첫 줄, plan: 도면
+static func _tunnel(walls: PackedByteArray, size: Vector2i, o: Vector2i, under: Dictionary, plan: Dictionary, doors: Array, rng: RandomNumberGenerator) -> void:
+	MapGen.dig(walls, size, o, under.halls)
+	for r in under.rooms:
 		MapGen.shell(walls, size, Rect2i(r.position + o, r.size))
-	for i in out.rooms.size():
-		_gaps(walls, size, Rect2i(out.rooms[i].position + o, out.rooms[i].size), under.rooms[i].doors, doors, rng)
-	for a in under.get("tables", []):
+	for i in under.rooms.size():
+		_gaps(walls, size, Rect2i(under.rooms[i].position + o, under.rooms[i].size), plan.rooms[i].doors, doors, rng)
+	for a in plan.get("tables", []):
 		for k in _rect(a).get_area():
 			Grid.put(walls, size, o + _cell(a) + Vector2i(k % int(a[2]), k / int(a[2])), Grid.COVER)
-	return out
 
 
 ## 층마다의 키 큰 선반(시야를 막는다)과 낮은 책상·적재물·기계 {rect, story, tall}. at: 건물의 왼쪽 위
@@ -191,22 +242,21 @@ static func _goods(at: Vector2i, plan: Array) -> Array:
 		for f in p.floors:
 			for kind in ["racks", "tables"]:
 				for a in p.get(kind, []):
-					out.append({"rect": Rect2i(at + _cell(a), _rect(a).size), "story": int(f) - 1, "tall": kind == "racks"})
+					out.append({"rect": Rect2i(at + _cell(a), _rect(a).size), "story": _story(f), "tall": kind == "racks"})
 	return out
 
 
 ## 상자를 놓을 구역들 [전리품 표, 칸들]: 벽이나 선반에 붙은 빈 칸. 문 앞뒤와 열린 문짝이 붙는 칸은 비워 둔다
-## cellars: 지하도의 방들
-static func _stock(walls: PackedByteArray, size: Vector2i, rows: int, buildings: Array, doors: Array, cellars: Array) -> Array:
+static func _stock(walls: PackedByteArray, size: Vector2i, rows: int, buildings: Array, doors: Array) -> Array:
 	var doorway := {}
 	for d in doors:
 		for c in [d.cell, d.cell + d.dir, d.cell + Vector2i(absi(d.dir.y), absi(d.dir.x))]:
 			doorway[c] = true
 	var out := []
-	for b in buildings + cellars.map(func(r): return {"rect": _rect(r.area), "stairs": [], "plan": [{"floors": [size.y / rows], "loot": r.loot}]}):
+	for b in buildings:
 		for p in b.plan:
 			for f in p.floors:
-				var at: Vector2i = b.rect.position + Vector2i(0, rows * (int(f) - 1))
+				var at: Vector2i = b.rect.position + MapGen.origin(size, rows, _story(f))
 				var rooms: Array = p.get("rooms", []).map(func(r): return Rect2i(at + _cell(r.area), _rect(r.area).size))
 				for i in range(-1, rooms.size()):  # -1 = 방으로 나누지 않은 자리
 					var zone: Dictionary = p if i < 0 else p.rooms[i]

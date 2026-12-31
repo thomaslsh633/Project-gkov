@@ -53,7 +53,7 @@ static func path(sim, from: Vector2, shot: Dictionary, sec: float) -> Array:
 	Drone.open_sky(sim)
 	var pr: Dictionary = sim.rules.player
 	var g := float(pr.throw_gravity)
-	var under: bool = sim.floor_of(from) < 0
+	var under: int = mini(sim.floor_of(from), 0)  # 지하 몇 층인지 (0 = 땅 위)
 	var p: Vector2 = sim.flat(from)
 	var alt := Heights.feet(sim, from) + HAND
 	var v: Vector2 = shot.v
@@ -103,7 +103,7 @@ static func path(sim, from: Vector2, shot: Dictionary, sec: float) -> Array:
 
 
 ## 벽에 닿은 자리 p에서 되튄 속도: 막힌 축은 뒤집고 줄인다 (모서리면 두 축 모두)
-static func _bounce(sim, under: bool, room: Dictionary, p: Vector2, alt: float, v: Vector2, rebound: float) -> Vector2:
+static func _bounce(sim, under: int, room: Dictionary, p: Vector2, alt: float, v: Vector2, rebound: float) -> Vector2:
 	var shut := [Vector2.AXIS_X, Vector2.AXIS_Y].filter(func(k):
 		var side := Vector2.ZERO
 		side[k] = signf(v[k])
@@ -114,7 +114,7 @@ static func _bounce(sim, under: bool, room: Dictionary, p: Vector2, alt: float, 
 
 
 ## p의 물건이 갇혀 있는 곳 {story, base: 바닥, low·high: 물건의 가운데가 오르내리는 높이, inside: 건물 안인지, roof: 지붕 위인지}
-static func _room(sim, under: bool, p: Vector2, alt: float) -> Dictionary:
+static func _room(sim, under: int, p: Vector2, alt: float) -> Dictionary:
 	var w: Dictionary = {} if under else sim.wells.get(Grid.cell_of(p), {})
 	if not w.is_empty() and alt < w.floors * Grid.STORY:  # 계단실: 바로 아래의 계단 판에 떨어진다
 		var at := Heights.on_map(sim, p, alt)
@@ -123,26 +123,26 @@ static func _room(sim, under: bool, p: Vector2, alt: float) -> Dictionary:
 	var b: Dictionary = {} if under else Heights.house(sim, p)
 	var floors: int = 0 if b.is_empty() else MapGen.covered(b)
 	var deck := MapGen.has_deck(b) and alt >= floors * Grid.STORY
-	var inside := under or deck or (floors > 0 and alt < Heights.base(floors))
-	var story := floors if deck else int(alt / Grid.STORY) if inside and not under else 0
+	var inside := under < 0 or deck or (floors > 0 and alt < Heights.base(floors))
+	var story := floors if deck else int(alt / Grid.STORY) if inside and under == 0 else 0
 	var base := story * Grid.STORY if inside else Heights.base(floors) if floors > 0 else 0.0
-	var top := base + Grid.STORY if under or story + 1 < floors else Heights.base(floors)
+	var top := base + Grid.STORY if under < 0 or story + 1 < floors else Heights.base(floors)
 	var roof := floors > 0 and not inside
 	var cover := not roof and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(_map(sim, under, p, story))) == Grid.COVER
 	return {"story": story, "lift": floors * Grid.STORY + Drone.ROOF + MapGen.pitch(b, p) - base if roof else 0.0, "base": base, "low": base + R + (COVER_TOP if cover else 0.0), "high": top - CEILING if inside and not deck else INF, "inside": inside, "roof": roof}
 
 
 ## p에서 dir로 far까지 가다 벽·담·창턱·낮은 엄폐물에 부딪히는 거리 (없으면 far)
-static func _wall(sim, under: bool, room: Dictionary, p: Vector2, alt: float, dir: Vector2, far: float) -> float:
+static func _wall(sim, under: int, room: Dictionary, p: Vector2, alt: float, dir: Vector2, far: float) -> float:
 	var low := 0.0 if alt - room.base < CLIP else INF
 	if under:
-		return Grid.ray(sim.layout.walls, sim.layout.size, _map(sim, true, p, 0), dir, far, low)
+		return Grid.ray(sim.layout.walls, sim.layout.size, _map(sim, under, p, 0), dir, far, low)
 	return Heights.ray(sim, p, minf(alt, Heights.TOP - 0.01) if room.inside and room.story == 0 else alt, dir, 0.0, far, low)
 
 
-static func _map(sim, under: bool, p: Vector2, story: int) -> Vector2:
-	return p + Vector2(0, sim.under_row if under else story * sim.rows)
+static func _map(sim, under: int, p: Vector2, story: int) -> Vector2:
+	return p + Vector2(MapGen.origin(sim.layout.size, sim.rows, under if under < 0 else story))
 
 
-static func _point(sim, under: bool, room: Dictionary, p: Vector2, alt: float, t: float) -> Dictionary:
+static func _point(sim, under: int, room: Dictionary, p: Vector2, alt: float, t: float) -> Dictionary:
 	return {"t": t, "flat": p, "alt": alt, "pos": _map(sim, under, p, room.story), "y": alt - (room.base if room.inside else 0.0) + room.lift, "roof": room.roof}

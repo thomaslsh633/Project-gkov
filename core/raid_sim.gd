@@ -53,7 +53,7 @@ var ctl: Dictionary      # rules.controls
 var rng := RandomNumberGenerator.new()
 var layout: Dictionary
 var rows: int            # 한 층의 줄 수. 2층은 격자에서 rows줄 아래에 있다 (MapGen 참고)
-var under_row := INF     # 지하의 첫 줄 (지하가 없으면 INF)
+var under_row := INF     # 지하의 첫 줄 = 맨 아래층의 첫 줄 (지하가 없으면 INF)
 var astar := AStar3D.new()  # 길찾기 그물. 점 번호 = 칸 번호(point_id), 벽이 칸 사이에 있어 칸 단위 격자 길찾기로는 안 된다
 
 var loadout: Dictionary  # 출격 사본. 소모·획득·내구도 변화가 여기에 쌓이고 탈출 시 그대로 정산된다
@@ -110,7 +110,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 
 	rows = layout.get("rows", layout.size.y)
 	if not layout.get("under", {}).is_empty():
-		under_row = layout.size.y - rows
+		under_row = layout.size.y - rows * layout.under.depth
 	_build_paths()
 	corners = Senses.corners(layout.walls, layout.size, rows)
 	for b in layout.get("buildings", []):
@@ -334,14 +334,14 @@ func center(c: Vector2i) -> Vector2:
 	return Vector2(c) + Vector2(0.5, 0.5)
 
 
-## 몇 층인지 (0 = 1층, -1 = 지하)
+## 몇 층인지 (0 = 1층, -1 = 지하 1층)
 func floor_of(p: Vector2) -> int:
-	return -1 if p.y >= under_row else floori(p.y / rows)
+	return floori((p.y - (layout.size.y if p.y >= under_row else 0)) / rows)
 
 
-## 하나는 지하, 하나는 지상인지
+## 땅이나 지하층의 바닥이 사이를 막아 소리도 안 들리는지: 지하는 층마다, 지상은 통째로 나뉜다
 func apart(a: Vector2, b: Vector2) -> bool:
-	return (a.y >= under_row) != (b.y >= under_row)
+	return mini(floor_of(a), 0) != mini(floor_of(b), 0)
 
 
 ## 층을 뺀 평면 위치. 층을 넘는 거리(소리, 탈출 지점)는 이것으로 잰다
@@ -412,7 +412,7 @@ func _status() -> String:
 
 ## 지하에서 가장 가까운 올라가는 계단 앞 (평면 자리)
 func _way_up() -> Vector2:
-	var at: Array = layout.under.stairs.map(func(p): return Vector2(p) + Vector2(1, MapGen.WELL.y))
+	var at: Array = layout.under.stairs.filter(func(s): return -s.deep <= floor_of(player.pos)).map(func(s): return Vector2(s.at) + Vector2(1, MapGen.WELL.y))
 	return at.reduce(func(a, b): return a if a.distance_to(flat(player.pos)) <= b.distance_to(flat(player.pos)) else b)
 
 

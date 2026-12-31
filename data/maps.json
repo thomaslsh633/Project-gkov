@@ -14,7 +14,7 @@
   { "id": "depot", "name": "군 보급 기지", "site": "depot", "time_limit_sec": 1200, "danger": 3,
     "enemies": ["scrapper", "scrapper", "rifleman", "rifleman", "rifleman", "heavy_guard"], "enemy_per_1000_cells": [0.65, 0.8], "enemy_spacing": 12,
     "squad": { "share": 0.7, "size": [2, 3], "radius": 4 },
-    "extract_hold_sec": 5.0, "crate_count": [45, 55],
+    "extract_hold_sec": 5.0, "crate_count": [60, 70],
     "crate_search_sec": 2.0, "body_search_sec": 1.0, "spawn_safe_radius": 24,
     "cover": [30, 40], "grass": [12, 16] }
 ]

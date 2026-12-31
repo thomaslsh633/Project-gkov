@@ -432,8 +432,9 @@ func _process(dt: float) -> void:
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_blasts(sim.blasts.filter(func(b): return _on_view(b.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
-	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 땅 위의 것을 모두 뺀다
-		_cam.set_cull_mask_value(f + 2, story >= f and _ride < 0)
+	for f in sim.layout.size.y / sim.rows:  # 바닥 자국: 지하에서는 그 층의 것만
+		var level: int = sim.floor_of(Vector2(0, f * sim.rows))
+		_cam.set_cull_mask_value(f + 2, (level == story if story < 0 else level >= 0 and level <= story) and _ride < 0)
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
 	_env.background_color = SKY if outside and not hud.home else VOID
@@ -685,7 +686,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	add_child(_fx)
 	add_child(_drone)
 	_fx.place = _at
-	_fx.story = sim.floor_of
+	_fx.block = func(p: Vector2) -> int: return int(p.y / sim.rows)
 	_fx.in_view = func(at: Vector3) -> bool: return not _cam.is_position_behind(at) and get_viewport().get_visible_rect().has_point(_cam.unproject_position(at))
 	_fx.turn = CAMERA_YAW
 	_fx.setup(_opts.get("fx_low", false))

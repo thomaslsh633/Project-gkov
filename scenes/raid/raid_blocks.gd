@@ -5,6 +5,7 @@ extends Node3D
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Heights = preload("res://core/heights.gd")
+const SiteMap = preload("res://core/site_map.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 const SiteView = preload("res://scenes/raid/site_view.gd")
 
@@ -30,8 +31,8 @@ const SLIDE_SEC := 0.5       # 엘리베이터 문이 다 열리는 시간 (rule
 const SILL_HEIGHT := Grid.SILL_HEIGHT
 const PARAPET := 0.45        # 지붕 둘레의 턱
 const EAVE := 0.3            # 지붕의 처마
+const BROW := 0.9            # 피라미드 지붕의 처마
 const SHEET := 1.0           # ∧자 지붕의 슬레이트 판 폭
-const VENT := 12             # 지붕의 이만큼(m)마다 환기구 하나
 const CEILING := -0.15       # 지하 벽의 꼭대기: 땅(두께 0.12m) 위로 비치지 않게 그 밑에서 끝낸다
 
 const WALL := Color(0.6, 0.6, 0.6)
@@ -48,12 +49,11 @@ var _layout: Dictionary
 var _rows: int
 var _solid: PackedByteArray   # 계단 사이의 난간을 뺀 벽: 난간은 봉으로 따로 그린다 (_rail)
 var _over: PackedByteArray    # 문·창·출입구 윗선보다 위의 벽: 뚫린 자리 없이 이어진다
-var _houses: Array = []      # {rect, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], cellar: 지하로 이어지는지, open: 안이 보이는지, top: 그때 보이는 맨 위층, left: 닫히기까지 남은 초}
+var _houses: Array = []      # {rect, layers: [1층, 2층, ..., 지붕], fades: 층마다 0 보임 ~ 1 사라짐, signs: 층마다 [이름표], open: 안이 보이는지, top: 그때 보이는 맨 위층, left: 닫히기까지 남은 초}
 var _cars: Array = []        # 엘리베이터 칸 [RaidSim.lifts의 항목, 블록 묶음]. 첫 블록은 바닥, 나머지(벽과 닫힌 문)는 나를 태우고 움직일 때만 그린다
 var _outdoor: Node3D         # 땅과 야외
-var _under: Node3D           # 지하 시설 (없으면 null). 지하에 있거나 입구 건물이 열려 있을 때만 그린다
-var _under_signs: Array = []
-var _under_row := INF        # 지하의 첫 줄
+var _cellars: Array = []     # 지하층마다 {node, fade}: 앞이 지하 1층. 내가 있는 층만 그린다
+var _under_row := INF        # 지하의 첫 줄 = 맨 아래층의 첫 줄
 var _ground_fade := 0.0
 var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 층의 블록 묶음, i: 몇 번째 블록, swing: 0 닫힘 ~ 1 열림, sign: '잠김' 이름표나 null}
 var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) -> [블록 묶음, 몇 번째 블록]
@@ -69,7 +69,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	mat.shader = preload("res://scenes/raid/cutaway.gdshader")
 	var under: Dictionary = layout.get("under", {})
 	if not under.is_empty():
-		_under_row = layout.size.y - _rows
+		_under_row = layout.size.y - _rows * under.depth
 	if layout.get("inside", false):
 		_solid = layout.walls
 		_over = layout.walls.duplicate()
@@ -100,33 +100,45 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 			for p in b.stairs:
 				if f < b.floors - 1:
 					signs[f].append(Style.world_sign("▲ 옥상" if MapGen.on_deck(b, f + 1) else "▲ %d층" % (f + 2), Vector3(p.x + 1, (f + 0.5) * STORY + 0.8, p.y + 1)))
-				if f > MapGen.lowest(b):
-					signs[f].append(Style.world_sign("▼ %d층" % f if f > 0 else "▼ 지하", Vector3(p.x + 3, (f - 0.5) * STORY + 0.8, p.y + 1)))
+				if f > 0:
+					signs[f].append(Style.world_sign("▼ %d층" % f, Vector3(p.x + 3, (f - 0.5) * STORY + 0.8, p.y + 1)))
+			if f == 0:
+				signs[f].append_array(b.get("cellars", []).map(func(s): return _down_sign(s.at, 0)))
 			if b.has("lift"):
 				signs[f].append(Style.world_sign("엘리베이터", Vector3(b.lift.get_center().x, f * STORY + DOOR_HEIGHT + 0.4, b.lift.end.y + 0.2)))
 			for s in signs[f]:
 				layers[f].add_child(s)
-		layers.append(props(_gable(b), PrismMesh.new()) if b.get("roof", "") == "gable" else props(_roof(b)))
-		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "cellar": MapGen.lowest(b) < 0, "open": false, "top": 0, "left": 0.0})
+		match b.get("roof", ""):
+			"gable":
+				layers.append(props(_gable(b), PrismMesh.new()))
+			"pyramid":
+				layers.append(props(_pyramid(b), _spire()))
+			_:
+				layers.append(props(_roof(b)))
+		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false, "top": 0, "left": 0.0})
 		for y in range(b.rect.position.y, b.rect.end.y + 1):
 			for x in range(b.rect.position.x, b.rect.end.x + 1):
 				rest[y * layout.size.x + x] = 0
 	var ground := Rect2i(0, 0, layout.size.x, _rows)
 	var outdoor := []
-	var scenery: Dictionary = layout.get("scenery", {})  # 도면대로 세운 맵: 담 없이 땅과 길이 지도 밖으로 이어진다
+	var scenery: Dictionary = layout.get("scenery", {})  # 도면대로 세운 맵: 땅과 길이 지도 밖으로 이어진다
 	for c in scenery.get("trees", []):  # SiteView가 그린다
 		rest[c.y * layout.size.x + c.x] = 0
-	var hatches: Array = layout.get("buildings", []).filter(func(b): return MapGen.lowest(b) < 0)
+	for w in scenery.get("ways", []):
+		if w.kind == "fence":
+			for s in SiteMap.fence_sides(w.line):
+				Grid.put_side(rest, layout.size, s[0], s[1], Grid.OPEN)
+	var shafts: Array = under.get("stairs", [])
 	if scenery.is_empty():
-		_slab(outdoor, ground, func(c): return hatches.any(func(b): return _shaft(b, 0, c)), -0.12, 0.0, GROUND)
+		_slab(outdoor, ground, func(c): return shafts.any(func(s): return _hole(s.at, c)), -0.12, 0.0, GROUND)
 	else:
 		var land := ground.grow(SiteView.BEYOND)
-		var from := land.position.y  # 지하도 입구가 있는 줄만 칸으로 끊어 깐다
+		var from := land.position.y  # 지하로 가는 계단이 있는 줄만 칸으로 끊어 깐다
 		for y in ground.size.y:
-			if hatches.any(func(b): return y >= b.rect.position.y and y < b.rect.position.y + MapGen.WELL.y):
+			if shafts.any(func(s): return y >= s.at.y and y < s.at.y + MapGen.WELL.y):
 				if y > from:
 					outdoor.append(_box(Rect2(land.position.x, from, land.size.x, y - from), -0.12, 0.0, GROUND))
-				_slab(outdoor, Rect2i(land.position.x, y, land.size.x, 1), func(c): return hatches.any(func(b): return _shaft(b, 0, c)), -0.12, 0.0, GROUND)
+				_slab(outdoor, Rect2i(land.position.x, y, land.size.x, 1), func(c): return shafts.any(func(s): return _hole(s.at, c)), -0.12, 0.0, GROUND)
 				from = y + 1
 		outdoor.append(_box(Rect2(land.position.x, from, land.size.x, land.end.y - from), -0.12, 0.0, GROUND))
 		outdoor.append_array(SiteView.blocks(scenery))
@@ -147,14 +159,17 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 		var car := [_box(Rect2(l.rect), -0.12, 0.012, FLOOR.lightened(0.12))]
 		_walls(car, l.rect, 0.0, STORY)
 		_cars.append([l, props(car + l.doors.slice(0, 2).map(func(d): return _leaf(d, 0.0)))])
-	if not under.is_empty():
-		_under = _furnish(_dig(under), Rect2i(0, int(_under_row), layout.size.x, _rows), doors)
-		for p in under.stairs:
-			_under_signs.append(Style.world_sign("▲ 지상", Vector3(p.x + 1, -STORY / 2.0 + 0.8, p.y + 1)))
-			_under.add_child(_under_signs[-1])
+	for k in under.get("depth", 0):
+		var story: int = -1 - k
+		var node := _furnish(_dig(under, story), Rect2i(MapGen.origin(layout.size, _rows, story), ground.size), doors)
+		for s in under.stairs.filter(func(o): return o.deep > k):
+			node.add_child(Style.world_sign("▲ 지하 %d층" % k if k > 0 else "▲ 지상", Vector3(s.at.x + 1, (story + 0.5) * STORY + 0.8, s.at.y + 1)))
+			if s.deep > k + 1:
+				node.add_child(_down_sign(s.at, story))
+		_cellars.append({"node": node, "fade": 1.0})
 
 
-## at: 보는 눈(나, 드론)의 평면 위치, story: 그 층 (-1 = 지하: 땅 위의 것은 모두 걷힌다). 그보다 높은 건물은 그 층까지 걷히고 낮은 건물은 지붕이 보인다
+## at: 보는 눈(나, 드론)의 평면 위치, story: 그 층 (-1 = 지하 1층: 지하에서는 땅 위의 것이 모두 걷힌다). 그보다 높은 건물은 그 층까지 걷히고 낮은 건물은 지붕이 보인다
 ## near: 이 거리(m) 안의 건물은 천장이 걷혀 구조가 드러난다(나는 NEAR, 드론은 시야 거리). 안 보이는 곳은 시야 그림자가 덮는다. 그 밖의 건물은 지붕과 외벽이 선다
 ## tops: 멀어도 여는 자리 (평면 x, 평면 y, 보여 줄 맨 위층): 겨눈 위층, 보이는 적이 있는 위층. 앞의 것이 먼저다
 ## ride: 나를 태우고 움직이는 엘리베이터의 번호 (-1 없음). 그동안은 그 칸만 남기고 모두 걷어 빈 곳으로 만든다
@@ -184,10 +199,11 @@ func update(dt: float, at: Vector2, story: int, near: float, show: Dictionary, r
 		for f in h.signs.size():
 			for s in h.signs[f]:
 				s.visible = h.open and f == h.top and gap <= SIGN_NEAR and ride < 0
-	if _under:
-		_under.visible = story < 0 or ride < 0 and _houses.any(func(h): return h.cellar and h.open)
-		for s in _under_signs:
-			s.visible = story < 0
+	for k in _cellars.size():
+		var u: Dictionary = _cellars[k]
+		u.fade = move_toward(u.fade, 0.0 if story == -1 - k else 1.0, dt / FADE_SEC)
+		u.node.visible = u.fade < 1.0
+		u.node.set_instance_shader_parameter("fade", u.fade)
 	for l in _leaves:
 		var goal := 1.0 if l.door.open else 0.0
 		if l.swing != goal:
@@ -237,9 +253,9 @@ func height(pos: Vector2) -> float:
 	return MapGen.height(_layout, story, flat)
 
 
-## 지도의 줄이 몇 층인지 (0 = 1층, -1 = 지하)
+## 지도의 줄이 몇 층인지 (0 = 1층, -1 = 지하 1층)
 func _level(row: float) -> int:
-	return -1 if row >= _under_row else floori(row / _rows)
+	return floori((row - (_layout.size.y if row >= _under_row else 0)) / _rows)
 
 
 ## 블록 묶음 하나를 만들고, 그 자리(칸 범위 part)의 문짝과 창유리를 뒤에 덧붙인다
@@ -261,21 +277,43 @@ func _furnish(boxes: Array, part: Rect2i, doors: Array) -> MultiMeshInstance3D:
 	return node
 
 
-## 지하 시설. 판 칸에만 바닥을 깔고 그 둘레에 벽을 세운다. 나머지는 빈 곳(보이드)
-func _dig(under: Dictionary) -> Array:
-	var part := Rect2i(0, int(_under_row), _layout.size.x, _rows)
-	var empty := func(c: Vector2i) -> bool: return MapGen.is_void(_layout.walls, _layout.size, under, c, part.position.y)
+## 지하의 한 층. 판 칸에만 바닥을 깔고 그 둘레에 벽을 세운다. 나머지는 빈 곳(보이드)
+func _dig(under: Dictionary, story: int) -> Array:
+	var base := story * STORY
+	var part := Rect2i(MapGen.origin(_layout.size, _rows, story), Vector2i(_layout.size.x, _rows))
+	var empty := MapGen.voids(_layout.walls, _layout.size, _rows, under, story)
+	var stairs: Array = under.stairs.filter(func(s): return s.deep >= -story)
+	var lower: Array = stairs.filter(func(s): return s.deep > -story)  # 더 내려가는 계단
+	var rooms: Array = under.bunkers.filter(func(b): return b.low <= story)
 	var out := []
-	_slab(out, Rect2i(Vector2i.ZERO, part.size), empty, -STORY - 0.12, -STORY, FLOOR)
-	_walls(out, part, -STORY, CEILING)
-	for i in part.get_area():
-		var c := Vector2i(i % part.size.x, i / part.size.x)
-		if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER and not empty.call(c):
-			out.append(_box(Rect2(c, Vector2.ONE), -STORY, -STORY + COVER_HEIGHT, COVER))
-	for p in under.stairs:
-		_flight(out, Rect2(p, Vector2(2, 5)), -STORY, -STORY, -STORY / 2.0)
-		_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), -STORY, 0.0, -STORY / 2.0)
+	for r in ([Rect2i(Vector2i.ZERO, part.size)] if story == -1 else rooms.map(func(b): return b.rect)):  # 지하도는 1층에만 있다
+		_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
+		_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
+		for i in r.get_area():
+			var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
+			if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER:
+				out.append(_box(Rect2(c, Vector2.ONE), base, base + COVER_HEIGHT, COVER))
+	for b in rooms:
+		_goods(out, b.goods.filter(func(g): return g.tall), story)
+	for s in stairs:
+		_flight(out, Rect2(s.at, Vector2(2, 5)), base, base, base + STORY / 2.0)
+		if s in lower:
+			_pit(out, s.at, story)
+		else:  # 맨 아래층: 위층으로 돌아 오르는 반 층의 밑이 막혀 있다
+			_flight(out, Rect2(s.at + Vector2i(2, 0), Vector2(2, 5)), base, base + STORY, base + STORY / 2.0)
 	return out
+
+
+## story층에서 내려다보이는 지하 계단: 동쪽의 내려가는 줄, 층계참, 둘레의 벽
+func _pit(out: Array, p: Vector2i, story: int) -> void:
+	var base := story * STORY
+	_walls(out, Rect2i(p + MapGen.origin(_layout.size, _rows, story - 1), MapGen.WELL), base - STORY, base + CEILING)
+	_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), base - STORY, base, base - STORY / 2.0)
+	out.append(_box(Rect2(p, Vector2(2, MapGen.LANDING)), base - STORY, base - STORY / 2.0, FLOOR))
+
+
+func _down_sign(p: Vector2i, story: int) -> Label3D:
+	return Style.world_sign("▼ 지하 %d층" % (1 - story), Vector3(p.x + 3, (story - 0.5) * STORY + 0.8, p.y + 1))
 
 
 ## 거점: 땅도 하늘도 없이 방에만 바닥을 깔고 벽을 세운다. 나머지는 빈 곳(보이드). 계단은 둘레의 벽이 함께 오르내린다
@@ -325,8 +363,10 @@ func _story(b: Dictionary, f: int) -> Array:
 	var base := f * STORY
 	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY)
 	_slab(out, b.rect, func(c): return _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
-	for g in b.get("goods", []).filter(func(o): return o.story == f):
-		out.append(_box(Rect2(g.rect).grow(-GOODS_GAP), base, base + (RACK_HEIGHT if g.tall else COVER_HEIGHT), RACK if g.tall else COVER))
+	_goods(out, b.get("goods", []), f)
+	if f == 0:
+		for s in b.get("cellars", []):
+			_pit(out, s.at, 0)
 	for p in b.stairs:
 		var mid: float = p.x + 2.0
 		var foot := base if f == 0 else INF  # 1층의 계단은 속이 찼고, 그 위의 계단은 얇은 판이라 밑이 보인다
@@ -336,11 +376,18 @@ func _story(b: Dictionary, f: int) -> Array:
 		elif f > 0:  # 맨 위층의 뚫린 곳 앞
 			_rail(out, Vector3(p.x, base, p.y + 5), Vector3(mid, base, p.y + 5))
 		# 돌아서 오르는 반 층은 위층의 것이다: 이 층에서 내려가는 계단 위를 덮지 않게. 맨 아래층에는 내려가는 계단이 없으니 그 층에 둔다
-		if f == MapGen.lowest(b) or f > 1:
+		if f != 1:
 			var high := STORY if f == 0 else base
 			_flight(out, Rect2(p + Vector2i(2, 0), Vector2(2, 5)), foot, high, high - STORY / 2.0)
 			_rail(out, Vector3(mid + BAR, high, p.y + 5), Vector3(mid + BAR, high - STORY / 2.0, p.y + MapGen.LANDING))
 	return out
+
+
+## story층의 선반과 낮은 물건
+func _goods(out: Array, goods: Array, story: int) -> void:
+	var base := story * STORY
+	for g in goods.filter(func(o): return o.story == story):
+		out.append(_box(Rect2(g.rect).grow(-GOODS_GAP), base, base + (RACK_HEIGHT if g.tall else COVER_HEIGHT), RACK if g.tall else COVER))
 
 
 ## ∧자 지붕: 긴 쪽을 따라 놓은 세모 기둥(PrismMesh)들. 처마가 조금 나오고, 양 끝에 벽 색의 세모(박공)가 보인다. 골이 진 슬레이트 판처럼 기둥마다 높이와 색이 조금 다르고, 용마루에 덮개가 있다
@@ -349,7 +396,7 @@ func _gable(b: Dictionary) -> Array:
 	var long := r.size.y >= r.size.x  # 용마루가 남북으로
 	var across := (r.size.x if long else r.size.y) + EAVE * 2.0
 	var along := (r.size.y if long else r.size.x) + EAVE * 2.0
-	var high := MapGen.ridge(b.rect) + 0.15
+	var high := MapGen.ridge(b.rect, "gable") + 0.15
 	var low: float = b.floors * STORY
 	var turn := Basis.IDENTITY if long else Basis(Vector3.UP, PI / 2.0)
 	var at := Vector3(r.get_center().x, low + high / 2.0, r.get_center().y)
@@ -363,7 +410,30 @@ func _gable(b: Dictionary) -> Array:
 	return out
 
 
-## 평지붕: 판, 둘레의 턱, 환기구. 옥상이면 계단탑과 옥탑방의 지붕만
+## 피라미드 지붕: 처마가 벽보다 BROW만큼 나온다. 꼭대기에 덮개
+func _pyramid(b: Dictionary) -> Array:
+	var c := Rect2(b.rect).get_center()
+	var wide := Vector2(b.rect.size) + Vector2.ONE * BROW * 2.0
+	var high := MapGen.ridge(b.rect, "pyramid") + 0.15
+	var low: float = b.floors * STORY
+	return [[Transform3D(Basis.from_scale(Vector3(wide.x, high, wide.y)), Vector3(c.x, low, c.y)), ROOF],
+			[Transform3D(Basis.from_scale(Vector3(wide.x, high, wide.y) * 0.16), Vector3(c.x, low + high * 0.88, c.y)), ROOF.lightened(0.12)]]
+
+
+## 밑면이 1×1이고 높이가 1인 네모 뿔 (밑면은 보일 일이 없어 뺐다)
+static func _spire() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)  # 면마다 각지게
+	for k in 4:
+		var turn := Basis(Vector3.UP, k * PI / 2.0)
+		for v in [Vector3(-0.5, 0, 0.5), Vector3(0, 1, 0), Vector3(0.5, 0, 0.5)]:
+			st.add_vertex(turn * v)
+	st.generate_normals()
+	return st.commit()
+
+
+## 평지붕: 판과 둘레의 턱. 옥상이면 계단탑과 옥탑방의 지붕만
 func _roof(b: Dictionary) -> Array:
 	var r := Rect2(b.rect).grow(Grid.HALF)
 	var low: float = b.floors * STORY + 0.15
@@ -372,12 +442,7 @@ func _roof(b: Dictionary) -> Array:
 		for p in b.plan.filter(func(q): return float(b.floors) in q.floors):
 			huts.append_array(p.get("rooms", []).map(func(q): return Rect2(b.rect.position.x + q.area[0], b.rect.position.y + q.area[1], q.area[2], q.area[3])))
 		return huts.map(func(q): return _box(q.grow(EAVE), low - 0.15, low, ROOF))
-	var out := [_box(r, low - 0.15, low, ROOF)] + _rim(r.grow(-Grid.HALF * 2.0), Grid.HALF * 2.0, low, low + PARAPET, WALL)
-	var many := Vector2i(b.rect.size) / VENT
-	for i in many.x * many.y:
-		var c := r.position + r.size * Vector2(i % many.x + 0.5, i / many.x + 0.5) / Vector2(many)
-		out.append(_box(Rect2(c, Vector2.ZERO).grow(0.7), low, low + 0.7, WALL.darkened(0.1)))
-	return out
+	return [_box(r, low - 0.15, low, ROOF)] + _rim(r.grow(-Grid.HALF * 2.0), Grid.HALF * 2.0, low, low + PARAPET, WALL)
 
 
 ## 평면 r의 바깥에 두른 두께 thick의 턱이나 담
@@ -412,9 +477,14 @@ func _glass(part: Rect2i) -> Dictionary:
 	return out
 
 
-## 층 바닥이 뚫려 있는 계단이나 엘리베이터 칸인지. 지하 입구의 서쪽 줄은 오를 계단이 없어 바닥을 깐다 (층계참 위만 뚫림)
+## 층 바닥이 뚫려 있는 계단이나 엘리베이터 칸인지
 func _shaft(b: Dictionary, f: int, c: Vector2i) -> bool:
-	return b.get("lift", Rect2i()).has_point(c) or f > MapGen.lowest(b) and b.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c) and not (b.floors == 1 and c.x < p.x + 2 and c.y >= p.y + MapGen.LANDING))
+	return b.get("lift", Rect2i()).has_point(c) or f > 0 and b.stairs.any(func(p): return Rect2i(p, MapGen.WELL).has_point(c)) or f == 0 and b.get("cellars", []).any(func(s): return _hole(s.at, c))
+
+
+## 땅에 뚫린 지하 계단 p의 칸인지. 서쪽 줄은 오를 계단이 없어 바닥을 깐다 (층계참 위만 뚫림)
+func _hole(p: Vector2i, c: Vector2i) -> bool:
+	return Rect2i(p, MapGen.WELL).has_point(c) and (c.x >= p.x + 2 or c.y < p.y + MapGen.LANDING)
 
 
 ## 계단 한 줄: 남쪽 끝 높이 south에서 층계참 높이 landing까지. low: 블록의 밑면 (INF면 얇은 판)

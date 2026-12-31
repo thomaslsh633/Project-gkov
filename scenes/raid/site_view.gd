@@ -1,14 +1,16 @@
 ## 도면대로 세운 맵(layout.scenery)의 야외 모습. 바닥 그림(도로·철길·마당·잔디밭)은 색 있는 판 하나라 한 번에 그리고,
-## 서 있는 것(레일·나무·탱크·굴뚝·급수탑)은 RaidBlocks.props가 그릴 블록 [Transform3D, 색]으로 돌려준다. 나중에 3D 모델로 바꿀 때는 여기만 고치면 된다.
+## 서 있는 것(레일·담·나무·탱크·굴뚝·급수탑)은 RaidBlocks.props가 그릴 블록 [Transform3D, 색]으로 돌려준다. 나중에 3D 모델로 바꿀 때는 여기만 고치면 된다.
 extends RefCounted
 
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
+const Heights = preload("res://core/heights.gd")
 
-const BEYOND := 40.0       # 지도 밖으로 더 그리는 땅 (m): 담이 없고 길이 이어져 보인다. sites.json의 길도 이만큼 밖에서 시작한다
+const BEYOND := 40.0       # 지도 밖으로 더 그리는 땅 (m): 길이 이어져 보인다. sites.json의 길도 이만큼 밖에서 시작한다
 const ASPHALT := Color(0.25, 0.25, 0.25)
 const CURB := Color(0.44, 0.44, 0.44)
 const LINE := Color(0.7, 0.7, 0.7)
 const CONCRETE := Color(0.4, 0.4, 0.4)
+const FENCE := Color(0.56, 0.56, 0.55)
 const PATH := Color(0.38, 0.38, 0.38)
 const GRAVEL := Color(0.27, 0.26, 0.25)
 const SLEEPER := Color(0.15, 0.14, 0.13)
@@ -20,6 +22,8 @@ const LAYER := 0.004       # 겹치는 바닥끼리의 높이 차(m). 가장 위
 const CURB_WIDTH := 0.3
 const SLAB := 8.0          # 콘크리트 마당의 줄눈 간격
 const GAUGE := 0.75        # 철길 가운데에서 레일까지
+const PANEL := 4.0         # 콘크리트 담의 판 하나 (m)
+const POST := 0.3          # 판 사이의 기둥
 const TANK_HEIGHT := 3.6
 const CHIMNEY_HEIGHT := 14.0
 const TOWER_HEIGHT := 10.0   # 급수탑의 기둥 (그 위에 넓은 물통)
@@ -61,6 +65,18 @@ static func ground(scenery: Dictionary) -> ArrayMesh:
 
 static func blocks(scenery: Dictionary) -> Array:
 	var out := []
+	for w in scenery.ways.filter(func(o): return o.kind == "fence"):
+		for i in w.line.size() - 1:
+			var a: Vector2 = w.line[i]
+			var b: Vector2 = w.line[i + 1]
+			var many := maxi(1, roundi(a.distance_to(b) / PANEL))
+			var turn := Basis(Vector3.UP, -a.angle_to_point(b))
+			for k in many + 1:
+				var p := a.lerp(b, float(k) / many)
+				out.append([Transform3D(turn.scaled_local(Vector3(POST, Heights.TOP + 0.1, POST)), Vector3(p.x, Heights.TOP / 2.0 + 0.05, p.y)), CURB])
+				if k < many:
+					p = a.lerp(b, (k + 0.5) / many)
+					out.append([Transform3D(turn.scaled_local(Vector3(a.distance_to(b) / many - POST, Heights.TOP, POST / 2.0)), Vector3(p.x, Heights.TOP / 2.0, p.y)), FENCE])
 	for w in scenery.ways:
 		if w.kind == "rail":
 			for i in w.line.size() - 1:
