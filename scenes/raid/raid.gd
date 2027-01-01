@@ -21,6 +21,7 @@ const Lift = preload("res://core/lift.gd")
 const Bag = preload("res://core/bag.gd")
 const Gunplay = preload("res://core/gunplay.gd")
 const RaidPlayer = preload("res://core/raid_player.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
@@ -75,6 +76,10 @@ var _ride := -1          # 나를 태우고 움직이는 엘리베이터의 번�
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _mask_at := Vector2.ZERO  # mask의 왼쪽 위가 놓인 지도 자리
 var _env: Environment
+var _sun: DirectionalLight3D
+var _level := 1.0        # 불빛이 없는 자리의 밝기: 땅 위는 시간과 날씨, 지하는 늘 어둡다
+var _glow := Texture2DArray.new()  # 등불의 밝기: 격자의 층마다 한 장 (sim.glow)
+var _soft: ShaderMaterial  # 시야 mask를 거르는 재질
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
@@ -267,6 +272,12 @@ func _physics_process(dt: float) -> void:
 			"pierce":
 				if e.line != Vector2i.ZERO:
 					_blocks.bore(e.at, e.alt, e.line)
+			"light":
+				_glow.update_layer(_glow_image(e.layer), e.layer)
+			"lamp":
+				_blocks.light(e.index, false)
+			"power":
+				_show_lamps()
 			"chipped", "broken":
 				_blocks.wear(e.index, Props.left(sim, sim.props[e.index]))
 			"shot":
@@ -314,6 +325,7 @@ func _process(dt: float) -> void:
 	var eye := Senses.eye(sim)
 	var here: Vector2 = sim.flat(eye.pos)
 	_story = Drone.band(sim) if _flying else sim.floor_of(sim.player.pos)
+	_daylight(Lighting.dark(sim, _story < 0, "light"))
 	_focus = Vector3(here.x, sim.drone.alt, here.y) if _flying else _player.position
 	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 드론, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
 	var story := _story
@@ -337,6 +349,11 @@ func _process(dt: float) -> void:
 		var full: bool = c.items == null or not c.items.is_empty()
 		if _crates[i] != null:
 			_crates[i].visible = full and _on_view(c.pos)
+			if _crates[i].visible:
+				var gray: float = (0.7 if c.get("pile", false) else 0.8) * _bright(c.pos)
+				var paint: StandardMaterial3D = _crates[i].material_override
+				if absf(paint.albedo_color.r - gray) > 0.02:
+					paint.albedo_color = Color(gray, gray, gray)
 			if c.get("pile", false):  # 엘리베이터 안에 버린 것은 함께 움직인다
 				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(c.pos):
@@ -346,6 +363,9 @@ func _process(dt: float) -> void:
 		_npcs[i].visible = _on_view(sim.npcs[i].pos)
 		if sim.npcs[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["npc%d" % i] = _hole(sim.npcs[i].pos, HOLE_BODY)
+	for i in sim.breakers.size():
+		if sim.breakers[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
+			show["breaker%d" % i] = _hole(sim.breakers[i].pos, HOLE_CRATE)
 	for i in sim.stations.size():
 		if sim.stations[i].pos.distance_to(sim.player.pos) < SHOW_NEAR:
 			show["station%d" % i] = _hole(sim.stations[i].pos, HOLE_CRATE)
@@ -396,6 +416,8 @@ func _process(dt: float) -> void:
 		hud.show_ring(_cam.unproject_position(_at(Lift.door_pos(sim, sim.lifts[_state.lift], story), 1.0)), -1.0)
 	elif _state.get("npc", -1) >= 0:
 		hud.show_ring(_cam.unproject_position(_at(sim.npcs[_state.npc].pos, 1.0)), -1.0)
+	elif _state.get("breaker", -1) >= 0:
+		hud.show_ring(_cam.unproject_position(_at(sim.breakers[_state.breaker].pos, 1.2)), -1.0)
 	elif _state.get("station", -1) >= 0:
 		hud.show_ring(_cam.unproject_position(_at(sim.stations[_state.station].pos, 1.0)), -1.0)
 	elif i >= 0 and i < sim.crates.size():
@@ -486,15 +508,46 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	if maxf(absf(off.x), absf(off.y)) > MASK_SLACK:
 		_mask_at = (_mask_at + off).round().clamp(Vector2.ZERO, room)
 		_blocks.mat.set_shader_parameter("corner", _mask_at)
+		_soft.set_shader_parameter("corner", _mask_at)
 		_ground_fog.material_override.set_shader_parameter("corner", _mask_at)
 	_fog_fan.position = (at - eye.pos - _mask_at) * MASK_PX
 	_fog_fan.scale = Vector2.ONE * MASK_PX
 	var seen := Senses.vision_polygon(sim)
 	_fog_fan.push(dt, eye.pos, seen, Senses.below_sill(sim, eye, seen), Senses.shadows(sim, eye))
+	_soft.set_shader_parameter("eye", at)
+	_soft.set_shader_parameter("layer", float(story if story >= 0 else story + sim.layout.size.y / sim.rows))
+	_soft.set_shader_parameter("dark", eye.dark if eye.dark < eye.far else 1e6)
+	_soft.set_shader_parameter("full", eye.full)
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
 	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
+
+
+## 불빛이 없는 자리의 밝기를 바꾼다: 지하로 내려가면 어두워진다
+func _daylight(level: float) -> void:
+	if level == _level:
+		return
+	_level = level
+	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * level
+	_sun.light_energy = level
+	_blocks.mat.set_shader_parameter("level", level)
+
+
+## 그 자리가 둘레의 햇빛보다 몇 배 밝은지 (등불 아래)
+func _bright(pos: Vector2) -> float:
+	return 1.0 if _level >= 1.0 else maxf(1.0, Lighting.at(sim, pos) / _level)
+
+
+func _show_lamps() -> void:
+	for i in sim.lamps.size():
+		_blocks.light(i, Lighting.on(sim, sim.lamps[i]))
+	for i in sim.breakers.size():
+		_blocks.light("b%d" % i, sim.breakers[i].on)
+
+
+func _glow_image(layer: int) -> Image:
+	return Image.create_from_data(sim.layout.size.x, sim.rows, false, Image.FORMAT_R8, sim.glow[layer])
 
 
 func _mask_size() -> Vector2:
@@ -626,6 +679,7 @@ func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
 	_phase[node] = _phase.get(node, 0.0) + Vector2(node.position.x - was.x, node.position.z - was.z).length() * STEP_TURN
 	node.pose(_phase[node], 0.7 * (minf(1.0, actor.vel.length() / 1.5) if actor.has("vel") else float(actor.moving)), 1.0 if aim else 0.0)
+	node.shine(_bright(actor.pos))
 	node.rotation.x = 0.6 if actor.get("roll_left", 0.0) > 0.0 else 0.0  # 구르기: 앞으로 숙인 자세
 
 
@@ -635,19 +689,17 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var L: Dictionary = sim.layout
 	var ground := Vector2(L.size.x, sim.rows)  # 한 층의 크기
 	var window := _mask_size()
-	var light: float = sim.cond.get("light", 1.0)
 	var env := WorldEnvironment.new()
 	_env = Environment.new()
 	env.environment = _env
 	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = SKY
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * light
+	_env.ambient_light_color = Color(0.5, 0.5, 0.5)
 	add_child(env)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-60, 30, 0)
-	sun.light_energy = light
-	add_child(sun)
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-60, 30, 0)
+	add_child(_sun)
 	_cam = Camera3D.new()
 	_cam.fov = CAMERA_FOV
 	_cam.rotation = Vector3(-atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z), CAMERA_YAW, 0)
@@ -657,6 +709,13 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_blocks = RaidBlocks.new()
 	add_child(_blocks)
 	_blocks.setup(L, sim.doors, sim.lifts)
+	_glow.create_from_images([Image.create_empty(1, 1, false, Image.FORMAT_R8)] if sim.glow.is_empty() else range(sim.glow.size()).map(_glow_image))
+	_blocks.mat.set_shader_parameter("glow", _glow)
+	_blocks.mat.set_shader_parameter("ground", ground)
+	_blocks.mat.set_shader_parameter("layers", maxi(sim.glow.size(), 1))
+	_blocks.mat.set_shader_parameter("deep", 0 if sim.glow.is_empty() else L.under.get("depth", 0))
+	_blocks.mat.set_shader_parameter("lamp", RaidFx.LAMP)
+	_show_lamps()
 	_grass()
 
 	var zone := CylinderMesh.new()
@@ -675,6 +734,10 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	soft.material.shader = preload("res://scenes/raid/vision_blur.gdshader")
 	soft.material.set_shader_parameter("sharp", sharp)
 	soft.material.set_shader_parameter("gap", Vector2.ONE * MASK_BLUR / window)
+	soft.material.set_shader_parameter("glow", _glow)
+	soft.material.set_shader_parameter("ground", ground)
+	soft.material.set_shader_parameter("size", window)
+	_soft = soft.material
 	var mask := _mask_view(soft.size, soft)
 	_blocks.mat.set_shader_parameter("mask", mask)
 	_blocks.mat.set_shader_parameter("size", window)

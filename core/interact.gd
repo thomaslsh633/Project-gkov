@@ -11,14 +11,15 @@ const Supplies = preload("res://core/supplies.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
+const Lighting = preload("res://core/lighting.gd")
 
 
-## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc, station(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
+## 상호작용 버튼이 쓸 것 하나 {crate, door, lift, npc, station, breaker(번호, -1 없음), ally(쓰러진 동료인지)}: 쓰러진 동료가 먼저, 아니면 상자, 문, 엘리베이터, 사람 가운데 가장 가까운 것. 움직이는 동안에는 수색을 못 하니 상자는 맨 나중
 static func target(sim) -> Dictionary:
 	var help: bool = not Drone.piloting(sim) and Ally.helpable(sim)
 	if help or Drone.piloting(sim):
-		return {"crate": -1, "door": -1, "lift": -1, "npc": -1, "station": -1, "ally": help}
-	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim), "station": _near_station(sim)}
+		return {"crate": -1, "door": -1, "lift": -1, "npc": -1, "station": -1, "breaker": -1, "ally": help}
+	var found := {"crate": nearest_crate(sim), "door": _near_door(sim), "lift": Lift.near(sim), "npc": _near_npc(sim), "station": _near_station(sim), "breaker": _near_breaker(sim)}
 	var best := ""
 	var best_d := INF
 	for k in found:
@@ -90,6 +91,10 @@ static func _near_npc(sim) -> int:
 	return -1
 
 
+static func _near_breaker(sim) -> int:
+	return sim.breakers.find_custom(func(b): return b.pos.distance_to(sim.player.pos) <= float(sim.rules.interact_range) and Grid.line_of_sight(sim.layout.walls, sim.layout.size, sim.player.pos, b.pos))
+
+
 ## 거점의 시설: 차지한 자리의 가장자리에서 잰다 (계단은 넓다)
 static func _near_station(sim) -> int:
 	var best := -1
@@ -137,6 +142,7 @@ static func set_door(sim, d: Dictionary, open: bool) -> void:
 	var kind := Grid.OPEN if open else Grid.DOOR
 	Grid.put_side(sim.layout.walls, sim.layout.size, d.cell, d.dir, kind)
 	_put_sky(sim, d.cell, d.dir, kind)
+	Lighting.reshape(sim, d.cell, d.dir)
 
 
 ## 드론의 지도(core/drone.gd)에서 같은 경계를 바꾼다

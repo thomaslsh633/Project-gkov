@@ -414,6 +414,9 @@ def cellar(n):  # 지하 n층을 놓인 자리 그대로. 회색은 바로 위�
             for k, l in enumerate(["▼" if down else "▲", "지하 %d층" % (n + 1) if down else "지하 %d층" % (n - 1) if n > 1 else "땅 위"]):
                 text(d, spot(x + 2, y + 1.7 + 1.5 * k), l, 25, bold=1)
             d.line((*spot(x, y + 5), *spot(x + 4, y + 5)), fill="#ffffff", width=9)
+    (x, y) = level["breaker"]
+    box((x + .1, y, .8, .8), fill="#ffd23f", outline=INK, width=5)
+    text(d, spot(x + .5, y + 1.4), "차단기", 25, bold=1, halo="#ffffff")
     for r in level["bunkers"]:  # 시설의 이름표는 위쪽 벽에
         text(d, spot(r["area"][0] + r["area"][2] / 2, r["area"][1] - .9), r["name"], 36, bold=2, halo="#ececec")
     out.paste(pic, (20, 80))

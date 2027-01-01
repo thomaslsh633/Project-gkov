@@ -10,9 +10,10 @@
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
-##   throw|explosion|beep|locked|unlocked|glass|lift|pierce|chipped|broken, ...}
+##   throw|explosion|beep|locked|unlocked|glass|lift|pierce|chipped|broken|light|lamp|power, ...}
 ##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"|재질(data/props.json의 id)} / swing{from, dir, arc, reach}
 ##   pierce{at, dir, alt, surface: 재질, line: 석고 벽의 경계(LEFT나 UP, 물건이면 ZERO)}: 총알이 뚫고 지나감 / chipped{index}·broken{index, surface, rect}: props의 물건이 상함·부서짐
+##   light{layer}: 격자의 그 층의 밝기(glow)가 바뀜 / lamp{index, at}: 등이 깨짐 / power{index, on, here(내가 있는 층인지)}: 차단기가 올라가거나 내려감
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage, head(머리에 맞음), by(-1 나, Gunplay.ALLY 동료)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   station{index}: 거점의 시설을 씀 (stations의 번호) / talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
@@ -23,11 +24,12 @@
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) props(엄폐물의 재질) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론) ally(함께 온 동료)
+##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) props(엄폐물의 재질) lighting(등과 밝기) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론) ally(함께 온 동료)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Combat = preload("res://core/combat.gd")
 const Loadout = preload("res://core/loadout.gd")
 const MapGen = preload("res://core/map_gen.gd")
@@ -77,6 +79,11 @@ var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
 var props: Array = []    # 재질이 있는 낮은 엄폐물 {kind(data/props.json), rect, cells(차지한 칸. 부서지면 빈 배열), hp, whole(처음 칸 수)} (Props)
 var prop_on := {}        # 칸 -> props의 번호
+var lamps: Array = []    # 등 (Lighting.plan의 항목 + pos)
+var lamp_on := {}        # 등이 있는 칸 -> lamps의 번호
+var glow: Array = []     # 격자의 층마다 칸마다 등불의 밝기 0~255 (PackedByteArray). 등이 없는 지도면 비어 있다
+var roofed := PackedByteArray()  # 평면의 칸마다 건물이 서 있는지 (등이 있는 지도만)
+var breakers: Array = [] # 지하 층의 차단기 {pos, cell, on, t(꺼진 앞에 적이 있은 시간)}
 var stations: Array = [] # 거점의 시설 {name, page, rect, pos} (core/base_map.gd). 레이드에는 없다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
@@ -118,6 +125,9 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	if not layout.get("under", {}).is_empty():
 		under_row = layout.size.y - rows * layout.under.depth
 	Props.setup(self)
+	if p_layout.is_empty():
+		layout.lamps = Lighting.plan(layout, rules.light, seed)
+	Lighting.setup(self)
 	_build_paths()
 	corners = Senses.corners(layout.walls, layout.size, rows)
 	for b in layout.get("buildings", []):
@@ -147,7 +157,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 			"wait_t": rng.randf_range(0.0, 2.0), "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0,
 			"mag": int(db.items[def.weapon].weapon.mag_size), "bleeding": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0,
 			"aerial": false, "mate": false, "sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "window": false, "perch": e.get("perch", 0),  # window: 창가를 맡아 층이 다른 나를 쏜다 (Squad), perch: 딛고 선 받침의 층 (0 = 바닥)
+			"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 0.0, "been": [], "fled": false, "flare_t": 0.0, "duck_t": 0.0, "shown": true, "frags": int(def.has("grenade")), "window": false, "perch": e.get("perch", 0),  # window: 창가를 맡아 층이 다른 나를 쏜다 (Squad), perch: 딛고 선 받침의 층 (0 = 바닥)
 			"armor_dur": float(db.items[def.armor].armor.durability) if def.has("armor") else 0.0,
 			"helmet_dur": float(db.items[def.helmet].armor.durability) if def.has("helmet") else 0.0,
 		})
@@ -230,15 +240,18 @@ func tick(dt: float, input: Dictionary) -> void:
 				Gunplay.shoot_drone(self, i, ew, spread * float(db.items[drone.stack.id].drone.spread_mult), float(diff.enemy_bullet_speed))
 			else:
 				Gunplay.shoot(self, e.pos, e.facing.rotated(e.off), ew, spread * e.loose, i, float(diff.enemy_bullet_speed), Heights.slope(self, e.pos, e.last_known))
+			e.flare_t = float(rules.light.flare_sec)  # 총구 불빛에 쏜 적이 드러난다: 어둠 속의 안 보이는 적에게 맞고만 있지 않게
 			Senses.noise(self, e, "shot")
 			EnemyAI.hear_shot(self, e.pos, INF, e.pos, false)  # 다른 적은 쏜 적이 있는 곳으로 온다. 내 자리는 모른다
 	Ally.update(self, dt)
 	Gunplay.update(self, dt)
 	Throwables.update(self, dt)
 	Gunplay.update_flak(self, dt)
+	Lighting.update(self, dt)
 	Drone.update(self, dt, input)  # 이번 tick에 내가 맞았는지 본 다음
 	for e in enemies:
-		e.seen = e.hp > 0.0 and (layout.get("inside", false) or Senses.can_see(self, e.pos))  # 거점에는 시야각이 없다
+		e.flare_t -= dt
+		e.seen = e.hp > 0.0 and (layout.get("inside", false) or Senses.can_see(self, e.pos, e.flare_t > 0.0))  # 거점에는 시야각이 없다
 	_update_extract(dt)
 	if player.hp <= 0.0:
 		_end("died")
@@ -274,13 +287,14 @@ func hud() -> Dictionary:
 		"reserve": Supplies.reserve(self, w.weapon) if w and not melee else 0,
 		"slot": player.slot, "weapons": player.mag.keys(),  # 들고 있는 무기의 칸, 장착한 무기의 칸들
 		"can_roll": player.stamina >= float(rules.player.roll_stamina),
-		"can_interact": target.ally or target.crate >= 0 or target.door >= 0 or target.npc >= 0 or target.station >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
+		"can_interact": target.ally or target.crate >= 0 or target.door >= 0 or target.npc >= 0 or target.station >= 0 or target.breaker >= 0 or (target.lift >= 0 and Lift.label(self, lifts[target.lift]) != Lift.BUSY),
 		"interact_index": target.crate,
 		"door": target.door,
 		"lift": target.lift,
 		"npc": target.npc,
 		"station": target.station,
-		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else stations[target.station].name if target.station >= 0 else "대화" if target.npc >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
+		"breaker": target.breaker,
+		"interact_label": "일으키기" if target.ally else Lift.label(self, lifts[target.lift]) if target.lift >= 0 else stations[target.station].name if target.station >= 0 else "대화" if target.npc >= 0 else ("전원 내리기" if breakers[target.breaker].on else "전원 올리기") if target.breaker >= 0 else "" if target.door < 0 else ("닫기" if doors[target.door].open else "열기"),
 		"search_ratio": player.search_t / crates[player.search].search_sec if player.search >= 0 else -1.0,
 		"armed": player.trigger,
 		"aim_story": player.aim_story, "story_pick": player.story_pick, "top_story": Gunplay.aim_top(self) if floor_of(player.pos) >= 0 else 0,

@@ -6,6 +6,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Combat = preload("res://core/combat.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
 const Inventory = preload("res://core/inventory.gd")
@@ -344,7 +345,7 @@ static func _spots(sim, a: Dictionary, e: Dictionary) -> bool:
 
 ## 동료가 스스로 보고 있는지. 등 뒤까지 둘레를 다 본다
 static func _views(sim, a: Dictionary, e: Dictionary) -> bool:
-	var eye := float(sim.db.allies[a.id].vision_range) * float(sim.cond.get("vision", 1.0)) * float(sim.db.items[AllyBag.worn(sim, "helmet").id].armor.get("vision_mult", 1.0))
+	var eye := float(sim.db.allies[a.id].vision_range) * (1.0 if e.flare_t > 0.0 else Lighting.seen(sim, e.pos, "vision")) * float(sim.db.items[AllyBag.worn(sim, "helmet").id].armor.get("vision_mult", 1.0))
 	return sim.toward(a.pos, e.pos).length() <= eye and Heights.sight(sim, a.pos, e.pos)
 
 

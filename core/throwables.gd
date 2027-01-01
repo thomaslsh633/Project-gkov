@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Cover = preload("res://core/cover.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Gunplay = preload("res://core/gunplay.gd")
@@ -209,6 +210,7 @@ static func explode(sim, at: Vector2, d: Dictionary, foe := false) -> void:
 			if Grid.side(sim.layout.walls, sim.layout.size, c, side) == Grid.WINDOW and (Vector2(c) + Vector2(0.5, 0.5) + Vector2(side) * 0.5).distance_to(at) <= float(d.radius):
 				Interact.shatter(sim, c, side, false)
 	Props.blast(sim, at, d)
+	Lighting.blast(sim, at, float(d.radius))
 	EnemyAI.hear_shot(sim, at, INF, at)
 
 

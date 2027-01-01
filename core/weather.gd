@@ -36,7 +36,9 @@ static func condition(db: Dictionary, sky: Dictionary) -> Dictionary:
 	var out := {"name": "%s · %s" % [a.name, b.name], "enemy_hearing": a.enemy_hearing * b.enemy_hearing}
 	for k in ["vision", "enemy_vision", "light"]:
 		out[k] = minf(a[k], b[k])
-	for k in ["dark", "rain"]:
+	out.clear_vision = b.vision  # 등불 아래에서도 날씨는 가린다 (core/lighting.gd)
+	out.clear_enemy_vision = b.enemy_vision
+	for k in ["dark", "rain", "lamps"]:
 		out[k] = a.get(k, false) or b.get(k, false)
 	return out
 

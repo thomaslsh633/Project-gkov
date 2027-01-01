@@ -315,6 +315,9 @@ func show_state(s: Dictionary, events: Array) -> void:
 				_notify("문간이 비어야 문이 닫힙니다")
 			"locked":
 				_notify("잠겨 있습니다 · %s 필요" % e.name)
+			"power":
+				if e.here:
+					_notify("전원 켜짐" if e.on else "전원 꺼짐")
 			"unlocked":
 				_notify("%s로 문을 열었습니다" % e.name)
 			"ally":

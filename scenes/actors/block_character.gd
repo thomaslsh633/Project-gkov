@@ -11,6 +11,7 @@ var parts := {}    # 파츠 id -> 회전 피벗 Node3D
 var sockets := {}  # 소켓 id -> Node3D (무기·가방·헬멧을 붙이는 곳)
 var _mats: Array[StandardMaterial3D] = []
 var _flash_t := 0.0
+var _bright := 1.0
 
 
 ## 리그의 pivot은 모두 캐릭터 발밑 기준 텍셀 좌표다. 부모 파츠 기준으로 바꿔서 배치한다.
@@ -72,6 +73,14 @@ func _process(dt: float) -> void:
 	elif _flash_t != 0.0:
 		_flash_t = 0.0
 		_glow(0.0)
+
+
+## 둘레의 조명보다 몇 배 밝은 자리에 서 있는지 (등불 아래)
+func shine(k: float) -> void:
+	if absf(k - _bright) > 0.03:
+		_bright = k
+		for m in _mats:
+			m.albedo_color = Color(k, k, k)
 
 
 func _glow(white: float) -> void:

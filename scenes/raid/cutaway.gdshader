@@ -2,7 +2,8 @@
 //  fade  = 층 전체가 사라지는 정도 (지붕 투명화, 위층 숨기기). 노드마다 다르다
 //  색의 알파 = 비치는 정도 (창유리)
 //  mask = 시야. 보이지 않는 곳의 벽을 바닥의 안개 판(vision_fog.gdshader)과 같은 정도로 어둡게 한다
-//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 2 나무, 3 모래주머니 / y 상한 정도 / z 모래주머니의 몇째 층
+//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 2 나무, 3 모래주머니, 4 등 / y 상한 정도 (등은 켜짐 1) / z 모래주머니의 몇째 층
+//  glow = 등불의 밝기 (core/lighting.gd). 햇빛이 약한 밤과 지하에서 등 둘레를 밝힌다
 //  holes = 가려지면 안 되는 것들. 카메라와 그 사이에 끼인 부분만 둥글게 깎는다 (벽 컷어웨이)
 shader_type spatial;
 
@@ -14,8 +15,15 @@ uniform sampler2D mask : filter_linear, repeat_disable;  // 흰색 = 보임
 uniform vec2 size = vec2(1.0);  // mask가 덮는 크기(m)
 uniform vec2 corner = vec2(0.0);  // mask의 왼쪽 위가 놓인 자리
 uniform float darkness = 0.0;
+uniform sampler2DArray glow : filter_linear, repeat_disable;  // 등불의 밝기: 층마다 한 장 (격자의 층 순서. 지하는 맨 뒤부터)
+uniform vec2 ground = vec2(1.0);  // glow 한 장이 덮는 크기(m)
+uniform int layers = 1;         // glow의 장수
+uniform int deep = 0;           // 그 가운데 지하의 층수
+uniform float level = 1.0;      // 불빛이 없는 자리의 밝기 (햇빛의 세기). 등불 아래는 이것과 상관없이 밝다
+uniform vec3 lamp : source_color = vec3(1.0);
 uniform float fog_y = 0.0;      // 안개 판의 높이. 그 아래는 판이 덮으니 두 번 어둡게 하지 않는다
 
+const float STORY = 2.4;       // Grid.STORY
 const float LEFT = 0.12;       // 깎인 자리에 남기는 점의 비율
 const float STUB = 0.35;       // 깎아도 남기는 벽 밑동 높이(m): 어디가 벽인지는 보인다
 
@@ -101,12 +109,23 @@ void fragment() {
 		lit = abs(face.y) > 0.5 ? most : sum;
 	}
 	float shade = 1.0;
-	if (look.x > 0.5) {
+	if (look.x > 0.5 && look.x < 3.5) {
 		bool top = abs(face.y) > 0.5;
 		bool turned = top ? extent.z > extent.x : abs(face.x) > 0.5;  // 면의 긴 쪽이 z인지
 		vec2 p = top ? (turned ? spot.zx : spot.xz) : vec2(turned ? spot.z : spot.x, spot.y);
 		vec2 wide = top ? (turned ? extent.zx : extent.xz) : vec2(turned ? extent.z : extent.x, extent.y);
 		shade = pattern(look, p, wide, top, turned ? world.z : world.x);
 	}
-	ALBEDO = COLOR.rgb * shade * (1.0 - darkness * (1.0 - lit * (1.0 - dim)));
+	vec3 color = COLOR.rgb * shade;
+	if (level < 1.0) {
+		float f = world.y < -0.1 ? floor((world.y + 0.05) / STORY) + float(layers) : clamp(floor((world.y - 0.005) / STORY), 0.0, float(layers - deep - 1));  // 벽 꼭대기는 그 층의 것
+		float more = max(0.0, textureLod(glow, vec3((world.xz + face.xz * 0.5) / ground, f), 0.0).r - level);  // 벽면은 그 앞의 바닥만큼 밝다
+		color *= (1.0 + more / level) * mix(vec3(1.0), lamp, more / (1.0 - level));
+	}
+	float sight = 1.0 - darkness * (1.0 - lit * (1.0 - dim));
+	if (look.x > 3.5) {
+		EMISSION = lamp * look.y * sight;
+		color *= 1.0 - look.y;
+	}
+	ALBEDO = color * sight;
 }

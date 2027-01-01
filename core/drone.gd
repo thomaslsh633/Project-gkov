@@ -6,6 +6,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Bag = preload("res://core/bag.gd")
 const Lift = preload("res://core/lift.gd")
 const MapGen = preload("res://core/map_gen.gd")
@@ -426,8 +427,9 @@ static func band(sim) -> int:
 ## Senses.eye의 드론 쪽: 사방을 본다
 static func eye(sim) -> Dictionary:
 	var d: Dictionary = sim.drone
-	var far := float(sim.db.items[d.stack.id].drone.vision) * float(sim.cond.get("vision", 1.0))
-	return aloft(sim, band(sim), {"pos": d.pos, "facing": d.facing, "half": PI, "near": far, "far": far})
+	var full := float(sim.db.items[d.stack.id].drone.vision)
+	var far := full * Lighting.most(sim, false, "vision")
+	return aloft(sim, band(sim), {"pos": d.pos, "facing": d.facing, "half": PI, "near": far, "far": far, "full": full, "dark": full * Lighting.dark(sim, false, "vision")})
 
 
 ## level층 높이에서 보는 눈: 그 높이의 하늘 지도로, 평면 위치로 본다 (드론, 위층의 나)

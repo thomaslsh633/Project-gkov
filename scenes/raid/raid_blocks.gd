@@ -41,9 +41,12 @@ const WALL := Color(0.6, 0.6, 0.6)
 const COVER := Color(0.48, 0.48, 0.48)
 const BOARD := Color(0.68, 0.68, 0.68)     # 석고 벽
 const BORE := Color(0.16, 0.16, 0.16)      # 총알구멍
-const LOOK := {"plaster": 1.0, "wood": 2.0, "sandbag": 3.0}  # 재질마다의 무늬 (cutaway.gdshader)
+const LOOK := {"plaster": 1.0, "wood": 2.0, "sandbag": 3.0, "lamp": 4.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
 const TIERS := 4             # 모래주머니의 층
 const BORES := 48
+const LAMP_Y := 1.95          # 벽등의 높이
+const POLE := 4.0             # 가로등의 높이
+const BULB := Color(0.55, 0.55, 0.55)  # 꺼진 등
 const RACK := Color(0.54, 0.54, 0.54)
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
@@ -68,6 +71,7 @@ var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 �
 var _things := {}            # 물건(layout.props의 번호) -> [블록 묶음, 첫 블록, 블록 수]
 var _mine := {}              # 물건이 차지한 칸: 콘크리트 엄폐물과 겹쳐 그리지 않게
 var _bores := {}             # 층의 블록 묶음 -> [그 층 석고 벽의 총알구멍 묶음, 다음 자리]
+var _lamps := {}             # 등(layout.lamps의 번호) -> [블록 묶음, 몇 번째 블록]. 차단기의 표시등은 "b0", "b1"…
 var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) -> [블록 묶음, 몇 번째 블록]
 var _holes := {}             # 대상 이름 -> Vector4 (구멍이 서서히 열리고 닫히게)
 
@@ -197,6 +201,9 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				node.add_child(Style.world_sign("▲ 지하 %d층" % k if k > 0 else "▲ 지상", Vector3(s.at.x + 1, (story + 0.5) * STORY + 0.8, s.at.y + 1)))
 			if s.deep > k + 1:
 				node.add_child(_down_sign(s.at, story))
+		for c in under.get("breakers", []):
+			if _level(c.y) == story:
+				node.add_child(Style.world_sign("차단기", Vector3(c.x + 0.5, story * STORY + 2.2, c.y % _rows + 0.3)))
 		_cellars.append({"node": node, "fade": 1.0})
 
 
@@ -460,6 +467,28 @@ func _thing(p: Dictionary) -> Array:
 	return range(many).map(func(k): return _box(q.grow(-0.05 * k), base + COVER_HEIGHT * k / many, base + COVER_HEIGHT * (k + 1) / many, COVER) + [Color(LOOK.get(p.kind, 0.0), 0, k)])
 
 
+## 등의 블록들. 맨 앞이 빛나는 부분
+func _lamp(l: Dictionary) -> Array:
+	var base := _level(l.cell.y) * STORY
+	var at := Vector2(l.cell.x + 0.5, l.cell.y % _rows + 0.5)
+	var off := [Color(LOOK.lamp, 0, 0)]
+	if l.kind == "wall":
+		at += Vector2(l.dir) * (0.5 - Grid.HALF - 0.05)
+		var wide := 0.35 if l.dir.x == 0 else 0.05
+		var deep := 0.05 if l.dir.x == 0 else 0.35
+		return [_box(Rect2(at, Vector2.ZERO).grow_individual(wide, deep, wide, deep), base + LAMP_Y - 0.12, base + LAMP_Y, BULB) + off]
+	var turn := Basis(Vector3.UP, -l.face.angle())  # x쪽이 길을 본다
+	var head: Vector2 = at + l.face * 0.9
+	return [[Transform3D(turn.scaled_local(Vector3(0.7, 0.08, 0.3)), Vector3(head.x, POLE - 0.06, head.y)), BULB] + off,
+			[Transform3D(turn.scaled_local(Vector3(1.0, 0.08, 0.08)), Vector3(at.x + l.face.x * 0.5, POLE, at.y + l.face.y * 0.5)), RACK],
+			_box(Rect2(at, Vector2.ZERO).grow(0.07), 0.0, POLE, RACK)]
+
+
+## 등 i(차단기는 "b번호")를 켜거나 끈다
+func light(i, on: bool) -> void:
+	_lamps[i][0].set_instance_custom_data(_lamps[i][1], Color(LOOK.lamp, float(on), 0))
+
+
 ## 물건 i가 상했다. left: 남은 내구도 (1 = 멀쩡함, 0 = 부서져 사라짐)
 func wear(i: int, left: float) -> void:
 	var t: Array = _things[i]
@@ -619,6 +648,18 @@ func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i()) -> MultiM
 			var made := _thing(all[i])
 			_things[i] = [mm, boxes.size(), made.size()]
 			boxes.append_array(made)
+	var lamps: Array = _layout.get("lamps", []) if part.has_area() else []
+	for i in lamps.size():
+		if part.has_point(lamps[i].cell) and not _lamps.has(i):
+			_lamps[i] = [mm, boxes.size()]
+			boxes.append_array(_lamp(lamps[i]))
+	var breakers: Array = _layout.get("under", {}).get("breakers", []) if part.has_area() else []
+	for i in breakers.size():
+		if part.has_point(breakers[i]) and not _lamps.has("b%d" % i):
+			var q := Rect2(breakers[i].x + 0.5, breakers[i].y % _rows + Grid.HALF + 0.1, 0, 0)
+			var base := _level(breakers[i].y) * STORY
+			_lamps["b%d" % i] = [mm, boxes.size()]
+			boxes.append_array([_box(q.grow_individual(0.08, -0.08, 0.08, 0.14), base + 1.6, base + 1.7, BULB) + [Color(LOOK.lamp, 1, 0)], _box(q.grow_individual(0.4, 0.1, 0.4, 0.1), base + 0.7, base + 1.8, DOOR)])
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.use_custom_data = true

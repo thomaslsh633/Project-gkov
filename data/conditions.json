@@ -1,12 +1,12 @@
 [
   { "id": "dawn", "name": "새벽", "from": 5,
-    "vision": 0.8, "enemy_vision": 0.85, "enemy_hearing": 1.0, "light": 0.75 },
+    "vision": 0.8, "enemy_vision": 0.85, "enemy_hearing": 1.0, "light": 0.75, "lamps": true },
   { "id": "day", "name": "낮", "from": 7,
     "vision": 1.0, "enemy_vision": 1.0, "enemy_hearing": 1.0, "light": 1.0 },
   { "id": "dusk", "name": "저녁", "from": 18,
-    "vision": 0.8, "enemy_vision": 0.85, "enemy_hearing": 1.0, "light": 0.75 },
+    "vision": 0.8, "enemy_vision": 0.85, "enemy_hearing": 1.0, "light": 0.75, "lamps": true },
   { "id": "night", "name": "밤", "from": 20,
-    "vision": 0.5, "enemy_vision": 0.55, "enemy_hearing": 1.1, "light": 0.5, "dark": true },
+    "vision": 0.5, "enemy_vision": 0.55, "enemy_hearing": 1.1, "light": 0.5, "dark": true, "lamps": true },
 
   { "id": "clear", "name": "맑음", "weight": 3,
     "vision": 1.0, "enemy_vision": 1.0, "enemy_hearing": 1.0, "light": 1.0 },

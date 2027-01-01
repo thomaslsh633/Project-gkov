@@ -152,6 +152,7 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 	post(map, walls, size, count, floors.size(), anywhere, bad, enemies, rng)
 	if not under.is_empty():
 		_stock_under(map, walls, size, under, doorway, crates, enemies, spawn, enemy_mult, rng)
+		under.breakers = [_breaker(walls, size, ground.y, under, doorway, crates)]
 
 	# 사람: 출발점 근처의 트인 땅. 둘레 두 칸이 비어 있어 얼굴 가까이 카메라가 들어간다
 	var npcs := []
@@ -464,6 +465,15 @@ static func voids(walls: PackedByteArray, size: Vector2i, rows: int, under: Dict
 		for i in r.get_area():
 			out.erase(r.position + Vector2i(i % r.size.x, i / r.size.x))
 	return out
+
+
+## 지하의 차단기: 첫 방의 북쪽 벽에 붙은 빈 칸
+static func _breaker(walls: PackedByteArray, size: Vector2i, rows: int, under: Dictionary, doorway: Dictionary, crates: Array) -> Vector2i:
+	for r in under.rooms + under.halls:
+		for c in face(Rect2i(r.position + origin(size, rows, -1), r.size), Vector2i.UP):
+			if Grid.at(walls, size, c) == Grid.OPEN and Grid.side(walls, size, c, Vector2i.UP) == Grid.WALL and not doorway.has(c) and not crates.any(func(k): return k.cell == c):
+				return c
+	return under.rooms[0].position + origin(size, rows, -1)
 
 
 ## 지하의 상자(방의 벽 쪽 칸)와 적(계단에서 떨어진 방과 복도)

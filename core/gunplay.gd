@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Combat = preload("res://core/combat.gd")
 const Inventory = preload("res://core/inventory.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
@@ -252,6 +253,7 @@ static func update(sim, dt: float) -> void:
 			Heights.break_glass(sim, b.pos, b.alt, b.dir, b.slope, t.dist + 0.02, b.by == -1)
 		else:
 			Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
+			Lighting.graze(sim, b.pos, stop, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
 			var high: float = b.alt + b.slope * t.dist
 			var met: Dictionary = {} if t.hit != -2 or high < 0.05 else Props.strike(sim, b, stop, high)

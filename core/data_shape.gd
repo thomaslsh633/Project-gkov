@@ -81,7 +81,7 @@ const SHAPE := {
 		"helipads": [["num>0", 3]], "tanks": [["num", 2]], "chimneys": [["num", 2]], "towers": [["num", 2]],
 		"stands": [["int>=0", 4]], "props?": [{"kind": "text", "area": ["int>=0", 4]}],  # props: 야외에 놓은 낮은 엄폐물. kind는 props.json의 id
 		"under?": {"hatches": [["int>=0", 2]], "stairs": [{"at": ["int>=0", 2], "top": "int>=0", "deep": "int>0"}],  # 계단은 지하 top층(0 = 건물 1층)과 deep층을 잇는다
-			"levels": [{"halls": [["int>=0", 4]], "tables?": [["int>=0", 4]],  # 앞이 지하 1층. 층마다 통로도 방도 다르다
+			"levels": [{"halls": [["int>=0", 4]], "breaker": ["int>=0", 2], "tables?": [["int>=0", 4]],  # 앞이 지하 1층. 층마다 통로도 방도 다르다
 				"rooms": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot": "text"}],
 				"bunkers": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}],
 					"plan": {"name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
@@ -92,7 +92,7 @@ const SHAPE := {
 					"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot?": "text"}]}]}]}],
 	}},
 	"props": {"*": {"id": "text", "name": "text", "pen?": "num>0", "keep?": "num>0", "hp?": "num>0"}},  # 엄폐물과 벽의 재질: 뚫는 데 필요한 관통, 뚫은 뒤 남는 피해의 비율, 한 칸의 내구도 (core/props.gd)
-	"conditions": {"*": {"id": "text", "name": "text", "from?": "int>=0", "weight?": "num>0", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag"}},
+	"conditions": {"*": {"id": "text", "name": "text", "from?": "int>=0", "weight?": "num>0", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag", "lamps?": "flag"}},
 	"difficulty": {"*": {
 		"id": "text", "name": "text",
 		"enemy_count": "num>0", "enemy_hp": "num>0", "enemy_damage": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0",
@@ -144,6 +144,9 @@ const SHAPE := {
 			"assist_deg": "num>=0", "assist_rate": "num>0",  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
 			"aim_up": "int>0"},  # 올려 겨눌 수 있는 가장 높은 층 (내려 겨누는 것은 땅까지)
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
+		"light": {"working": "num>=0", "room_r": "num>0", "street_r": "num>0", "street_gap": "num>0", "hit": "num>0", "noise": "num>=0",  # 켜지는 등의 비율, 등이 밝히는 반지름, 가로등 간격, 총알이 이 안을 지나면 깨지고, 깨지는 소리가 들리는 거리
+			"flare_sec": "num>=0", "callers": "int>=0", "reset_sec": "num>=0",  # 쏜 적이 총구 불빛에 드러나 있는 시간, 차단기를 보러 오는 적의 수, 적이 다시 올리는 시간
+			"under": {"vision": "num>0", "enemy_vision": "num>0", "light": "num>0"}},  # 불 꺼진 지하의 내 시야·적 시야·화면 밝기
 		"me": {"gun": "num>0", "head": "num>0", "melee": "num>0", "blast": "num>0", "range": "num>0", "bullet_speed": "num>0", "spread": "num>0", "reload": "num>0",
 			"heal_time": "num>0", "heal": "num>0", "bleed": "num>0", "wear": "num>0", "drone": "num>0", "search": "num>0", "extract": "num>0", "bag_slots": "int>=0"},  # 내 능력치의 처음 값: 배율과 더하는 배낭 칸
 		"sky": {"start_hour": "int>=0", "raid_hours": "int>=0"},  # 처음 시각과 출격 한 번에 흐르는 시간

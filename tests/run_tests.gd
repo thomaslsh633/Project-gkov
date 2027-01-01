@@ -44,6 +44,7 @@ const Facilities = preload("res://core/facilities.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
 const Props = preload("res://core/props.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Squad = preload("res://core/squad.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
@@ -141,6 +142,7 @@ func _initialize() -> void:
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		_test_props_065()
+		_test_lighting_066()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -166,6 +168,8 @@ func _initialize() -> void:
 		_test_fences_062()
 		_test_halls_063()
 		_test_props_screen_065()
+		_test_lamps_066()
+		_test_lighting_screen_066()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -1628,7 +1632,7 @@ func _idle_enemy(pos: Vector2, facing: Vector2) -> Dictionary:
 		"path": [], "repath_t": 0.0, "wait_t": 99.0, "aim_t": 0.0, "fire_cd": 0.0, "reload_left": 0.0, "mag": 12, "armor_dur": 0.0, "helmet_dur": 0.0,
 		"facing": facing, "moving": false, "seen": false, "say": "", "say_t": 0.0, "stride": 0.0, "noise_t": 0.0, "noise_r": 0.0, "door_t": 0.0, "aerial": false, "mate": false,
 		"sus": 0.0, "glimpse": false, "act": "", "act_t": 0.0, "spot": [], "drift": Vector2.ZERO, "warned": false, "off": 0.0, "loose": 1.0,
-		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": [], "fled": false, "duck_t": 0.0, "shown": true, "frags": 0, "window": false, "perch": 0}
+		"vel": Vector2.ZERO, "jam": 0.0, "hold_t": 0.0, "cut_t": 0.0, "gaze": Vector2.ZERO, "gaze_t": 99.0, "been": [], "fled": false, "flare_t": 0.0, "duck_t": 0.0, "shown": true, "frags": 0, "window": false, "perch": 0}
 
 
 func _find_cell(node: Node, short: String) -> Button:
@@ -2650,7 +2654,7 @@ func _small_site() -> Dictionary:
 		"helipads": [], "tanks": [], "chimneys": [], "towers": [[58.0, 30.0]], "stands": [],
 		"buildings": [{"name": "옥상 집", "at": [20.0, 8.0], "parts": [{"area": [0.0, 0.0, 12.0, 12.0], "floors": 2.0, "roof": "deck", "doors": hall, "stairs": [[0.0, 0.0]], "plan": [{"floors": [1.0, 2.0]}, {"floors": [3.0], "rooms": [{"name": "물탱크실", "area": [8.0, 0.0, 4.0, 4.0], "doors": [{"side": "S", "count": 1.0, "width": 1.0}]}]}]}]},
 			{"name": "∧ 집", "at": [44.0, 8.0], "parts": [{"area": [0.0, 0.0, 8.0, 16.0], "floors": 1.0, "roof": "gable", "doors": hall, "plan": [{"floors": [1.0]}]}]}],
-		"under": {"hatches": [[42.0, 40.0]], "stairs": [], "levels": [{"halls": [[40.0, 45.0, 20.0, 4.0]], "bunkers": [], "rooms": [{"name": "방공호", "area": [48.0, 49.0, 8.0, 8.0], "doors": [{"side": "N", "count": 1.0, "width": 2.0}], "loot": "crate_common"}]}]}},
+		"under": {"hatches": [[42.0, 40.0]], "stairs": [], "levels": [{"halls": [[40.0, 45.0, 20.0, 4.0]], "breaker": [50.0, 45.0], "bunkers": [], "rooms": [{"name": "방공호", "area": [48.0, 49.0, 8.0, 8.0], "doors": [{"side": "N", "count": 1.0, "width": 2.0}], "loot": "crate_common"}]}]}},
 		db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0]}, true), RandomNumberGenerator.new())
 
 
@@ -2791,9 +2795,9 @@ func _test_bunkers_062() -> void:
 	site.merge({"size": [64.0, 64.0], "exits": [[4.0, 4.0], [60.0, 4.0], [4.0, 60.0], [60.0, 60.0]], "roads": [], "rails": [], "paths": [], "fences": [], "lawns": [], "groves": [], "yards": [], "helipads": [], "tanks": [], "chimneys": [], "towers": [], "stands": [],
 		"buildings": [{"name": "창고", "at": [20.0, 8.0], "parts": [{"area": [0.0, 0.0, 12.0, 12.0], "floors": 1.0, "doors": hall, "plan": [{"floors": [1.0]}]}]}],
 		"under": {"hatches": [[40.0, 19.0]], "stairs": [{"at": [20.0, 8.0], "top": 0.0, "deep": 3.0}, {"at": [40.0, 32.0], "top": 1.0, "deep": 2.0}], "levels": [  # 둘째 계단은 지하 1층과 2층만 잇는다
-			{"halls": [[20.0, 24.0, 24.0, 4.0], [44.0, 24.0, 4.0, 17.0], [40.0, 37.0, 4.0, 4.0]], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": hall, "plan": {}}]},
-			{"halls": [[36.0, 37.0, 8.0, 4.0]], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {}}]},
-			{"halls": [], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {"loot": "crate_arms", "rooms": [{"name": "금고", "area": [8.0, 8.0, 8.0, 8.0], "doors": [{"side": "W", "count": 1.0, "width": 1.0}], "loot": "crate_arms"}]}}]}]}}, true)
+			{"halls": [[20.0, 24.0, 24.0, 4.0], [44.0, 24.0, 4.0, 17.0], [40.0, 37.0, 4.0, 4.0]], "breaker": [30.0, 24.0], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": hall, "plan": {}}]},
+			{"halls": [[36.0, 37.0, 8.0, 4.0]], "breaker": [36.0, 37.0], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {}}]},
+			{"halls": [], "breaker": [21.0, 8.0], "rooms": [], "bunkers": [{"name": "벙커", "area": [20.0, 8.0, 16.0, 16.0], "doors": [], "plan": {"loot": "crate_arms", "rooms": [{"name": "금고", "area": [8.0, 8.0, 8.0, 8.0], "doors": [{"side": "W", "count": 1.0, "width": 1.0}], "loot": "crate_arms"}]}}]}]}}, true)
 	var L := SiteMap.build(site, db.maps.depot.merged({"enemy_per_1000_cells": [0.0, 0.0], "cover": [0, 0], "grass": [0, 0]}, true), RandomNumberGenerator.new())
 	check(L.size.y == 64 * 4 and L.under.depth == 3 and L.crates.any(func(c): return c.table == "crate_arms" and c.cell.y / 64 == 1), "지상 한 층과 지하 세 층, 맨 아래층에도 상자")
 	var sim = RaidSim.new(db, "depot", _raid_loadout(), 1, L)
@@ -8509,6 +8513,155 @@ func _test_props_065() -> void:
 
 
 ## 재질의 화면 (0.65.0): 물건은 하나씩 상하고 사라지고, 석고 벽은 무늬와 총알구멍이 있다
+func _test_lighting_066() -> void:
+	# 지도: x=12의 벽에 (12, 10)의 문. 등은 왼쪽 방의 (9, 10)과 오른쪽 방의 (20, 4)
+	var rules: Dictionary = db.rules.light.merged({"working": 1.0}, true)
+	var make := func(cond: Dictionary, kit := _raid_loadout()):
+		var L := _room_layout(28, 21)
+		MapGen.line(L.walls, L.size, Vector2i(12, 1), Vector2i.DOWN, 19, Grid.WALL)
+		Grid.put_side(L.walls, L.size, Vector2i(12, 10), Vector2i.LEFT, Grid.DOOR)
+		L.doors = [{"cell": Vector2i(12, 10), "dir": Vector2i.LEFT, "key": "", "open": false}]
+		L.buildings = []
+		L.rows = 21
+		L.lamps = []
+		var rng := RandomNumberGenerator.new()
+		for c in [Vector2i(9, 10), Vector2i(20, 4)]:
+			Lighting._add(L.lamps, L, {"cell": c, "dir": Vector2i.ZERO, "kind": "street", "face": Vector2.ZERO, "r": 9.0, "row": 0, "layers": [0]}, rules, rng)
+		var s = RaidSim.new(db, "factory", kit, 1, L, {}, cond)
+		s.enemies = []
+		return s
+	var sim = make.call(db.conditions.night)
+	var at := func(x: int, y: int) -> float: return Lighting.at(sim, Vector2(x + 0.5, y + 0.5))
+	check(at.call(9, 10) == 1.0 and at.call(9, 12) == 1.0 and at.call(9, 15) > at.call(9, 17) and at.call(9, 17) > 0.0 and at.call(2, 3) == 0.0, "등 가까이는 다 밝고 멀수록 어두움")
+	check(at.call(12, 10) == 0.0 and at.call(13, 10) == 0.0, "벽과 닫힌 문은 빛을 막음")
+	Interact.set_door(sim, sim.doors[0], true)
+	check(at.call(13, 10) > 0.5 and at.call(13, 10) > at.call(13, 13) and sim.events.any(func(e): return e.type == "light" and e.layer == 0), "문을 열면 새어 나오고 문 옆으로는 덜 퍼짐 %s %s" % [at.call(13, 10), at.call(13, 13)])
+	Interact.set_door(sim, sim.doors[0], false)
+	check(at.call(13, 10) == 0.0 and at.call(9, 10) == 1.0 and at.call(20, 4) == 1.0, "닫으면 다시 어두움")
+	check(make.call(db.conditions.day).glow[0].count(0) == 28 * 21, "낮에는 땅 위의 등이 꺼져 있음")
+
+	# 보이는 거리는 보이는 쪽이 선 자리의 밝기로 정해진다 (오른쪽 방은 (20, 4) 둘레만 밝다)
+	sim.player.pos = Vector2(20.5, 19.5)
+	sim.player.facing = Vector2.UP
+	var full: float = sim.rules.vision.range
+	check(Senses.can_see(sim, Vector2(20.5, 4.5)) and 15.0 > full * float(db.conditions.night.vision), "어둠 속에서도 등 아래의 적은 멀리 보임")
+	check(is_equal_approx(Senses.reach(sim, Vector2(20.5, 4.5)), full) and is_equal_approx(Senses.reach(sim, Vector2(20.5, 18.5)), full * float(db.conditions.night.vision)), "밝은 자리와 어두운 자리가 보이는 거리")
+	check(is_equal_approx(Senses.hide_mult(sim), float(db.conditions.night.enemy_vision)), "어두운 자리에 서면 적이 나를 늦게 알아봄")
+	sim.player.pos = Vector2(20.5, 4.5)
+	check(Senses.hide_mult(sim) == 1.0, "등 아래에 서면 낮처럼 들킴")
+	var fog: Dictionary = Weather.condition(db, {"hour": 23, "weather": "fog"})
+	check(Lighting.seen(make.call(fog), Vector2(20.5, 4.5), "vision") == float(fog.clear_vision) and fog.clear_vision < 1.0 and fog.vision < fog.clear_vision, "안개 낀 밤: 등 아래도 안개만큼만 %s" % [fog])
+
+	# 어둠 속의 적이 쏘면 총구 불빛에 드러난다
+	sim = make.call(db.conditions.night)
+	sim.player.pos = Vector2(20.5, 3.5)
+	sim.player.facing = Vector2.DOWN
+	sim.enemies = [_idle_enemy(Vector2(20.5, 19.5), Vector2.UP)]
+	sim.tick(1.0 / 30.0, {})
+	check(not sim.enemies[0].seen, "어둠 속의 적은 안 보임")
+	for i in 150:
+		sim.player.hp = 200.0
+		sim.tick(1.0 / 30.0, {})
+		if sim.events.any(func(e): return e.type == "shot" and e.by == 0):
+			break
+	check(sim.enemies[0].flare_t > 0.9 * float(rules.flare_sec), "쏘면 총구 불빛이 남음")
+	sim.enemies = [_idle_enemy(Vector2(20.5, 19.5), Vector2.DOWN)]
+	sim.enemies[0].flare_t = 0.5
+	sim.tick(1.0 / 30.0, {})
+	check(sim.enemies[0].seen, "방금 쏜 적은 어둠 속에서도 보임")
+	_run(sim, 0.6)
+	check(not sim.enemies[0].seen, "잠시 뒤 다시 안 보임")
+
+	# 등은 쏘아 깨거나 폭발로 깨진다
+	for from in [Vector2(14.5, 4.3), Vector2(15.1, 4.6), Vector2(15.9, 4.5)]:
+		sim = make.call(db.conditions.night)
+		sim.player.pos = Vector2(14.5, 10.5)
+		sim.enemies = [_idle_enemy(Vector2(20.5, 10.5), Vector2.RIGHT)]
+		sim.bullets = [{"pos": from, "alt": 1.2, "slope": 0.0, "lofty": false, "dir": Vector2.RIGHT, "speed": 60.0, "left": 30.0, "w": db.items.rifle_t3.weapon.merged({"pellets": 1}), "by": -1, "from": from, "cover_from": Grid.OVER_COVER - 1.0}]
+		for i in 20:
+			Gunplay.update(sim, 1.0 / 30.0)
+		check(sim.lamps[1].broken and not sim.lamps[0].broken and Lighting.at(sim, Vector2(20.5, 4.5)) == 0.0 and sim.events.any(func(e): return e.type == "lamp" and e.index == 1) and sim.enemies[0].state != "patrol", "스친 등이 깨지고 그 소리를 적이 들음 %s" % from)
+	sim = make.call(db.conditions.night)
+	Lighting.blast(sim, Vector2(14.5, 10.5), 9.0)
+	check(sim.lamps[1].broken and not sim.lamps[0].broken, "폭발은 벽 너머의 등을 깨지 않음")
+
+	# 손전등: 어두운 자리도 멀리 보이지만 낮처럼 들킨다
+	sim = make.call(db.conditions.night, _with_gun("pistol_p12", "ammo_9mm", {"tactical": "mod_light"}))
+	sim.player.pos = Vector2(26.5, 19.5)
+	check(is_equal_approx(Senses.reach(sim, Vector2(13.5, 19.5)), full * float(db.items.mod_light.mod.light)) and Senses.hide_mult(sim) == 1.0, "손전등 %s" % Senses.reach(sim, Vector2(13.5, 19.5)))
+
+
+## 실제 지도의 등과 차단기
+func _test_lamps_066() -> void:
+	for id in ["factory", "depot"]:
+		var sim = RaidSim.new(db, id, _raid_loadout(), 7, {}, {}, db.conditions.day)
+		var same = RaidSim.new(db, id, _raid_loadout(), 7, {}, {}, db.conditions.day)
+		check(sim.lamps.map(func(l): return [l.cell, l.broken]) == same.lamps.map(func(l): return [l.cell, l.broken]), "%s: 같은 시드면 같은 등" % id)
+		var size: Vector2i = sim.layout.size
+		var loose: Array = sim.lamps.filter(func(l): return Grid.at(sim.layout.walls, size, l.cell) != Grid.OPEN or l.kind != "street" and not Grid.side(sim.layout.walls, size, l.cell, l.dir) in [Grid.WALL, Grid.THIN])
+		check(loose.is_empty(), "%s: 등은 빈 칸에, 벽등은 벽에 %s" % [id, loose.slice(0, 3)])
+		var broken: float = float(sim.lamps.filter(func(l): return l.broken).size()) / sim.lamps.size()
+		check(absf(1.0 - broken - float(db.rules.light.working)) < 0.1, "%s: 켜지는 등의 비율 %s" % [id, 1.0 - broken])
+		var tall: int = sim.under_row / sim.rows
+		check(range(tall).all(func(f): return sim.glow[f].count(0) == sim.glow[f].size()) and range(tall, sim.glow.size()).all(func(f): return sim.glow[f].count(0) < sim.glow[f].size()), "%s: 낮에는 지하의 등만 켜져 있음" % id)
+		check(sim.breakers.size() == sim.glow.size() - tall and range(sim.breakers.size()).all(func(i): return sim.floor_of(sim.breakers[i].pos) == -1 - i and Grid.at(sim.layout.walls, size, sim.breakers[i].cell) == Grid.OPEN), "%s: 지하 층마다 차단기 하나" % id)
+
+		# 차단기: 그 층만 꺼지고, 가까운 적이 확인하러 와서 다시 올린다
+		var b: Dictionary = sim.breakers[0]
+		var layer: int = b.cell.y / sim.rows
+		var was: Array = sim.glow.duplicate(true)
+		sim.player.pos = b.pos
+		sim.enemies = [_idle_enemy(b.pos + Vector2(0, 2.0), Vector2.DOWN)]
+		sim.enemies[0].state = "attack"  # 싸우는 적은 올리러 오지 않는다
+		check(is_equal_approx(Senses._unlit(sim), float(db.rules.vision.range) * float(db.rules.light.under.vision)), "지하의 어두운 자리는 시간과 상관없이 어두움")
+		check(Interact.target(sim).breaker == 0 and sim.hud().interact_label == "전원 내리기", "%s: 상호작용 %s" % [id, Interact.target(sim)])
+		sim.enemies = []
+		sim.tick(1.0 / 30.0, {"interact": true})
+		sim.tick(1.0 / 30.0, {"interact": true})
+		check(not b.on and sim.hud().interact_label == "전원 올리기", "버튼을 누르고 있어도 한 번만 내려감")
+		check(range(sim.glow.size()).all(func(f): return sim.glow[f] == was[f] if f != layer else sim.glow[f].count(0) == sim.glow[f].size()), "%s: 그 층만 꺼짐" % id)
+		sim.tick(1.0 / 30.0, {})
+		sim.tick(1.0 / 30.0, {"interact": true})
+		check(b.on and sim.glow == was, "%s: 올리면 그대로 돌아옴" % id)
+		sim.player.pos = sim.center(sim.layout.spawn)
+		var spot: Array = [Vector2(0, 3), Vector2(2, 2), Vector2(-2, 2), Vector2(0, 2), Vector2(1, 1)].map(func(o): return b.pos + o).filter(func(q): return Grid.line_of_sight(sim.layout.walls, size, q, b.pos) and Grid.at(sim.layout.walls, size, Grid.cell_of(q)) == Grid.OPEN)
+		sim.enemies = [_idle_enemy(spot[0], Vector2.DOWN)]
+		Lighting.flip(sim, 0)
+		check(sim.enemies[0].state != "patrol", "%s: 꺼지면 가까운 적이 확인하러 감 %s" % [id, sim.enemies[0].state])
+		_run(sim, 6.0)
+		check(b.on and sim.glow == was, "%s: 적이 다시 올림" % id)
+
+
+func _test_lighting_screen_066() -> void:
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "depot", _with_gun("pistol_p12", "ammo_9mm"), load("res://skins/player.png"), 5, {}, {}, db.conditions.day)
+	view.set_physics_process(false)
+	var sim = view.sim
+	sim.enemies.map(func(e): e.hp = 0.0)
+	var blocks = view._blocks
+	check(blocks._lamps.size() == sim.lamps.size() + sim.breakers.size(), "등과 차단기마다 블록 %d" % blocks._lamps.size())
+	var off: Array = sim.lamps.filter(func(l):
+		var box: Transform3D = blocks._lamp(l)[0][0]
+		return Vector2(box.origin.x, box.origin.z).distance_to(sim.flat(l.pos)) > 1.0 or floori(box.origin.y / Grid.STORY) != sim.floor_of(l.pos) + (1 if l.kind == "street" else 0))
+	check(off.is_empty(), "등은 제 층 제자리에 그려짐 %s" % [off.slice(0, 2)])
+	check(view._glow.get_layers() == sim.glow.size() and view._glow.get_width() == sim.layout.size.x and view._glow.get_height() == sim.rows, "밝기는 층마다 한 장")
+	view._physics_process(1.0 / 30.0)
+	view._process(1.0 / 30.0)
+	check(view._level == 1.0 and view._sun.light_energy == 1.0 and view._bright(sim.player.pos) == 1.0, "낮의 땅 위는 밝음")
+	var b: Dictionary = sim.breakers[0]
+	sim.player.pos = b.pos
+	view._physics_process(1.0 / 30.0)
+	view._process(1.0 / 30.0)
+	check(is_equal_approx(view._level, float(db.rules.light.under.light)) and is_equal_approx(view._sun.light_energy, view._level), "지하로 내려가면 어두워짐")
+	check(is_equal_approx(view._bright(b.pos), maxf(1.0, Lighting.at(sim, b.pos) / view._level)) and view._bright(b.pos) > 1.0, "등불 아래의 캐릭터는 밝음 %s" % view._bright(b.pos))
+	check(view._soft.get_shader_parameter("layer") == float(b.cell.y / sim.rows) and view._soft.get_shader_parameter("dark") < 10.0, "시야 그림자도 밝기를 따름")
+	Lighting.flip(sim, 0)
+	view._physics_process(1.0 / 30.0)
+	check(view._bright(b.pos) == 1.0, "차단기를 내리면 캐릭터도 어두움")
+	view.free()
+
+
 func _test_props_screen_065() -> void:
 	var view := Raid.new()
 	root.add_child(view)

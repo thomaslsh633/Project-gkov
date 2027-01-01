@@ -13,6 +13,7 @@ const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
 const SURFACE := {"wood": Color(0.66, 0.52, 0.34), "plaster": Color(0.92, 0.91, 0.88), "sandbag": Color(0.66, 0.6, 0.46)}  # 재질마다의 파편
 const GLASS := Color(0.8, 0.88, 0.92)          # 창유리 조각
+const LAMP := Color(1.0, 0.93, 0.8)           # 등불: 등과, 등이 비추는 벽과 바닥에 옅게
 const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
 const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
 const SMOKE := Color(0.75, 0.75, 0.73)
@@ -365,6 +366,9 @@ func consume(events: Array, sim) -> void:
 				if Senses.can_see(sim, sim.player.pos.clamp(r.position - Vector2(0.1, 0.1), r.end + Vector2(0.1, 0.1))):
 					for k in 4:
 						_burst(r.position + r.size * Vector2(_rng.randf(), _rng.randf()), Vector2.ZERO, e.surface).position.y -= 0.6
+			"lamp":
+				if Senses.can_see(sim, e.at, true):
+					_burst(e.at, Vector2.ZERO, "glass")
 			"glass":
 				if Senses.can_see(sim, e.at):
 					_burst(e.at, Vector2(e.dir), "glass")

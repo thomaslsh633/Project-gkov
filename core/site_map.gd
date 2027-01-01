@@ -38,6 +38,7 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	var doors := []
 	for i in under.get("depth", 0):
 		_tunnel(walls, size, MapGen.origin(size, ground.y, -1 - i), site.under.levels[i], doors, rng)
+		under.breakers.append(_cell(site.under.levels[i].breaker) + MapGen.origin(size, ground.y, -1 - i))
 	_raise(walls, size, ground.y, houses + under.get("bunkers", []), doors, rng)
 	for b in buildings:
 		if b.kind == "hatch":
@@ -96,7 +97,7 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	for i in rng.randi_range(int(map.crate_count[0]), int(map.crate_count[1])):
 		var room: Array = stock[rng.randi_range(0, stock.size() - 1)]
 		var c: Vector2i = room[1][rng.randi_range(0, room[1].size() - 1)]
-		if not crates.any(func(o): return o.cell == c):
+		if not crates.any(func(o): return o.cell == c) and not c in under.get("breakers", []):
 			crates.append({"cell": c, "table": room[0]})
 
 	var enemies := []
@@ -216,7 +217,7 @@ static func _windows(walls: PackedByteArray, size: Vector2i, rows: int, b: Dicti
 
 ## 지하의 얼개: 층(levels)마다 그 층만의 통로, 방, 시설이 있고, 계단은 top층과 deep층 사이만 잇는다. 1층에서 내려가는 계단은 그 자리에 선 건물의 cellars가 되고, 지하도의 입구는 buildings에 더한다
 static func _bury(under: Dictionary, buildings: Array) -> Dictionary:
-	var out := {"depth": under.levels.size(), "digs": [], "stairs": under.stairs.map(func(s): return {"at": _cell(s.at), "top": int(s.top), "deep": int(s.deep)}), "bunkers": []}
+	var out := {"depth": under.levels.size(), "digs": [], "stairs": under.stairs.map(func(s): return {"at": _cell(s.at), "top": int(s.top), "deep": int(s.deep)}), "bunkers": [], "breakers": []}
 	for s in out.stairs.filter(func(o): return o.top == 0):
 		for b in buildings.filter(func(o): return o.rect.has_point(s.at)):
 			b.get_or_add("cellars", []).append(s)

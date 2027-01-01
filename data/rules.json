@@ -30,6 +30,8 @@
                 "focus_sec": 0.6, "move_spread_mult": 2.0, "still_spread_mult": 0.4, "recoil_focus": 0.3,
                 "kick_spread": 1.5, "kick_decay": 8.0, "assist_deg": 5, "assist_rate": 10, "aim_up": 3 },
   "vision": { "range": 28.0, "deg": 110, "near_radius": 2.5, "grass_mult": 0.5, "smoke_near": 1.5 },
+  "light": { "working": 0.75, "room_r": 9.0, "street_r": 11.0, "street_gap": 18.0, "hit": 0.4, "noise": 10.0, "flare_sec": 1.0, "callers": 2, "reset_sec": 2.0,
+             "under": { "vision": 0.3, "enemy_vision": 0.35, "light": 0.4 } },
   "me": { "gun": 1.0, "head": 1.0, "melee": 1.0, "blast": 1.0, "range": 1.0, "bullet_speed": 1.0, "spread": 1.0, "reload": 1.0,
           "heal_time": 1.0, "heal": 1.0, "bleed": 1.0, "wear": 1.0, "drone": 1.0, "search": 1.0, "extract": 1.0, "bag_slots": 0 },
   "sky": { "start_hour": 8, "raid_hours": 4 },

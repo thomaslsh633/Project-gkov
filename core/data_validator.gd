@@ -155,6 +155,9 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 			e.append("difficulty: mine '%s'이 stats에 없음" % k)
 	for id in diffs:
 		max_vision = maxf(max_vision, float(diffs[id].get("enemy_vision", 1)))  # 직접 설정의 비율은 넣지 않는다: 아주 높이면 시작하자마자 들키는 것도 고른 사람의 뜻이다
+	var light: Dictionary = db.rules.light
+	if float(light.working) > 1.0 or light.under.values().any(func(v): return float(v) > 1.0):
+		e.append("rules: light.working과 light.under의 값은 1 이하")
 	var conds: Dictionary = db.get("conditions", {})
 	for k in ["from", "weight"]:
 		if not conds.values().any(func(c): return c.has(k)):
@@ -371,6 +374,9 @@ static func _validate_under(e: PackedStringArray, who: String, under: Dictionary
 			_validate_doors(e, "%s의 방 '%s'" % [at, r.name], r.doors, q.size)
 			if not loot.has(r.loot):
 				e.append("%s: loot '%s' 없음" % [at, r.loot])
+		var box := Rect2i(int(level.breaker[0]), int(level.breaker[1]), 1, 1)
+		if not (halls + level.rooms.map(func(r): return area.call(r.area)) + level.bunkers.map(func(b): return area.call(b.area))).any(func(r): return r.encloses(box)) or level.get("tables", []).any(func(a): return area.call(a).intersects(box)):
+			e.append("%s의 breaker가 방이나 통로 밖이거나 적재물 위에 있음 %s" % [at, box.position])
 
 
 ## 건물의 한 부분(크기 size)의 출입구, 계단, 층마다의 방

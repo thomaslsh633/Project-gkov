@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Combat = preload("res://core/combat.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Loadout = preload("res://core/loadout.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Throwables = preload("res://core/throwables.gd")
@@ -263,6 +264,9 @@ static func _interact(sim, dt: float, input: Dictionary, firing: bool) -> void:
 			Interact.use_door(sim, target.door)
 		elif target.lift >= 0:
 			Lift.use(sim, target.lift)
+		elif target.breaker >= 0:
+			p.search = -2  # 버튼을 뗄 때까지 다시 올리고 내리지 않는다
+			Lighting.flip(sim, target.breaker)
 		elif target.npc >= 0:
 			Interact.talk(sim, target.npc)
 		elif target.station >= 0:

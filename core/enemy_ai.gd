@@ -4,6 +4,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Combat = preload("res://core/combat.gd")
 const Interact = preload("res://core/interact.gd")
 const Senses = preload("res://core/senses.gd")
@@ -225,7 +226,7 @@ static func _picks_mate(sim, e: Dictionary, me: bool) -> bool:
 	var far: float = float(sim.rules.enemy_ai.alert_sight) if e.state == "attack" else float(sim.rules.vision.grass_mult) if Senses.in_grass(sim, sim.ally) else 1.0
 	var gap: float = sim.toward(e.pos, sim.ally.pos).length() + (-LOYAL if e.mate else LOYAL)
 	return (not me or gap < sim.toward(e.pos, sim.player.pos).length()) \
-			and sees(sim, e, sim.ally.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0)) * far)
+			and sees(sim, e, sim.ally.pos, float(sim.rules.enemy_ai.near_sense), Lighting.seen(sim, sim.ally.pos, "enemy_vision") * far)
 
 
 ## 의심 게이지: 나나 동료가 보이는(seen) 동안 차고(가까울수록 빨리) 안 보이면 빠진다. 다 차야 공격한다. 차는 동안은 멈춰서 그 자리(at)를 돌아본다 (true)
@@ -284,7 +285,7 @@ static func lob(sim, e: Dictionary, at: Vector2) -> void:
 ## 내가 던진 파편 수류탄이 눈에 보이고 그 범위 안에 있으면, frag_react_sec 뒤에 외치고 가장 가까운 안전한 칸으로 뛴다. 등 뒤에 떨어져 못 본 적은 그대로 있는다
 static func _mind_grenade(sim, e: Dictionary, dt: float) -> void:
 	var near: Array = sim.blasts.filter(func(b): return not b.foe and e.act != "dodge" and e.pos.distance_to(b.pos) <= b.radius \
-			and Cover.open(sim, b.pos, e.pos) and sees(sim, e, b.at, 0.0, float(sim.cond.get("enemy_vision", 1.0))))
+			and Cover.open(sim, b.pos, e.pos) and sees(sim, e, b.at, 0.0, Lighting.seen(sim, b.at, "enemy_vision")))
 	if near.is_empty():
 		e.duck_t = 0.0
 		return
@@ -469,7 +470,7 @@ static func _alert(sim, e: Dictionary) -> float:
 	if e.state != "attack" or not e.shown or Senses.hidden(sim):
 		return 1.0
 	var far: float = float(sim.db.enemies[e.id].vision_range) * float(sim.diff.enemy_vision) * Senses.hide_mult(sim)
-	return clampf(Senses.vision_range(sim) / maxf(far, 0.01), 1.0, float(sim.rules.enemy_ai.alert_sight))
+	return clampf(Senses.reach(sim, e.pos) / maxf(far, 0.01), 1.0, float(sim.rules.enemy_ai.alert_sight))
 
 
 ## 시야각의 절반(라디안): 가까이는 넓고 멀리는 좁다
@@ -520,7 +521,7 @@ static func hurt(sim, e: Dictionary, from: Vector2) -> void:
 	if e.hp > 0.0 and (e.aim_t <= 0.0 or e.aerial) and not e.act in ["go", "flee", "lob", "dodge"]:
 		alarm(sim, e, from, "hit")
 	for o in sim.enemies:
-		if o.hp > 0.0 and o.state != "attack" and not is_same(o, e) and sees(sim, o, e.pos, float(sim.rules.enemy_ai.near_sense), float(sim.cond.get("enemy_vision", 1.0))):
+		if o.hp > 0.0 and o.state != "attack" and not is_same(o, e) and sees(sim, o, e.pos, float(sim.rules.enemy_ai.near_sense), Lighting.seen(sim, e.pos, "enemy_vision")):
 			alarm(sim, o, from, "down")
 
 
@@ -545,6 +546,11 @@ static func _investigate(sim, e: Dictionary, at: Vector2, heading := Vector2.ZER
 	e.drift = heading
 	e.wait_t = float(sim.rules.enemy_ai.search_sec)
 	path_to(sim, e, Interact.before_lift(sim, at))
+
+
+## 꺼진 차단기를 보러 간다
+static func check_out(sim, e: Dictionary, at: Vector2) -> void:
+	_investigate(sim, e, at)
 
 
 ## 동료가 외쳐 내 자리(at)와 가던 쪽을 알려 줬다. 싸우는 중이면 겨눌 곳만 고치고, 아니면 그리로 간다

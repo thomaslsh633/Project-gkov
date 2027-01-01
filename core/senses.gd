@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
+const Lighting = preload("res://core/lighting.gd")
 const Lift = preload("res://core/lift.gd")
 const Gunplay = preload("res://core/gunplay.gd")
 const Drone = preload("res://core/drone.gd")
@@ -14,14 +15,14 @@ const NOISE_GAP := 0.4   # 한 적의 소리는 이만큼(초)에 하나만 알�
 
 
 ## 지금 화면이 보는 눈: 드론을 조종하는 동안은 드론, 아니면 나. walls·size: 광선을 쏠 지도, half: 시야각의 절반(라디안),
-## near: 방향과 상관없이 보이는 거리, far: 시야 거리, corners: 그림자가 시작될 수 있는 점들, smokes: 시야를 가리는 연막.
+## near: 방향과 상관없이 보이는 거리, far: 시야 거리, dark: 불빛이 없는 자리가 보이는 거리, full: 등불에 다 밝은 자리가 보이는 거리(흐리면 그만큼 준다. far를 넘지는 않는다), corners: 그림자가 시작될 수 있는 점들, smokes: 시야를 가리는 연막.
 ## level: 위층 높이에서 보는 눈이면 그 층. 창밖의 땅과 옆 건물의 같은 층이 함께 보인다 (pos는 평면 위치).
 ## house: 위층의 내가 있는 건물의 자리. 창밖의 땅은 창턱(below_sill)과 담(shadows) 너머로만 보인다
 static func eye(sim) -> Dictionary:
 	if Drone.piloting(sim):
 		return Drone.eye(sim)
 	var out := {"walls": sim.layout.walls, "size": sim.layout.size, "pos": sim.player.pos, "facing": sim.player.facing, "half": _vision_half(sim),
-		"near": float(sim.rules.vision.near_radius), "far": vision_range(sim), "corners": sim.corners[floori(sim.player.pos.y / sim.rows)], "smokes": sim.smokes}
+		"near": float(sim.rules.vision.near_radius), "far": vision_range(sim), "full": float(sim.rules.vision.range), "dark": _unlit(sim), "corners": sim.corners[floori(sim.player.pos.y / sim.rows)], "smokes": sim.smokes}
 	var story: int = sim.floor_of(sim.player.pos)
 	if story <= 0:
 		return out
@@ -87,9 +88,11 @@ static func _corners_of(r: Rect2) -> PackedVector2Array:
 
 
 ## 가까운 원(near) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
-static func can_see(sim, pos: Vector2) -> bool:
+## flare: 총구 불빛에 드러난 사람이나 빛나는 총알이라 어둠을 따지지 않는다
+static func can_see(sim, pos: Vector2, flare := false) -> bool:
 	var e := eye(sim)
-	if not _in_view(e, sim.toward(e.pos, pos)):
+	var to: Vector2 = sim.toward(e.pos, pos)
+	if not _in_view(e, to) or not flare and to.length() > maxf(e.dark, e.full * Lighting.at(sim, pos)):
 		return false
 	if Drone.piloting(sim):
 		return Drone.uncovered(sim, pos, e.level) and clear(sim, e, sim.flat(pos))
@@ -99,7 +102,7 @@ static func can_see(sim, pos: Vector2) -> bool:
 ## 날아가는 총알이 보이는지. 높이로 나는 것은 그 높이까지의 선으로 잰다
 static func can_see_bullet(sim, b: Dictionary) -> bool:
 	if not b.lofty:
-		return can_see(sim, b.pos)
+		return can_see(sim, b.pos, true)
 	var e := eye(sim)
 	if not _in_view(e, sim.toward(e.pos, b.pos)):
 		return false
@@ -115,14 +118,26 @@ static func clear(sim, e: Dictionary, pos: Vector2) -> bool:
 	return Grid.line_of_sight(e.walls, e.size, e.pos, pos) and not _smoky(sim, e.smokes, e.pos, pos)
 
 
-## 시야 거리. 밤·안개에는 짧고, 어두울 때 손전등이 달린 총을 들면 다시 길어진다
+## 밝은 자리까지의 시야 거리. 땅 위에서는 안개와 비에 짧아진다
 static func vision_range(sim) -> float:
-	return float(sim.rules.vision.range) * maxf(float(sim.cond.get("vision", 1.0)), Gunplay.handling(sim, "light", 0.0) if lit(sim) else 0.0)
+	return maxf(_unlit(sim), float(sim.rules.vision.range) * Lighting.most(sim, sim.floor_of(sim.player.pos) < 0, "vision"))
 
 
-## 어두운 곳에서 손전등을 켜고 있는지 (든 총에 달려 있으면 늘 켜진다)
+## 불빛이 없는 자리까지의 시야 거리. 밤과 지하에는 짧고, 손전등이 달린 총을 들면 다시 길어진다
+static func _unlit(sim) -> float:
+	var under: bool = sim.floor_of(sim.player.pos) < 0
+	var torch := minf(Gunplay.handling(sim, "light", 0.0), Lighting.clear(sim, under, "vision")) if lit(sim) else 0.0
+	return maxf(float(sim.rules.vision.range) * maxf(Lighting.dark(sim, under, "vision"), torch), float(sim.rules.vision.near_radius))
+
+
+## 그 자리에 선 사람이 내게 보이는 거리
+static func reach(sim, pos: Vector2) -> float:
+	return minf(vision_range(sim), maxf(_unlit(sim), float(sim.rules.vision.range) * Lighting.at(sim, pos)))
+
+
+## 어두운 곳에서 손전등을 켜고 있는지 (든 총에 달려 있으면 밤과 지하에서 늘 켜진다)
 static func lit(sim) -> bool:
-	return sim.cond.get("dark", false) and Gunplay.handling(sim, "light", 0.0) > 0.0
+	return (sim.cond.get("dark", false) or sim.floor_of(sim.player.pos) < 0 and not sim.glow.is_empty()) and Gunplay.handling(sim, "light", 0.0) > 0.0
 
 
 ## 내가 풀숲 안에 가만히 있는지
@@ -135,9 +150,9 @@ static func in_grass(sim, who: Dictionary) -> bool:
 	return not who.moving and Grid.at(sim.layout.walls, sim.layout.size, Grid.cell_of(who.pos)) == Grid.GRASS
 
 
-## 적이 나를 알아보는 거리 배율: 밤·안개에는 짧고(손전등 불빛은 그대로 들킨다), 풀숲에 숨으면 더 짧다
+## 적이 나를 알아보는 거리 배율: 어두운 자리와 안개에는 짧고(손전등 불빛은 그대로 들킨다), 풀숲에 숨으면 더 짧다
 static func hide_mult(sim) -> float:
-	return (1.0 if lit(sim) else float(sim.cond.get("enemy_vision", 1.0))) * (float(sim.rules.vision.grass_mult) if hidden(sim) else 1.0)
+	return (1.0 if lit(sim) else Lighting.seen(sim, sim.player.pos, "enemy_vision")) * (float(sim.rules.vision.grass_mult) if hidden(sim) else 1.0)
 
 
 ## a와 b 사이를 연막이 가리는지
