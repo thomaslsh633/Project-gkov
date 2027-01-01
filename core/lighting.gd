@@ -58,7 +58,7 @@ static func setup(sim) -> void:
 	for c in sim.layout.get("under", {}).get("breakers", []):
 		sim.breakers.append({"pos": sim.center(c), "cell": c, "on": true, "t": 0.0})
 	for l in sim.layout.get("lamps", []):
-		for c in [l.cell, l.twin]:
+		for c in [l.cell, l.twin] + ([Grid.cell_of(l.foot)] if l.has("foot") else []):
 			sim.lamp_on[c] = sim.lamps.size()
 		sim.lamps.append(l.duplicate())
 	if sim.lamps.is_empty():
@@ -67,10 +67,6 @@ static func setup(sim) -> void:
 		var g := PackedByteArray()
 		g.resize(sim.layout.size.x * sim.rows)
 		sim.glow.append(g)
-	sim.roofed.resize(sim.layout.size.x * sim.rows)
-	for b in sim.layout.buildings:
-		for i in b.rect.get_area():
-			sim.roofed[(b.rect.position.y + i / b.rect.size.x) * sim.layout.size.x + b.rect.position.x + i % b.rect.size.x] = 1
 	for l in sim.lamps:
 		if on(sim, l):
 			_lay(sim, l, l.layers)
@@ -90,13 +86,13 @@ static func powered(sim, row: int) -> bool:
 static func _lay(sim, l: Dictionary, layers: Array) -> void:
 	var cells: PackedInt32Array = l.cells
 	var lit: PackedByteArray = l.lit
-	var roofed: PackedByteArray = sim.roofed
+	var over: PackedByteArray = sim.over
 	for f in layers:
 		var g: PackedByteArray = sim.glow[f]
 		var air: bool = f > 0 and l.dir == Vector2i.ZERO  # 기둥의 등은 위층 높이에서도 땅을 밝히지만, 건물 안의 위층에는 닿지 않는다
 		for k in cells.size():
 			var c := cells[k]
-			if lit[k] > g[c] and not (air and roofed[c] == 1):
+			if lit[k] > g[c] and not (air and over[c] > 0):
 				g[c] = lit[k]
 		sim.glow[f] = g
 
@@ -121,8 +117,11 @@ static func _redo(sim, changed: Array, reshape := false) -> void:
 			continue
 		if changed.any(func(l): return sim.flat(l.pos).distance_to(sim.flat(o.pos)) < l.r + o.r + 1.0):
 			_lay(sim, o, o.layers.filter(func(f): return layers.has(f)))
+	var area := Rect2(sim.flat(changed[0].pos), Vector2.ZERO)
+	for l in changed:
+		area = area.merge(Rect2(sim.flat(l.pos), Vector2.ZERO).grow(l.r + 1.0))
 	for f in layers:
-		sim.events.append({"type": "light", "layer": f})
+		sim.events.append({"type": "light", "layer": f, "area": area})
 
 
 ## 칸 cell의 dir 쪽 문을 여닫았다: 그 앞뒤까지 빛이 닿던 등만 새어 나가는 빛이 달라진다
@@ -137,11 +136,11 @@ static func reshape(sim, cell: Vector2i, dir: Vector2i) -> void:
 		_redo(sim, near, true)
 
 
-## 총알이 a에서 b로 지나갔다. 등의 자리를 스치면 깨진다. 높이는 따지지 않는다: 위에서 보면 총알이 등을 지나간다
+## 총알이 a에서 b로 지나갔다. 등이나 그 기둥의 자리를 스치면 깨진다. 높이는 따지지 않는다: 위에서 보면 총알이 등을 지나간다
 static func graze(sim, a: Vector2, b: Vector2, mine: bool) -> void:
 	for p in [b, (a + b) / 2.0]:
 		var i: int = sim.lamp_on.get(Grid.cell_of(p), -1)
-		if i >= 0 and not sim.lamps[i].broken and Geometry2D.get_closest_point_to_segment(sim.lamps[i].pos, a, b).distance_to(sim.lamps[i].pos) <= float(sim.rules.light.hit):
+		if i >= 0 and not sim.lamps[i].broken and _spots(sim.lamps[i]).any(func(q): return Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q) <= float(sim.rules.light.hit)):
 			smash(sim, i, mine)
 
 
@@ -149,8 +148,13 @@ static func graze(sim, a: Vector2, b: Vector2, mine: bool) -> void:
 static func blast(sim, at: Vector2, radius: float) -> void:
 	for i in sim.lamps.size():
 		var l: Dictionary = sim.lamps[i]
-		if not l.broken and at.distance_to(l.pos) <= radius and Grid.line_of_sight(sim.layout.walls, sim.layout.size, at, l.pos):
+		if not l.broken and _spots(l).any(func(q): return at.distance_to(q) <= radius and Grid.line_of_sight(sim.layout.walls, sim.layout.size, at, q)):
 			smash(sim, i, false)
+
+
+## 맞으면 깨지는 자리: 등과 기둥 (경계등은 담의 안팎)
+static func _spots(l: Dictionary) -> Array:
+	return [l.pos, l.get("foot", l.pos)]
 
 
 static func smash(sim, i: int, mine: bool) -> void:
@@ -176,7 +180,7 @@ static func flip(sim, i: int) -> void:
 		for l in sim.lamps:
 			if l.row == row and on(sim, l):
 				_lay(sim, l, l.layers)
-		sim.events.append({"type": "light", "layer": row})
+		sim.events.append({"type": "light", "layer": row, "area": Rect2(0, 0, sim.layout.size.x, sim.rows)})
 	if not b.on:
 		var near: Array = sim.enemies.filter(func(e): return e.hp > 0.0 and e.state != "attack" and sim.db.enemies[e.id].behavior != "dummy" and sim.floor_of(e.pos) == sim.floor_of(b.pos))
 		near.sort_custom(func(p, q): return p.pos.distance_to(b.pos) < q.pos.distance_to(b.pos))

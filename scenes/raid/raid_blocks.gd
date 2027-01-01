@@ -18,6 +18,7 @@ const STORY := Grid.STORY
 const NEAR := 8.0            # 이 거리(m) 안의 건물은 안이 보인다. 카메라가 비스듬해 3층 건물이 그 뒤의 땅을 3.7m 가리니, 그보다는 넓어야 내가 안 가린다
 const KEEP := 1.0            # 열린 건물은 이만큼(m) 더 멀어지고
 const CLOSE_SEC := 1.0       # 이만큼(초) 지나야 닫힌다 (경계에서 깜빡이지 않게)
+const BLOCKING := 40.0    # 이보다 먼 건물(m)은 카메라를 가리지 못한다
 const CLEAR := 5.0           # 카메라와 나 사이에서 비워 두는 둘레 (m): 땅에서는 이만큼, 카메라 쪽으로 갈수록 좁아져
 const CLEAR_TOP := 0.8       # 카메라 높이에서는 이만큼
 const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
@@ -48,6 +49,7 @@ const BORES := 48
 const LAMP_Y := 1.95          # 벽등의 높이
 const POLE := 4.0             # 가로등의 높이
 const BULBS := {"room": Vector3(0.34, 0.16, 0.1), "hall": Vector3(1.2, 0.08, 0.1), "bay": Vector3(0.6, 0.22, 0.2), "bunker": Vector3(0.44, 0.2, 0.12)}  # 벽등의 [길이, 높이, 두께] (m)
+const GANG := [[-0.35, -0.42, 0.34], [-0.35, 0.42, 0.34], [0.25, -0.42, 0.0], [0.25, 0.42, 0.0]]  # 투광등 네 개의 자리 [앞, 옆, 위] (m)
 const RACK := Color(0.54, 0.54, 0.54)
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
@@ -72,7 +74,7 @@ var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 �
 var _things := {}            # 물건(layout.props의 번호) -> [블록 묶음, 첫 블록, 블록 수]
 var _mine := {}              # 물건이 차지한 칸: 콘크리트 엄폐물과 겹쳐 그리지 않게
 var _bores := {}             # 층의 블록 묶음 -> [그 층 석고 벽의 총알구멍 묶음, 다음 자리]
-var _lamps := {}             # 등(layout.lamps의 번호) -> [블록 묶음, 몇 번째 블록]. 차단기의 표시등은 "b0", "b1"…
+var _lamps := {}             # 등(layout.lamps의 번호) -> [블록 묶음, 몇 번째 블록부터, 몇 개]. 차단기의 표시등은 "b0", "b1"…
 var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) -> [블록 묶음, 몇 번째 블록]
 var _holes := {}             # 대상 이름 -> Vector4 (구멍이 서서히 열리고 닫히게)
 
@@ -140,7 +142,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				layers.append(props(_pyramid(b), _spire()))
 			_:
 				layers.append(props(_roof(b)))
-		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false, "top": 0, "left": 0.0, "lid": lid, "dim": 0.0, "lit": -2})
+		_houses.append({"rect": Rect2(b.rect), "layers": layers, "fades": layers.map(func(_l): return 0.0), "signs": signs, "open": false, "top": 0, "left": 0.0, "lid": lid, "dim": 0.0, "lit": -2, "cut": -1, "caps": [_cap(b.rect), _cap(b.rect)]})
 		for p in b.stairs:
 			for i in MapGen.WELL.x * MapGen.WELL.y:
 				_steps[p + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x)] = true
@@ -224,8 +226,10 @@ func update(dt: float, at: Vector2, story: int, near: float, show: Dictionary, r
 	_outdoor.visible = _ground_fade < 1.0
 	_outdoor.set_instance_shader_parameter("fade", _ground_fade)
 	for h in _houses:
-		var gap: float = h.kin.map(func(r): return at.distance_to(at.clamp(r.position, r.end))).min()
-		var k := -1 if gap == 0.0 else tops.find_custom(func(p): return h.kin.any(func(r): return r.has_point(Vector2(p.x, p.y))))
+		var gap := INF
+		for r in h.kin:
+			gap = minf(gap, at.distance_to(at.clamp(r.position, r.end)))
+		var k := -1 if gap == 0.0 or tops.is_empty() else tops.find_custom(func(p): return h.kin.any(func(r): return r.has_point(Vector2(p.x, p.y))))
 		h.left = maxf(0.0, h.left - dt)
 		if k >= 0 or story < 0 or gap <= near + (KEEP if h.open else 0.0):
 			h.top = int(tops[k].z) if k >= 0 else story
@@ -235,9 +239,12 @@ func update(dt: float, at: Vector2, story: int, near: float, show: Dictionary, r
 		if h.dim != dim:
 			h.dim = dim
 			h.layers[-1].set_instance_shader_parameter("dim", dim)
-		var cut: int = h.top + 1 if h.open else _cut(h, story, lens, [focus, Vector3(at.x, focus.y, at.y)]) if lens.is_finite() else h.layers.size()
+		var cut: int = h.top + 1 if h.open else _cut(h, story, lens, [focus, Vector3(at.x, focus.y, at.y)]) if gap < BLOCKING and lens.is_finite() else h.layers.size()
 		h.lid.visible = not h.open and cut < h.layers.size() and ride < 0
 		h.lid.position.y = cut * STORY
+		if h.cut != cut:
+			h.cut = cut
+			_shade(h)
 		for f in h.layers.size():
 			var goal := 1.0 if ride >= 0 or f >= cut else 0.0
 			if h.fades[f] == goal:
@@ -271,6 +278,10 @@ func update(dt: float, at: Vector2, story: int, near: float, show: Dictionary, r
 			_holes.erase(k)
 	var list := PackedVector4Array(_holes.values().slice(0, MAX_HOLES))
 	mat.set_shader_parameter("hole_count", list.size())
+	var low := INF
+	for o in list:
+		low = minf(low, o.y)
+	mat.set_shader_parameter("hole_low", low - 1.0 if list.size() > 0 else 0.0)
 	list.resize(MAX_HOLES)
 	mat.set_shader_parameter("holes", list)
 
@@ -468,7 +479,33 @@ func _thing(p: Dictionary) -> Array:
 	return range(many).map(func(k): return _box(q.grow(-0.05 * k), base + COVER_HEIGHT * k / many, base + COVER_HEIGHT * (k + 1) / many, COVER) + [Color(LOOK.get(p.kind, 0.0), 0, k)])
 
 
-## 등의 블록들. 맨 앞이 빛나는 부분
+## 해를 가리는 것은 보이는 맨 위층뿐이고, 그 아래와 걷힌 위는 상자(caps)가 대신 가린다. 층마다 블록이 수천 개라 모두 그림자로 그리면 느리다.
+## 지붕을 걷어도 방은 그늘지고 창으로만 볕이 든다
+func _shade(h: Dictionary) -> void:
+	for f in h.layers.size():
+		h.layers[f].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if f == h.cut - 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var spans := [[0.0, (h.cut - 1) * STORY - 0.1], [h.cut * STORY, (h.layers.size() - 1) * STORY + 0.2]]
+	for k in 2:
+		var high: float = spans[k][1] - spans[k][0]
+		h.caps[k].visible = high > 0.0
+		if h.caps[k].visible:
+			h.caps[k].scale.y = high
+			h.caps[k].position.y = spans[k][0] + high / 2.0
+
+
+## 그림자만 드리우는 상자
+func _cap(r: Rect2i) -> MeshInstance3D:
+	var out := MeshInstance3D.new()
+	out.mesh = BoxMesh.new()
+	out.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	out.scale = Vector3(r.size.x, 1.0, r.size.y)
+	out.position = Vector3(r.position.x + r.size.x / 2.0, 0.0, r.position.y + r.size.y / 2.0)
+	out.visible = false
+	add_child(out)
+	return out
+
+
+## 등의 블록들. 무늬가 있는 것이 빛나는 부분이고 맨 앞에 모여 있다
 func _lamp(l: Dictionary) -> Array:
 	var base := _level(l.cell.y) * STORY
 	var at := Vector2(l.cell.x + 0.5, l.cell.y % _rows + 0.5)
@@ -479,16 +516,25 @@ func _lamp(l: Dictionary) -> Array:
 		var s: Vector3 = BULBS[l.kind] / 2.0
 		var half := Vector2(s.x, s.z) if l.dir.x == 0 else Vector2(s.z, s.x)
 		return [_box(Rect2(at, Vector2.ZERO).grow_individual(half.x, half.y, half.x, half.y), base + LAMP_Y - s.y * 2.0, base + LAMP_Y, glass) + off]
-	var turn := Basis(Vector3.UP, -l.face.angle())  # x쪽이 비추는 쪽
-	var head: Vector2 = at + l.face * 0.9
-	return [[Transform3D(turn.scaled_local(Vector3(0.5, 0.14, 1.5) if l.kind == "gate" else Vector3(0.7, 0.08, 0.3)), Vector3(head.x, POLE - 0.06, head.y)), glass] + off,
-			[Transform3D(turn.scaled_local(Vector3(1.0, 0.08, 0.08)), Vector3(at.x + l.face.x * 0.5, POLE, at.y + l.face.y * 0.5)), RACK],
-			_box(Rect2(at, Vector2.ZERO).grow(0.07), 0.0, POLE, RACK)]
+	var head: Vector2 = l.head
+	var turn := Basis(Vector3.UP, -(head - l.foot).angle())  # x쪽이 비추는 쪽
+	var mid: Vector2 = (l.foot + head) / 2.0
+	var out := [[Transform3D(turn.scaled_local(Vector3(l.foot.distance_to(head) + 0.1, 0.08, 0.08)), Vector3(mid.x, POLE, mid.y)), RACK], _box(Rect2(l.foot, Vector2.ZERO).grow(0.07), 0.0, POLE, RACK)]
+	if l.kind != "gate":
+		return [[Transform3D(turn.scaled_local(Vector3(0.7, 0.08, 0.3)), Vector3(head.x, POLE - 0.06, head.y)), glass] + off] + out
+	for g in GANG:  # 네 등이 저마다 조금씩 바깥으로 벌어진다
+		var p: Vector2 = head + l.face * g[0] + l.face.orthogonal() * g[1]
+		out.push_front([Transform3D((turn * Basis(Vector3.UP, -signf(g[1]) * 0.3)).scaled_local(Vector3(0.38, 0.12, 0.46)), Vector3(p.x, POLE + g[2] - 0.06, p.y)), glass] + off)
+	for k in [0, 2]:  # 등 둘씩을 매단 가로대
+		var p: Vector2 = head + l.face * GANG[k][0]
+		out.append([Transform3D(turn.scaled_local(Vector3(0.07, 0.07, 1.1)), Vector3(p.x, POLE + GANG[k][2] + 0.04, p.y)), RACK])
+	return out
 
 
 ## 등 i(차단기는 "b번호")를 켜거나 끈다
 func light(i, on: bool) -> void:
-	_lamps[i][0].set_instance_custom_data(_lamps[i][1], Color(LOOK.lamp, float(on), 0))
+	for k in _lamps[i][2]:
+		_lamps[i][0].set_instance_custom_data(_lamps[i][1] + k, Color(LOOK.lamp, float(on), 0))
 
 
 ## 물건 i가 상했다. left: 남은 내구도 (1 = 멀쩡함, 0 = 부서져 사라짐)
@@ -653,14 +699,14 @@ func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i()) -> MultiM
 	var lamps: Array = _layout.get("lamps", []) if part.has_area() else []
 	for i in lamps.size():
 		if part.has_point(lamps[i].cell) and not _lamps.has(i):
-			_lamps[i] = [mm, boxes.size()]
+			_lamps[i] = [mm, boxes.size(), GANG.size() if lamps[i].kind == "gate" else 1]
 			boxes.append_array(_lamp(lamps[i]))
 	var breakers: Array = _layout.get("under", {}).get("breakers", []) if part.has_area() else []
 	for i in breakers.size():
 		if part.has_point(breakers[i]) and not _lamps.has("b%d" % i):
 			var q := Rect2(breakers[i].x + 0.5, breakers[i].y % _rows + Grid.HALF + 0.1, 0, 0)
 			var base := _level(breakers[i].y) * STORY
-			_lamps["b%d" % i] = [mm, boxes.size()]
+			_lamps["b%d" % i] = [mm, boxes.size(), 1]
 			boxes.append_array([_box(q.grow_individual(0.08, -0.08, 0.08, 0.14), base + 1.6, base + 1.7, RaidFx.GLOW.room) + [Color(LOOK.lamp, 1, 0)], _box(q.grow_individual(0.4, 0.1, 0.4, 0.1), base + 0.7, base + 1.8, DOOR)])
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true

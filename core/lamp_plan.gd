@@ -1,6 +1,6 @@
 ## 등의 배치. 지도를 만든 뒤 한 번, 생성기가 남긴 구역(MapGen.zones)과 담·길의 선을 따라 규칙대로 놓는다. 하나씩 손으로 놓는 등은 없다.
 ##  벽등: 작은 방은 벽 한가운데에 하나. 큰 방과 복도는 벽마다 그 가운데를 기준으로 좌우 대칭, 같은 간격. 문이나 창에 걸리면 마주 보는 짝과 함께 옮기거나 뺀다. 천장에는 달지 않는다
-##  경계등: 담의 곧은 마디마다 같은 간격으로 안쪽에. 투광등: 관문 양쪽에 하나씩. 가로등: 길 양쪽에 번갈아
+##  경계등: 담의 곧은 마디마다 같은 간격으로. 기둥은 담 안쪽에 서고 등은 담을 넘어 바깥을 비춘다. 투광등: 관문 양쪽에 하나씩. 가로등: 길 양쪽에 번갈아
 ## 종류(kind)마다 밝히는 거리(rules.json의 light.r)와 빛의 색(RaidFx.GLOW)이 다르다
 extends RefCounted
 
@@ -17,9 +17,11 @@ const SHIFTS := [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0]  # 문이나 �
 const SPACE := 7.0         # 기둥끼리의 가장 가까운 거리
 const GATE := 12.0         # 담 끝 사이가 이보다 좁으면 관문
 const INSIDE := 1.3        # 담에서 안쪽으로 떨어진 거리
+const OVER := 1.2          # 경계등이 담을 넘어 나간 거리
+const ARM := 0.9           # 그 밖의 기둥에서 등까지
 
 
-## [{kind, cell(지도 칸), twin(두 칸의 사이에 달렸으면 옆 칸, 아니면 cell), dir(붙은 벽 쪽. 기둥은 ZERO), face(기둥의 등이 보는 쪽), pos, r, row(격자의 몇째 층), layers(밝히는 층들), broken, cells, lit, turn}]
+## [{kind, cell(지도 칸), twin(두 칸의 사이에 달렸으면 옆 칸, 아니면 cell), dir(붙은 벽 쪽. 기둥은 ZERO), face(기둥의 등이 보는 쪽), pos(총알에 깨지는 자리), foot(기둥이 선 자리. 벽등은 없음), head(빛이 나는 자리), r, row(격자의 몇째 층), layers(밝히는 층들), broken, cells, lit, turn}]
 static func make(layout: Dictionary, rules: Dictionary, seed: int) -> Array:
 	var rng := RandomNumberGenerator.new()  # 상자와 적의 자리가 등 때문에 바뀌지 않게 따로
 	rng.seed = seed
@@ -134,7 +136,7 @@ static func _holds(layout: Dictionary, row: int, s: Array, dir: Vector2i) -> boo
 
 # ---------- 기둥 ----------
 
-## 경계등과 관문의 투광등. 도면이 없는 지도는 지도의 둘레가 담이다
+## 경계등과 관문의 투광등. 도면이 없는 지도는 지도의 둘레가 담이고, 그 밖이 없으니 안을 비춘다
 static func _fences(out: Array, layout: Dictionary, rules: Dictionary, rng: RandomNumberGenerator) -> void:
 	var w: int = layout.size.x
 	var h: int = layout.rows
@@ -156,7 +158,11 @@ static func _fences(out: Array, layout: Dictionary, rules: Dictionary, rng: Rand
 			var n := maxi(1, roundi(line[i].distance_to(line[i + 1]) / float(rules.gap.fence)))
 			var inward := _inward(line[i].lerp(line[i + 1], 0.5), line[i].direction_to(line[i + 1]), mid)
 			for k in n:
-				_pole(out, layout, "fence", line[i].lerp(line[i + 1], (2 * k + 1) / (2.0 * n)) + inward * INSIDE, inward, rules, rng)
+				var p: Vector2 = line[i].lerp(line[i + 1], (2 * k + 1) / (2.0 * n))
+				if layout.has("scenery"):
+					_pole(out, layout, "fence", p + inward * INSIDE, -inward, rules, rng, SPACE, p - inward * OVER)
+				else:
+					_pole(out, layout, "fence", p + inward * INSIDE, inward, rules, rng)
 
 
 static func _inward(at: Vector2, way: Vector2, mid: Vector2) -> Vector2:
@@ -189,20 +195,25 @@ static func _streets(out: Array, layout: Dictionary, rules: Dictionary, rng: Ran
 			_pole(out, layout, "street", (Vector2(i % n.x, i / n.x) + Vector2(0.5, 0.5)) * Vector2(layout.size.x, layout.rows) / Vector2(n), Vector2.DOWN, rules, rng, gap)
 
 
-## 기둥 하나. 건물(관문의 등은 초소 바로 옆까지)과 길, 막힌 칸, 다른 기둥에 가까우면(space) 세우지 않는다
-static func _pole(out: Array, layout: Dictionary, kind: String, at: Vector2, face: Vector2, rules: Dictionary, rng: RandomNumberGenerator, space := SPACE) -> void:
+## 기둥 하나. 건물(관문의 등은 초소 바로 옆까지)과 길, 막힌 칸, 다른 기둥에 가까우면(space) 세우지 않는다. over: 담을 넘어간 등의 자리
+static func _pole(out: Array, layout: Dictionary, kind: String, at: Vector2, face: Vector2, rules: Dictionary, rng: RandomNumberGenerator, space := SPACE, over := Vector2.INF) -> void:
 	var c := Vector2i(at.floor())
 	var p := Vector2(c) + Vector2(0.5, 0.5)
 	if not Rect2i(1, 1, layout.size.x - 2, layout.rows - 2).has_point(c) or Grid.at(layout.walls, layout.size, c) != Grid.OPEN or layout.buildings.any(func(b): return b.rect.grow(int(kind != "gate")).has_point(c)) \
-			or out.any(func(l): return Vector2(l.cell - c).length() < space) \
+			or out.any(func(l): return l.foot.distance_to(p) < space) \
 			or layout.get("scenery", {}).get("ways", []).any(func(w): return w.kind == "road" and range(w.line.size() - 1).any(func(i): return Geometry2D.get_closest_point_to_segment(p, w.line[i], w.line[i + 1]).distance_to(p) < w.width / 2.0)):
 		return
-	_add(out, layout, {"kind": kind, "cell": c, "twin": c, "dir": Vector2i.ZERO, "face": face, "row": 0, "layers": range(layout.size.y / layout.rows - layout.under.get("depth", 0))}, rules, rng)
+	if over.is_finite():
+		c = Vector2i(over.floor())
+		if not Rect2i(Vector2i.ZERO, Vector2i(layout.size.x, layout.rows)).has_point(c) or Grid.at(layout.walls, layout.size, c) == Grid.WALL:
+			return
+	_add(out, layout, {"kind": kind, "cell": c, "twin": c, "dir": Vector2i.ZERO, "face": face, "foot": p, "row": 0, "layers": range(layout.size.y / layout.rows - layout.under.get("depth", 0))}, rules, rng)
 
 
 static func _add(out: Array, layout: Dictionary, l: Dictionary, rules: Dictionary, rng: RandomNumberGenerator) -> void:
 	l.r = float(rules.r[l.kind])
 	l.pos = Vector2(l.cell + l.twin) / 2.0 + Vector2(0.5, 0.5) + Vector2(l.dir) * 0.38
+	l.head = l.pos - Vector2(l.dir) * 0.15 if l.dir != Vector2i.ZERO else l.pos if l.foot != l.pos else l.pos + l.face * ARM
 	l.broken = rng.randf() >= float(rules.working) and l.kind != "gate"  # 관문은 늘 양쪽이 환하다
 	Lighting.spread(layout.walls, layout.size, layout.rows, l)
 	out.append(l)

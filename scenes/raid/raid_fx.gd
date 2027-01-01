@@ -19,6 +19,10 @@ const GLOW := {  # 등의 종류(core/lamp_plan.gd)마다의 빛
 	"street": Color(1.0, 0.64, 0.28),                                # 길의 나트륨등: 주황
 	"room": Color(1.0, 0.8, 0.56), "hall": Color(0.78, 0.92, 1.0),  # 방의 백열전구: 누런빛, 복도의 형광등: 푸르스름한 흰빛
 	"bay": Color(0.74, 0.98, 0.88), "bunker": Color(0.98, 0.9, 0.62)}  # 창고의 수은등: 청록, 벙커의 방폭등: 옅은 노랑
+const NIGHT_HAZE := Color(0.11, 0.14, 0.24)   # 밤의 비와 안개
+const SUN := {"dawn": Color(1.0, 0.74, 0.66), "day": Color(1.0, 0.9, 0.74), "dusk": Color(1.0, 0.56, 0.28), "rain": Color(0.8, 0.88, 1.0), "fog": Color(0.95, 0.97, 1.0)}        # 햇빛: 시간대와 흐린 날씨
+const SHADE := {"dawn": Color(0.45, 0.5, 0.74), "day": Color(0.56, 0.61, 0.72), "dusk": Color(0.45, 0.45, 0.68), "rain": Color(0.55, 0.64, 0.72), "fog": Color(0.64, 0.7, 0.74)}  # 그늘에 드는 하늘빛
+const AWAY := {"dawn": Color(0.08, 0.1, 0.22), "day": Color(0.1, 0.13, 0.2), "dusk": Color(0.1, 0.08, 0.2), "rain": Color(0.06, 0.09, 0.14), "fog": Color(0.12, 0.15, 0.17)}   # 보이지 않는 자리에 섞는 색
 const LOCKED := Color(1.0, 0.16, 0.1)         # 잠긴 문의 표시등
 const GLOOM := Color(0.52, 0.62, 1.0)         # 어두운 곳을 물들이는 빛: 밤과 지하
 const ABYSS := Color(0.016, 0.02, 0.16)       # 어두운 곳에서 보이지 않는 자리와 빈 곳
@@ -407,27 +411,29 @@ func consume(events: Array, sim) -> void:
 				_noise(e, sim)
 
 
-## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다). flak: 적이 드론에게 쏜 총알 (높이가 있다)
-func draw_bullets(bullets: Array, can_see: Callable, flak := []) -> void:
+## 날아가는 총알: 머리는 총알 위치, 꼬리는 지나온 쪽으로 (쏜 자리보다 뒤로는 늘지 않는다). flak: 적이 드론에게 쏜 총알 (높이가 있다). late: 화면이 마지막 tick보다 뒤처진 시간(초)
+func draw_bullets(bullets: Array, can_see: Callable, flak := [], late := 0.0) -> void:
 	if _warm > 0:
 		_warm -= 1
 		return
 	var lines := _trails.duplicate()
 	for b in flak:
-		lines.append({"from": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - b.left, false), "mine": false})
+		lines.append({"from": b.pos, "dir": b.dir, "len": _trail_len(b.speed, float(b.w.range) - b.left, false), "speed": b.speed, "mine": false})
 	for b in bullets:
 		var mine: bool = b.by < 0
 		if not (mine or can_see.call(b)):
 			continue
 		if b.lofty:  # 자리는 평면, 높이는 땅에서 잰 것
-			lines.append({"from": Vector3(b.pos.x, b.alt, b.pos.y), "dir": Vector3(b.dir.x, b.slope, b.dir.y).normalized(), "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
+			lines.append({"from": Vector3(b.pos.x, b.alt, b.pos.y), "dir": Vector3(b.dir.x, b.slope, b.dir.y).normalized(), "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "speed": b.speed, "mine": mine})
 		else:
-			lines.append({"at": b.pos, "dir": b.dir, "alt": b.alt, "slope": b.slope, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "mine": mine})
+			lines.append({"at": b.pos, "dir": b.dir, "alt": b.alt, "slope": b.slope, "len": _trail_len(b.speed, float(b.w.range) - float(b.left), mine), "speed": b.speed, "mine": mine})
 	var mm := _tracers.multimesh
 	mm.visible_instance_count = mini(lines.size(), MAX_BULLETS)
 	for i in mm.visible_instance_count:
 		var t: Dictionary = lines[i]
-		mm.set_instance_transform(i, _line(t.from, t.dir, t.len) if t.has("from") else _line(place.call(t.at, t.alt), Vector3(t.dir.x, t.slope, t.dir.y), t.len))
+		var way: Vector3 = t.dir if t.has("from") else Vector3(t.dir.x, t.slope, t.dir.y)
+		var back: Vector3 = way * minf(t.speed * late, t.len) if i >= _trails.size() else Vector3.ZERO  # 이미 멈춘 것은 그 자리에
+		mm.set_instance_transform(i, _line((t.from if t.has("from") else place.call(t.at, t.alt)) - back, way, t.len))
 		mm.set_instance_color(i, TRACER if t.mine else TRACER_ENEMY)
 
 

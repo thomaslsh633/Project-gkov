@@ -12,8 +12,10 @@ const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const RaidLight = preload("res://scenes/raid/raid_light.gd")
+const RaidSky = preload("res://scenes/raid/raid_sky.gd")
 const SiteView = preload("res://scenes/raid/site_view.gd")
 const Grid = preload("res://core/grid.gd")
+const MapGen = preload("res://core/map_gen.gd")
 const Heights = preload("res://core/heights.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const Throwables = preload("res://core/throwables.gd")
@@ -34,12 +36,12 @@ const Style = preload("res://scenes/ui/ui_style.gd")
 const CAMERA_OFFSET := Vector3(0, 19, 9.5)  # 가파른 탑뷰: 화면 위아래로도 넓게, 캐릭터는 잘 보이게
 const CAMERA_YAW := deg_to_rad(25.0)  # 비스듬히 내려다본다: 북쪽 벽과 서쪽 벽의 면이 함께 보인다. 화면 방향 = 지도 방향을 이만큼 돌린 것
 const CAMERA_FOV := 48.0
+const FAR := 60.0         # 화면이 보는 자리에서 이보다 먼 것은 화면에 들어올 수 없다 (m)
 const MASK_PX := 10.0     # 시야 mask의 1m당 화소
 const MASK_M := 96.0      # mask가 덮는 한 변(m). 이보다 큰 지도에서는 눈을 따라 옮겨 다닌다
 const MASK_SLACK := 8.0   # 눈이 mask의 가운데에서 이만큼(m) 벗어나면 옮긴다. 1m 단위로 옮겨 그림이 떨리지 않는다
 const MASK_BLUR := 0.25   # 시야 경계를 흐리는 간격(m). 경계의 폭은 이것의 네 배쯤
-const FOG_DARK := 0.3      # 시야 밖을 어둡게 하는 정도 (밝기 70%)
-const FOG_NIGHT := 0.5     # 밤과 지하에서
+const FOG_DARK := 0.5      # 시야 밖을 어둡게 하는 정도 (밝기 50%)
 const BRIGHTER := Color(1.7, 1.6, 1.3)  # 어두운 곳에서 캐릭터를 둘레보다 밝게 그리는 배율: 묻히지 않게
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
 const PAINT_EVERY := 8    # 상자의 밝기는 이만큼의 프레임마다 다시 본다
@@ -57,7 +59,6 @@ const STORY_AT := Vector3(0, 1.5, 2.1)  # 말하는 사람의 앞(+Z)에서 본 
 const STORY_TURN := deg_to_rad(38.0)    # 비스듬히: 마주 선 내 등에 가리지 않게
 const STEP_TURN := 2.5    # 1m를 옮길 때 걸음 위상이 도는 각도(라디안). 실제로 옮긴 거리에 맞춰 발이 미끄러지지 않는다
 const HEAD_HEIGHT := 1.9  # 머리 꼭대기. 체력 막대는 화면에서 여기보다 조금 위에 그린다
-const SKY := Color(0.05, 0.05, 0.05)
 const VOID := Color.BLACK  # 지하 시설 바깥의 빈 곳
 const SHAKE_SEC := 0.12   # 피격 화면 흔들림
 const SHAKE_M := 0.12
@@ -79,20 +80,21 @@ var _lift := {}          # 층 선택 창을 연 엘리베이터 (sim.lifts의 �
 var _ride := -1          # 나를 태우고 움직이는 엘리베이터의 번호
 var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _mask_at := Vector2.ZERO  # mask의 왼쪽 위가 놓인 지도 자리
-var _env: Environment
-var _sun: DirectionalLight3D
-var _night := 0.0        # 어두운 정도 0 낮 ~ 1 밤과 지하
-var _level := 1.0        # 불빛이 없는 자리의 밝기: 땅 위는 시간과 날씨, 지하는 늘 어둡다
+var _sky := RaidSky.new()  # 해와 그늘, 안개
 var _glow := Texture2DArray.new()  # 등불의 밝기: 격자의 층마다 한 장 (sim.glow)
 var _soft: ShaderMaterial  # 시야 mask를 거르는 재질
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
-var _lights: Array = []  # 등불을 그리는 RaidLight: [내가 있는 층, 위층에서 내려다보이는 땅]
+var _lights: Array = []  # 등불 지도(RaidLight) 둘: 내가 있는 층과, 위층에서 내려다보이는 땅이나 땅에서 겨눈 위층
+var _plan := ImageTexture.new()  # 벽 칸 그림 (RaidLight.plan)
+var _replan := false     # 문이 여닫혀 낡았다
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
 var _opts := {}                  # 전역 설정 (start 참고)
 var _throw_mark: MeshInstance3D  # 던질 자리와 범위
+var _ticked := -1                # 마지막 tick이 돈 물리 프레임
+var _part := 1.0                 # 이 화면이 앞 tick(0)과 마지막 tick(1)의 어디쯤인지
 var _lamp: SpotLight3D           # 손전등
 var _drone := DroneView.new()
 var _flying := false             # 화면이 드론을 따라가는지 (Drone.piloting)
@@ -234,6 +236,7 @@ func _physics_process(dt: float) -> void:
 		if _input.has(k):
 			_input[k] = _input[k].rotated(-CAMERA_YAW)
 	sim.tick(dt, _input)
+	_ticked = Engine.get_physics_frames()
 	_state = sim.hud()
 	hud.show_state(_state, sim.events)
 	_fx.consume(sim.events, sim)
@@ -280,7 +283,8 @@ func _physics_process(dt: float) -> void:
 					_blocks.bore(e.at, e.alt, e.line)
 			"light":
 				_glow.update_layer(_glow_image(e.layer), e.layer)
-				_lights.map(func(l): l.change(e.layer))
+				_replan = true
+				_lights.map(func(l): l.change(e.layer, e.area))
 			"lamp":
 				_blocks.light(e.index, false)
 			"power":
@@ -303,6 +307,7 @@ func _process(dt: float) -> void:
 	if not _shot.is_empty():
 		_film(dt)
 		return
+	_part = Engine.get_physics_interpolation_fraction() if Engine.get_physics_frames() == _ticked else 1.0  # 멈춘 동안은 마지막 자리
 	_ride = Lift.riding(sim)
 	_place(_player, sim.player, sim.player.aiming or sim.player.trigger)
 	for i in _enemies.size():
@@ -330,17 +335,24 @@ func _process(dt: float) -> void:
 		_glide_from = _cam.position
 		hud.controls.release_all()  # 드론을 몰던 스틱이 그대로 내 걸음이 되지 않게
 	var eye := Senses.eye(sim)
-	var here: Vector2 = sim.flat(eye.pos)
+	var body: Dictionary = sim.drone if _flying else sim.player
+	var slip: Vector2 = _between(body) - body.pos  # 화면의 나(드론)는 마지막 tick의 자리보다 이만큼 뒤에 있다
+	var here: Vector2 = sim.flat(eye.pos) + slip
 	_story = Drone.band(sim) if _flying else sim.floor_of(sim.player.pos)
-	_daylight(Lighting.dark(sim, _story < 0, "light"))
-	_focus = Vector3(here.x, sim.drone.alt, here.y) if _flying else _player.position
+	if _sky.change(sim.cond, Lighting.dark(sim, _story < 0, "light"), _story < 0):
+		_show_sky()
+	var drone := Vector3.ZERO
+	if not sim.drone.is_empty():
+		var p := sim.flat(_between(sim.drone))
+		drone = Vector3(p.x, lerpf(sim.drone.get("was_alt", sim.drone.alt), sim.drone.alt, _part), p.y)
+	_focus = drone if _flying else _player.position
 	# 내 층보다 위는 건물이 걷혀 있어도 그리지 않는다. 가려지면 안 되는 것(나, 드론, 보이는 적, 가까운 상자·시체)은 벽을 깎아 보여 준다
 	var story := _story
 	var show := {"me": _hole(sim.player.pos, HOLE_BODY)}
 	_player.visible = not _flying or _on_view(sim.player.pos)  # 드론이 나보다 아래층 높이에 있으면 내 층은 걷혀 있다
 	_drone.visible = not sim.drone.is_empty() and sim.drone.story <= story and story >= 0 and _ride < 0
 	if _drone.visible:
-		_drone.follow(sim.drone, Drone.ground(sim), dt)
+		_drone.follow(sim.drone, drone, Drone.ground(sim), dt)
 		if _flying:
 			show.drone = Vector4(_focus.x, _focus.y, _focus.z, HOLE_BODY)
 	if _mate:
@@ -355,10 +367,10 @@ func _process(dt: float) -> void:
 		var c: Dictionary = sim.crates[i]
 		var full: bool = c.items == null or not c.items.is_empty()
 		if _crates[i] != null:
-			_crates[i].visible = full and _on_view(c.pos)
+			_crates[i].visible = full and _crates[i].position.distance_squared_to(_focus) < FAR * FAR and _on_view(c.pos)
 			if _crates[i].visible:
 				if (Engine.get_process_frames() + i) % PAINT_EVERY == 0:
-					_crates[i].material_override.albedo_color = _paint(c.pos) * lerpf(0.7 if c.get("pile", false) else 0.8, 0.4, _night)
+					_crates[i].material_override.albedo_color = _paint(c.pos) * lerpf(0.5 if c.get("pile", false) else 0.6, 0.4, _sky.gloom)
 			if c.get("pile", false):  # 엘리베이터 안에 버린 것은 함께 움직인다
 				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(c.pos):
@@ -376,7 +388,7 @@ func _process(dt: float) -> void:
 			show["station%d" % i] = _hole(sim.stations[i].pos, HOLE_CRATE)
 	var tops := _aimed_floor() + sim.enemies.filter(func(e): return e.seen and sim.floor_of(e.pos) > 0).map(func(e): return Vector3(e.pos.x, sim.flat(e.pos).y, sim.floor_of(e.pos)))
 	_blocks.update(dt, here, story, eye.far if _flying else minf(eye.far, RaidBlocks.NEAR), show, _ride, tops, _cam.position, _focus + Vector3(_lead.x, 0, _lead.y))
-	_update_fog(dt, story, eye)
+	_update_fog(dt, story, eye, slip, tops)
 	var aim := Gunplay.aim(sim)
 	var far: float = LOOK_AIM + aim.get("look", 0.0) if aim.get("aiming", false) or sim.player.trigger else LOOK_IDLE
 	var held: String = hud.controls.throwing()
@@ -397,12 +409,13 @@ func _process(dt: float) -> void:
 		_shake_t -= dt
 		_cam.position += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * SHAKE_M * _shake_t / SHAKE_SEC
 	sim.lens = _cam.position
-	hud.fx.set_origin(_screen(sim.player.pos))
+	var me := _screen(_between(sim.player))
+	hud.fx.set_origin(me)
 	if aim.is_empty() or not (aim.aiming or sim.player.trigger):
 		hud.show_aim({})
 	else:
 		hud.show_aim({
-			"origin": _screen(sim.player.pos), "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
+			"origin": me, "fan": PackedVector2Array(Array(aim.fan).map(_gun_level)), "end": _gun_level(aim.pos), "on_enemy": aim.enemy >= 0, "laser": aim.get("laser", false),
 			"foot": _cam.unproject_position(Vector3(aim.pos.x, Heights.feet(sim, sim.enemies[aim.enemy].pos) if aim.enemy >= 0 and sim.player.aim_in else 0.0, sim.flat(aim.pos).y)),
 			"story": "%d층" % (sim.player.aim_story + 1) if sim.player.aim_story != maxi(sim.floor_of(sim.player.pos), 0) or (sim.top_story > 0 and sim.player.story_pick >= 0) else "",
 		})
@@ -461,7 +474,7 @@ func _process(dt: float) -> void:
 				"ratio": e.hp / e.hp_max if e.hp < e.hp_max else -1.0, "mark": mark, "story": up, "fill": e.sus if e.glimpse else 1.0, "say": "" if lines.is_empty() else lines[k % lines.size()]})
 	hud.show_health_bars(bars)
 	_fx.draw_bullets(sim.bullets, func(b): return Senses.can_see_bullet(sim, b),
-			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))))
+			sim.flak.filter(func(b): return _flying or Senses.can_see(sim, Vector2(b.pos.x, b.pos.z))), (1.0 - _part) / Engine.physics_ticks_per_second)
 	_fx.draw_throws(sim.throws.filter(func(g): return _on_view(g.pos)))
 	_fx.draw_blasts(sim.blasts.filter(func(b): return _on_view(b.pos)))
 	_fx.draw_smokes(sim.smokes.filter(func(s): return _on_view(s.pos)))
@@ -470,15 +483,17 @@ func _process(dt: float) -> void:
 		_cam.set_cull_mask_value(f + 2, (level == story if story < 0 else level >= 0 and level <= story) and _ride < 0)
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
-	_env.background_color = (SKY if outside and not hud.home else VOID).lerp(RaidFx.ABYSS, _night)
+	_sky.env.background_color = _sky.away if outside and not hud.home else VOID.lerp(RaidFx.ABYSS, _sky.gloom)
 	_fx.follow_weather(here + _lead, sim.time_left <= RaidHud.STORM_SEC, outside and not hud.home)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
 	var away := PackedVector2Array()
 	for k in _enemies.size():
 		var e: Dictionary = sim.enemies[k]
-		e.shown = _fx.in_view.call(_at(e.pos, AIM_HEIGHT))  # 화면 밖의 적은 멀리서 쏘지 못한다
-		if e.hp > 0.0 and e.state == "attack" and e.act != "flee" and not e.aerial and not _flying:
+		if e.hp <= 0.0:
+			continue
+		e.shown = sim.flat(e.pos).distance_squared_to(here) < FAR * FAR and _fx.in_view.call(_at(e.pos, AIM_HEIGHT))  # 화면 밖의 적은 멀리서 쏘지 못한다
+		if e.state == "attack" and e.act != "flee" and not e.aerial and not _flying:
 			var p := _screen(e.pos)
 			if not view.has_point(p):
 				away.append(p)
@@ -503,11 +518,11 @@ func _process(dt: float) -> void:
 
 
 ## 보이는 영역을 mask 뷰포트에 흰 다각형으로 그린다. 바닥의 안개 판이 이것을 흐리게 읽는다.
-func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
+func _update_fog(dt: float, story: int, eye: Dictionary, slip: Vector2, tops: Array) -> void:
 	if hud.home:  # 거점은 어디든 다 보인다
 		_ground_fog.visible = false
 		return
-	var at := sim.flat(eye.pos)
+	var at := sim.flat(eye.pos) + slip
 	var room := Vector2(sim.layout.size.x, sim.rows) - _mask_size()
 	var off := at - _mask_at - _mask_size() / 2.0
 	if maxf(absf(off.x), absf(off.y)) > MASK_SLACK:
@@ -525,33 +540,31 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	_soft.set_shader_parameter("full", eye.full)
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
-	var gloom := lerpf(FOG_DARK, FOG_NIGHT, _night)
-	_ground_fog.material_override.set_shader_parameter("darkness", gloom)
-	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else gloom)
-	if _night > 0.0:
-		_lights[0].update(story if story >= 0 else story + sim.layout.size.y / sim.rows, _mask_at, _mask_size())
-		_lights[1].update(0 if story > 0 else -1, _mask_at, _mask_size())
+	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
+	if _sky.night > 0.0:
+		var rows := [posmod(story, sim.layout.size.y / sim.rows)]
+		if story > 0 or story == 0 and not tops.is_empty() and tops[0].z > 0.0:
+			rows.append(0 if story > 0 else int(tops[0].z))
+		if _replan:
+			_replan = false
+			_plan.update(RaidLight.plan(sim))
+		RaidLight.follow(_lights, rows, Vector2(_focus.x + _lead.x, _focus.z + _lead.y))
 	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
+	_ground_fog.material_override.set_shader_parameter("layer", posmod(mini(story, 0), sim.layout.size.y / sim.rows))
 
 
-## 불빛이 없는 자리의 밝기를 바꾼다: 지하로 내려가면 어두워진다
-func _daylight(level: float) -> void:
-	if level == _level:
-		return
-	_level = level
-	_night = clampf((1.0 - level) * 2.0, 0.0, 1.0)
-	var tone := Color.WHITE.lerp(RaidFx.GLOOM, _night)
-	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * level * tone
-	_sun.light_energy = level
-	_sun.light_color = tone
-	_ground_fog.material_override.set_shader_parameter("tint", Color.BLACK.lerp(RaidFx.ABYSS, _night))
-	_blocks.mat.set_shader_parameter("level", level)
+## 하늘이 바뀌었다: 지하로 내려가면 해가 없다
+func _show_sky() -> void:
+	for k in ["level", "night", "away"]:
+		_blocks.mat.set_shader_parameter(k, _sky.get(k))
+		_ground_fog.material_override.set_shader_parameter(k, _sky.get(k))
 
 
 ## 그 자리에 선 것을 둘레의 햇빛보다 몇 배 밝게, 어떤 색으로 그릴지 (등불 아래)
 func _paint(pos: Vector2) -> Color:
-	var c: Color = _lights[int(int(pos.y) / sim.rows == _lights[1].row)].tint(pos) * 0.8 * _night if _night > 0.0 else Color.BLACK
-	return Color.WHITE.lerp(BRIGHTER, _night) + Color(c.r / RaidFx.GLOOM.r, c.g / RaidFx.GLOOM.g, c.b, 0.0)
+	var c: Color = _lights[int(int(pos.y) / sim.rows == _lights[1].row)].tint(pos) * 0.8 * _sky.night if _sky.night > 0.0 else Color.BLACK
+	var tone := Color.WHITE.lerp(RaidFx.GLOOM, _sky.gloom)
+	return Color.WHITE.lerp(BRIGHTER, _sky.gloom) + Color(c.r / tone.r, c.g / tone.g, c.b, 0.0)
 
 
 func _show_lamps() -> void:
@@ -563,6 +576,14 @@ func _show_lamps() -> void:
 
 func _glow_image(layer: int) -> Image:
 	return Image.create_from_data(sim.layout.size.x, sim.rows, false, Image.FORMAT_R8, sim.glow[layer])
+
+
+## 칸마다 그 위의 건물: 외벽이 덮는 층수 + 바닥판의 수 * 16 (cutaway.gdshader의 roofs)
+func _roofs() -> Image:
+	var out := Image.create_empty(sim.layout.size.x, sim.rows, false, Image.FORMAT_R8)
+	for b in sim.layout.get("buildings", []):
+		out.fill_rect(b.rect, Color8(MapGen.covered(b) + b.floors * 16, 0, 0))
+	return out
 
 
 func _mask_size() -> Vector2:
@@ -616,7 +637,7 @@ func _screen_edge(at: Vector3, shown: bool, always: bool) -> Vector2:
 ## 사격각의 점: 닿은 곳이 계단이어도 위아래로 꺾이지 않게 내 총구에서 총의 기울기대로 뻗은 자리에 놓는다
 func _gun_level(p: Vector2) -> Vector2:
 	var off: Vector2 = p - sim.player.pos
-	return _cam.unproject_position(_at(sim.player.pos, AIM_HEIGHT) + Vector3(off.x, sim.player.slope * off.length(), off.y))
+	return _cam.unproject_position(_at(_between(sim.player), AIM_HEIGHT) + Vector3(off.x, sim.player.slope * off.length(), off.y))
 
 
 ## 보이지 않는 적의 소리: 캐릭터 둘레에 그 방향을 띄운다. 가까울수록, 큰 소리일수록 선명하다
@@ -688,9 +709,15 @@ func _after_transfer(r: Dictionary) -> void:
 	_show_window(r.get("reason", ""))
 
 
+## 화면에 보일 자리: 앞 tick과 지금 tick의 사이. 화면의 프레임이 tick(초당 60번)과 어긋나도 걸음이 고르게 보인다. 층을 옮기면 바로 간다
+func _between(actor: Dictionary) -> Vector2:
+	var was: Vector2 = actor.get("was", actor.pos)
+	return was.lerp(actor.pos, _part) if was.distance_squared_to(actor.pos) < 1.0 else actor.pos
+
+
 func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
 	var was := node.position
-	node.position = _at(actor.pos, actor.get("perch", 0) * RaidBlocks.STORY)
+	node.position = _at(_between(actor), actor.get("perch", 0) * RaidBlocks.STORY)
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
 	_phase[node] = _phase.get(node, 0.0) + Vector2(node.position.x - was.x, node.position.z - was.z).length() * STEP_TURN
 	node.pose(_phase[node], 0.7 * (minf(1.0, actor.vel.length() / 1.5) if actor.has("vel") else float(actor.moving)), 1.0 if aim else 0.0)
@@ -704,17 +731,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var L: Dictionary = sim.layout
 	var ground := Vector2(L.size.x, sim.rows)  # 한 층의 크기
 	var window := _mask_size()
-	var env := WorldEnvironment.new()
-	_env = Environment.new()
-	env.environment = _env
-	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = SKY
-	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(0.5, 0.5, 0.5)
-	add_child(env)
-	_sun = DirectionalLight3D.new()
-	_sun.rotation_degrees = Vector3(-60, 30, 0)
-	add_child(_sun)
+	add_child(_sky)
+	_sky.setup(_opts.get("fx_low", false))
 	_cam = Camera3D.new()
 	_cam.fov = CAMERA_FOV
 	_cam.rotation = Vector3(-atan2(CAMERA_OFFSET.y, CAMERA_OFFSET.z), CAMERA_YAW, 0)
@@ -728,7 +746,7 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_blocks.mat.set_shader_parameter("glow", _glow)
 	_blocks.mat.set_shader_parameter("ground", ground)
 	_blocks.mat.set_shader_parameter("layers", maxi(sim.glow.size(), 1))
-	_blocks.mat.set_shader_parameter("deep", 0 if sim.glow.is_empty() else L.under.get("depth", 0))
+	_blocks.mat.set_shader_parameter("roofs", ImageTexture.create_from_image(_roofs()))
 	_blocks.mat.set_shader_parameter("lamp", RaidFx.LAMP)
 	_show_lamps()
 	_grass()
@@ -756,20 +774,20 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var mask := _mask_view(soft.size, soft)
 	_blocks.mat.set_shader_parameter("mask", mask)
 	_blocks.mat.set_shader_parameter("size", window)
-	for name in ["", "_low"]:  # 내가 있는 층과, 위층에서 내려다보이는 땅
-		var light := RaidLight.new()
-		add_child(light)
-		light.setup(sim, _blocks.mat, name)
-		_blocks.mat.set_shader_parameter("rays" + name, _mask_view(window * RaidLight.PX, light.pen))
-		light.pen.get_parent().render_target_update_mode = SubViewport.UPDATE_DISABLED
-		_lights.append(light)
-	var fog_mesh := PlaneMesh.new()
-	fog_mesh.size = ground + Vector2.ONE * (SiteView.BEYOND * 2.0 if L.has("scenery") else 0.0)
 	var fog_mat := ShaderMaterial.new()
 	fog_mat.shader = preload("res://scenes/raid/vision_fog.gdshader")
 	fog_mat.set_shader_parameter("mask", mask)
 	fog_mat.set_shader_parameter("size", window)
+	fog_mat.set_shader_parameter("ground", ground)
 	fog_mat.set_shader_parameter("darkness", FOG_DARK)
+	_plan.set_image(RaidLight.plan(sim))
+	for name in ["", "_low"]:
+		var light := RaidLight.new()
+		add_child(light)
+		light.setup(sim, [_blocks.mat, fog_mat], name, _plan)
+		_lights.append(light)
+	var fog_mesh := PlaneMesh.new()
+	fog_mesh.size = ground + Vector2.ONE * (SiteView.BEYOND * 2.0 if L.has("scenery") else 0.0)
 	_ground_fog = _add_mesh(fog_mesh, fog_mat, Vector3(ground.x / 2.0, 0.03, ground.y / 2.0))
 
 	_pile_mesh.size = Vector3(0.5, 0.2, 0.5)

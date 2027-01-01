@@ -83,7 +83,7 @@ var prop_on := {}        # 칸 -> props의 번호
 var lamps: Array = []    # 등 (LampPlan.make의 항목)
 var lamp_on := {}        # 등이 있는 칸 -> lamps의 번호
 var glow: Array = []     # 격자의 층마다 칸마다 등불의 밝기 0~255 (PackedByteArray). 등이 없는 지도면 비어 있다
-var roofed := PackedByteArray()  # 평면의 칸마다 건물이 서 있는지 (등이 있는 지도만)
+var over := PackedByteArray()  # 평면의 칸마다 그 위의 건물: layout.buildings의 번호 + 1, 야외는 0
 var breakers: Array = [] # 지하 층의 차단기 {pos, cell, on, t(꺼진 앞에 적이 있은 시간)}
 var stations: Array = [] # 거점의 시설 {name, page, rect, pos} (core/base_map.gd). 레이드에는 없다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
@@ -125,6 +125,11 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	rows = layout.get("rows", layout.size.y)
 	if not layout.get("under", {}).is_empty():
 		under_row = layout.size.y - rows * layout.under.depth
+	over.resize(layout.size.x * rows)
+	for k in layout.get("buildings", []).size():
+		var r: Rect2i = layout.buildings[k].rect
+		for i in r.get_area():
+			over[(r.position.y + i / r.size.x) * layout.size.x + r.position.x + i % r.size.x] = k + 1
 	Props.setup(self)
 	if p_layout.is_empty():
 		layout.lamps = LampPlan.make(layout, rules.light, seed)
@@ -220,6 +225,11 @@ func tick(dt: float, input: Dictionary) -> void:
 	if time_left <= 0.0:
 		_end("died")
 		return
+	for a in [player] + enemies + npcs + [ally, drone]:
+		if not a.is_empty():
+			a.was = a.pos  # 화면은 앞 tick과 지금 tick의 사이를 그린다
+	if not drone.is_empty():
+		drone.was_alt = drone.alt
 	Lift.update(self, dt)
 	RaidPlayer.update(self, dt, {} if Drone.piloting(self) else input)  # 드론을 조종하는 동안 몸은 그 자리에 서 있다
 	thinks = 1
@@ -250,9 +260,11 @@ func tick(dt: float, input: Dictionary) -> void:
 	Gunplay.update_flak(self, dt)
 	Lighting.update(self, dt)
 	Drone.update(self, dt, input)  # 이번 tick에 내가 맞았는지 본 다음
+	var inside: bool = layout.get("inside", false)  # 거점에는 시야각이 없다
+	var eye := Senses.eye(self)
 	for e in enemies:
 		e.flare_t -= dt
-		e.seen = e.hp > 0.0 and (layout.get("inside", false) or Senses.can_see(self, e.pos, e.flare_t > 0.0))  # 거점에는 시야각이 없다
+		e.seen = e.hp > 0.0 and (inside or Senses.can_see(self, e.pos, e.flare_t > 0.0, eye))
 	_update_extract(dt)
 	if player.hp <= 0.0:
 		_end("died")

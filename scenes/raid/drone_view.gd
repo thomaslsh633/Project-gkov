@@ -7,7 +7,6 @@ const SPIN := 40.0      # 날개가 도는 빠르기 (라디안/초)
 var _body := Node3D.new()
 var _shade := MeshInstance3D.new()
 var _wings: Array = []
-var _was := Vector2.ZERO
 
 
 func _init() -> void:
@@ -31,15 +30,14 @@ func _init() -> void:
 	add_child(_shade)
 
 
-## d: RaidSim.drone, ground: 바로 아래 땅이나 지붕의 높이
-func follow(d: Dictionary, ground: float, dt: float) -> void:
-	_body.position = Vector3(d.pos.x, d.alt, d.pos.y)
+## d: RaidSim.drone, at: 화면에 보일 자리, ground: 바로 아래 땅이나 지붕의 높이
+func follow(d: Dictionary, at: Vector3, ground: float, dt: float) -> void:
+	_body.position = at
 	_body.rotation.y = lerp_angle(_body.rotation.y, atan2(d.facing.x, d.facing.y), minf(1.0, dt * 10.0))
-	_body.rotation.x = lerpf(_body.rotation.x, TILT if d.pos.distance_to(_was) > 0.01 else 0.0, minf(1.0, dt * 8.0))
-	_was = d.pos
+	_body.rotation.x = lerpf(_body.rotation.x, TILT if d.pos.distance_to(d.get("was", d.pos)) > 0.01 else 0.0, minf(1.0, dt * 8.0))
 	for w in _wings:
 		w.rotation.y += SPIN * dt
-	_shade.position = Vector3(d.pos.x, ground + 0.06, d.pos.y)
+	_shade.position = Vector3(at.x, ground + 0.06, at.z)
 
 
 static func _block(parent: Node3D, size: Vector3, at: Vector3, light: float) -> MeshInstance3D:

@@ -38,11 +38,9 @@ static func on_stairs(sim, at: Vector2) -> bool:
 
 ## 그 자리를 덮는 건물 (야외면 빈 사전)
 static func house(sim, at: Vector2) -> Dictionary:
-	var p: Vector2 = sim.flat(at)
-	for b in sim.layout.get("buildings", []):
-		if Rect2(b.rect).has_point(p):
-			return b
-	return {}
+	var c := Grid.cell_of(sim.flat(at))
+	var k: int = sim.over[c.y * sim.layout.size.x + c.x] if c.x >= 0 and c.x < sim.layout.size.x else 0
+	return sim.layout.buildings[k - 1] if k > 0 else {}
 
 
 ## 그 자리의 바닥 높이. 계단에서는 오르내린 만큼 다르다 (지하는 0)

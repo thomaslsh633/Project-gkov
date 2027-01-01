@@ -33,7 +33,7 @@ static func band(db: Dictionary, hour: int) -> Dictionary:
 static func condition(db: Dictionary, sky: Dictionary) -> Dictionary:
 	var a := band(db, int(sky.hour))
 	var b: Dictionary = db.conditions[sky.weather]
-	var out := {"name": "%s · %s" % [a.name, b.name], "enemy_hearing": a.enemy_hearing * b.enemy_hearing}
+	var out := {"name": "%s · %s" % [a.name, b.name], "band": a.id, "weather": b.id, "enemy_hearing": a.enemy_hearing * b.enemy_hearing}
 	for k in ["vision", "enemy_vision", "light"]:
 		out[k] = minf(a[k], b[k])
 	out.clear_vision = b.vision  # 등불 아래에서도 날씨는 가린다 (core/lighting.gd)

@@ -88,9 +88,10 @@ static func _corners_of(r: Rect2) -> PackedVector2Array:
 
 
 ## 가까운 원(near) 안은 방향과 상관없이, 그 밖은 시야각·시야 거리 안만 보인다. 벽과 연막 뒤는 보이지 않는다.
-## flare: 총구 불빛에 드러난 사람이나 빛나는 총알이라 어둠을 따지지 않는다
-static func can_see(sim, pos: Vector2, flare := false) -> bool:
-	var e := eye(sim)
+## flare: 총구 불빛에 드러난 사람이나 빛나는 총알이라 어둠을 따지지 않는다. e: 여럿을 잴 때 한 번만 구한 eye(sim)
+static func can_see(sim, pos: Vector2, flare := false, e := {}) -> bool:
+	if e.is_empty():
+		e = eye(sim)
 	var to: Vector2 = sim.toward(e.pos, pos)
 	if not _in_view(e, to) or not flare and to.length() > maxf(e.dark, e.full * Lighting.at(sim, pos)):
 		return false

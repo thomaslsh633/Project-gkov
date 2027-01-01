@@ -31,6 +31,8 @@ const ResultScreen = preload("res://scenes/ui/result_screen.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const Raid = preload("res://scenes/raid/raid.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
+const RaidSky = preload("res://scenes/raid/raid_sky.gd")
+const RaidLight = preload("res://scenes/raid/raid_light.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
@@ -171,6 +173,9 @@ func _initialize() -> void:
 		_test_props_screen_065()
 		_test_lamps_066()
 		_test_lamp_plan_067()
+		_test_sky_068()
+		_test_light_map_068()
+		_test_between_068()
 		_test_lighting_screen_066()
 		_test_aim_fan_035()
 		_test_height_aim_049()
@@ -5282,7 +5287,7 @@ func _test_lift_screen_026() -> void:
 	for i in 60:
 		raid._physics_process(1.0 / 30.0)
 	raid._process(1.0 / 30.0)
-	check(raid._ride == 0 and not raid._surface.visible and raid._env.background_color == Raid.VOID and hud._progress_label.text == "3층으로 이동 중", "이동 중: 바깥은 빈 곳, 진행 표시")
+	check(raid._ride == 0 and not raid._surface.visible and raid._sky.env.background_color == Raid.VOID and hud._progress_label.text == "3층으로 이동 중", "이동 중: 바깥은 빈 곳, 진행 표시")
 	for i in 60:
 		raid._physics_process(1.0 / 30.0)
 	raid._process(1.0 / 30.0)
@@ -5636,7 +5641,7 @@ func _test_camera_030() -> void:
 			check(raid._lead.length() > 4.0, "쏘는 동안에도 앞을 봄")
 			hud.controls.pads.fire.set_held(false)
 		# 화면 밖 적 화살표와 피격 호는 캐릭터 자리에서 잰다
-		check(hud.fx.origin.distance_to(raid._screen(sim.player.pos)) < 0.01, "방향 표시의 기준은 캐릭터")
+		check(hud.fx.origin.distance_to(raid._screen(raid._between(sim.player))) < 0.01, "방향 표시의 기준은 캐릭터")
 		raid.free()
 	check(range(8).all(func(i): return far.mod_2x[i] > far[""][i] + 0.7) and is_equal_approx(snappedf(far.mod_2x[0], 0.1), 10.5), "배율을 달면 더 멀리: %s" % [far])
 
@@ -7916,7 +7921,7 @@ func _test_ally_raid_screen_053() -> void:
 			step.call(2)
 		var bar := func(): return hud._bars.items.filter(func(b): return b.id == Gunplay.ALLY)
 		check(hud._ally.visible and hud._ally_name.text == "소프카" and hud._ally_what.text == "" and hud._order_name.text == "따라오기" and hud._ally_hp.value == 100.0 and raid._mate.visible, "동료 판과 모습")
-		check(raid._mate.position.distance_to(raid._at(sim.ally.pos)) < 0.01 and bar.call().size() == 1, "모습과 체력 막대가 제자리")
+		check(raid._mate.position.distance_to(raid._at(raid._between(sim.ally))) < 0.01 and bar.call().size() == 1, "모습과 체력 막대가 제자리")
 		check(not hud._ally.get_global_rect().intersects(hud._hp.get_parent().get_parent().get_global_rect()) and not hud._ally.get_global_rect().intersects(hud.fx.exit_area), "판은 체력 판과 탈출 표시에 겹치지 않음")
 		# 동료가 알린 적: 화면 안이면 그 자리, 화면 밖이면 가장자리. 내가 보거나 시간이 지나면 사라진다
 		var foe: Dictionary = sim.enemies[0]
@@ -8528,7 +8533,7 @@ func _test_lighting_066() -> void:
 		L.lamps = []
 		var rng := RandomNumberGenerator.new()
 		for c in [Vector2i(9, 10), Vector2i(20, 4)]:
-			LampPlan._add(L.lamps, L, {"cell": c, "twin": c, "dir": Vector2i.ZERO, "kind": "street", "face": Vector2.ZERO, "row": 0, "layers": [0]}, rules, rng)
+			LampPlan._add(L.lamps, L, {"cell": c, "twin": c, "dir": Vector2i.ZERO, "kind": "street", "face": Vector2.ZERO, "foot": Vector2(c) + Vector2(0.5, 0.5), "row": 0, "layers": [0]}, rules, rng)
 		var s = RaidSim.new(db, "factory", kit, 1, L, {}, cond)
 		s.enemies = []
 		return s
@@ -8684,7 +8689,14 @@ func _test_lamp_plan_067() -> void:
 			row.sort_custom(func(a, b): return a.pos.x < b.pos.x)
 			var gaps: Array = range(row.size() - 1).map(func(i): return row[i].pos.distance_to(row[i + 1].pos))
 			check(row.size() >= 14 and gaps.max() - gaps.min() < 2.5 and absf(gaps[0] - float(db.rules.light.gap.fence)) < 2.0, "담의 경계등은 같은 간격 %s" % [gaps])
-			check(row.all(func(l): return Geometry2D.get_closest_point_to_segment(l.pos, long[0], long[1]).y < l.pos.y and l.face.y > 0.9), "경계등은 담 안쪽에서 안을 비춤")
+			check(row.all(func(l):
+				return Geometry2D.get_closest_point_to_segment(l.foot, long[0], long[1]).y < l.foot.y and l.pos.y < Geometry2D.get_closest_point_to_segment(l.pos, long[0], long[1]).y and l.face.y < -0.9 and not Grid.line_of_sight(L.walls, L.size, l.foot, l.pos)), "경계등의 기둥은 담 안쪽, 등은 담 바깥")
+			check(row.all(func(l): return not l.cells.has(Grid.cell_of(l.foot).y * L.size.x + Grid.cell_of(l.foot).x)), "경계등은 담 안쪽을 비추지 않음")
+			var i: int = sim.lamps.find(row.filter(func(l): return not l.broken)[0])
+			Lighting.graze(sim, sim.lamps[i].foot + Vector2(-0.5, 0), sim.lamps[i].foot + Vector2(0.5, 0), true)
+			check(sim.lamps[i].broken, "경계등은 담 안쪽에서 기둥을 쏴도 깨짐")
+		else:
+			check(sim.lamps.all(func(l): return l.kind != "fence" or l.face.dot(Vector2(L.size.x, sim.rows) / 2.0 - l.pos) > 0.0), "담 밖이 없는 지도의 경계등은 안을 비춤")
 	var w := {"at": Vector2i(5, 5), "along": Vector2i.RIGHT, "size": 12, "deep": 6}
 	var M := _room_layout(28, 21)
 	M.merge({"rows": 21, "under": {}})
@@ -8693,6 +8705,123 @@ func _test_lamp_plan_067() -> void:
 	check(at.call() == [[3.0, 9.0]], "12m 벽에는 둘 %s" % [at.call()])
 	Grid.put_side(M.walls, M.size, Vector2i(7, 5), Vector2i.UP, Grid.WINDOW)
 	check(at.call() == [[3.5, 8.5]], "한쪽이 창에 걸리면 짝이 함께 비킴 %s" % [at.call()])
+
+
+## 시간대와 날씨마다의 하늘. 새벽·낮·저녁의 맑은 날에만 그림자, 흐리면 안개, 밤과 지하는 군청
+func _test_sky_068() -> void:
+	var sky := RaidSky.new()
+	sky.setup(false)
+	var seen := {}
+	for hour in [6, 12, 19, 23]:
+		for w in ["clear", "rain", "fog"]:
+			var c := Weather.condition(db, {"hour": hour, "weather": w})
+			sky.level = -1.0
+			check(sky.change(c, c.light, false) and not sky.change(c, c.light, false), "%s: 바뀔 때만 다시 맞춤" % c.name)
+			check(sky.sun.shadow_enabled == (hour != 23 and w == "clear"), "%s: 그림자 %s" % [c.name, sky.sun.shadow_enabled])
+			check(sky.env.fog_enabled == (w != "clear" or hour in [6, 19]) and sky.env.fog_density <= 1.0, "%s: 안개 %.2f" % [c.name, sky.env.fog_density])
+			check((sky.night > 0.0) == (hour != 12) and sky.gloom == (1.0 if hour == 23 else 0.0), "%s: 등불 %.1f, 군청 %.1f" % [c.name, sky.night, sky.gloom])
+			seen[[sky.sun.light_color, sky.sun.light_energy, sky.env.ambient_light_color, sky.env.fog_density]] = true
+			check(sky.change(c, float(db.rules.light.under.light), true) and not sky.sun.shadow_enabled and not sky.env.fog_enabled and sky.gloom == 1.0, "%s: 지하에는 해도 안개도 없음" % c.name)
+	check(seen.size() == 12, "시간대와 날씨 열둘이 저마다 다름 %d" % seen.size())
+	sky.free()
+	sky = RaidSky.new()
+	sky.setup(true)
+	var day := Weather.condition(db, {"hour": 12, "weather": "clear"})
+	sky.change(day, day.light, false)
+	check(not sky.sun.shadow_enabled and sky.sun.light_energy > RaidSky.BANDS.day.sun, "저사양 모드: 그림자 없이 해만 세게")
+	sky.free()
+	check(db.conditions.values().all(func(k): return not k.has("from") or k.id == "night" or RaidSky.BANDS.has(k.id)) and RaidSky.BANDS.keys().all(func(k): return RaidFx.SUN.has(k) and RaidFx.SHADE.has(k) and RaidFx.AWAY.has(k)), "밤이 아닌 시간대마다 해와 색이 있음")
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "factory", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, day)
+	var b: Dictionary = view.sim.layout.buildings[0]
+	view.sim.player.pos = Vector2(b.rect.get_center()) + Vector2(0.5, 0.5)
+	for i in 40:
+		view._process(1.0 / 30.0)
+	var h: Dictionary = view._blocks._houses[0]
+	var box := func(c): return AABB(c.position - c.scale / 2.0, c.scale)
+	var cap: AABB = box.call(h.caps[1])
+	check(h.fades[-1] == 1.0 and not h.layers[-1].visible and h.caps[1].visible and not h.caps[0].visible and h.caps[1].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY, "지붕을 걷으면 상자가 대신 해를 가림")
+	check(h.layers.map(func(l): return l.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON) == range(h.layers.size()).map(func(f): return f == 0), "내가 있는 층만 제 그림자를 드리움")
+	check(is_equal_approx(cap.position.y, Grid.STORY) and is_equal_approx(cap.end.y, (h.layers.size() - 1) * Grid.STORY + 0.2) and is_equal_approx(cap.position.x, b.rect.position.x) and is_equal_approx(cap.end.z, b.rect.end.y), "상자는 걷힌 층들의 자리 %s" % cap)
+	var shut: Dictionary = view._blocks._houses.filter(func(o): return not o.open)[0]
+	check(shut.cut == shut.layers.size() and shut.layers[-1].cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON and not shut.caps[1].visible and is_equal_approx(box.call(shut.caps[0]).end.y, (shut.layers.size() - 1) * Grid.STORY - 0.1), "닫힌 건물은 지붕과 그 아래 상자가 가림")
+	view.queue_free()
+
+
+## 등불 지도: 층 전체를 조각으로 나눠 한 번만 그리고, 달라진 둘레만 다시 그린다
+func _test_light_map_068() -> void:
+	var code: String = load("res://scenes/raid/lamp_map.gdshader").code
+	check(code.contains("const int MAX = %d;" % RaidLight.MOST) and code.contains("vec4 spots[%d]" % RaidLight.MOST), "셰이더가 받는 등의 수가 같음")
+	var shut := range(8).filter(func(k): return not Lighting.PASS[k])
+	check(code.contains("return " + " || ".join(shut.map(func(k): return "kind == %d" % k)) + ";"), "빛을 막는 경계가 규칙과 같음 %s" % [shut])
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "depot", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, db.conditions.night)
+	view.set_physics_process(false)
+	var sim = view.sim
+	sim.enemies.map(func(e): e.hp = 0.0)
+	check(RaidLight.plan(sim).get_data() == sim.layout.walls, "벽 칸 그림은 격자 그대로")
+	var step := func(n: int):
+		for i in n:
+			view._process(1.0 / 30.0)
+	var of := func(r: int): return view._lights.filter(func(l): return l.row == r)
+	step.call(1)
+	var land = of.call(0)[0]
+	var first: int = land._done.size()
+	step.call(40)
+	var whole: Dictionary = land._done.duplicate()
+	check(first == RaidLight.QUICK and whole.size() > first and whole.keys().all(func(t): return not Rect2(Vector2(t) * RaidLight.TILE, Vector2.ONE * RaidLight.TILE).grow(RaidLight.AHEAD * 1.5).has_point(sim.player.pos) == false), "가까운 조각부터 %d개, 다 그리면 %d개" % [first, whole.size()])
+	step.call(3)
+	check(land._done == whole and land._view.render_target_update_mode != SubViewport.UPDATE_ALWAYS, "다 그리면 더 그리지 않음")
+	for f in sim.layout.size.y / sim.rows:
+		land._turn(f)
+		var most: int = land._near.values().reduce(func(m, l): return maxi(m, l.size()), 0)
+		check(most <= RaidLight.MOST, "%d층: 한 조각에 닿는 등 %d" % [f, most])
+	land._turn(0)
+	step.call(41)
+	var home: Dictionary = sim.layout.buildings.filter(func(o): return o.rect.has_point(Vector2i(150, 110)))[0]
+	sim.player.pos = Vector2(150.5, 110.5 + sim.rows)
+	step.call(41)
+	check(of.call(0) == [land] and land._halo.visible and of.call(1).size() == 1 and of.call(1)[0]._halo.visible, "2층에 오르면 2층과 땅을 함께 보임")
+	var lamp: int = range(sim.lamps.size()).filter(func(i): return sim.lamps[i].row == 1 and not sim.lamps[i].broken and sim.lamps[i].head.distance_to(sim.player.pos) < 30.0)[0]
+	var l: Dictionary = sim.lamps[lamp]
+	var up = of.call(1)[0]
+	var was: Array = up._done.keys()
+	sim.events.clear()
+	var at: Vector2 = l.get("foot", l.pos)
+	Lighting.graze(sim, at + Vector2(-0.3, -0.3), at + Vector2(0.3, 0.3), true)
+	var told: Array = sim.events.filter(func(e): return e.type == "light")
+	check(l.broken and told.size() == 1 and told[0].layer == 1, "등이 깨지면 그 층을 알림 %s" % [told])
+	up.change(1, told[0].area)
+	var gone: Array = was.filter(func(t): return not up._done.has(t))
+	check(not gone.is_empty() and gone.size() < was.size() and gone.all(func(t): return told[0].area.intersects(Rect2(t * RaidLight.TILE, Vector2.ONE * RaidLight.TILE))), "그 둘레만 다시 그림 %d/%d" % [gone.size(), was.size()])
+	var tops := view._roofs()
+	var c: Vector2i = home.rect.get_center()
+	check(tops.get_pixel(c.x, c.y).r8 == MapGen.covered(home) + home.floors * 16 and tops.get_pixel(118, 152).r8 == 0, "칸마다 그 위의 건물")
+	view.free()
+
+
+## 화면은 앞 tick과 지금 tick의 사이를 그린다: 프레임이 tick과 어긋나도 걸음이 고르다
+func _test_between_068() -> void:
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "factory", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, {})
+	view.set_physics_process(false)
+	var sim = view.sim
+	sim.enemies.map(func(e): e.hp = 0.0)
+	var me: Dictionary = sim.player
+	var from: Vector2 = me.pos
+	sim.tick(1.0 / 60.0, {"move": Vector2.RIGHT})
+	check(me.was == from and me.pos != from, "앞 tick의 자리를 남김")
+	view._part = 0.25
+	check(view._between(me).is_equal_approx(from.lerp(me.pos, 0.25)), "그 사이의 자리")
+	view._process(1.0 / 60.0)
+	check(view._part == 1.0 and view._player.position.is_equal_approx(view._at(me.pos)), "tick이 멈춰 있으면 마지막 자리")
+	view._part = 0.5
+	me.pos += Vector2(0, 30)
+	check(view._between(me) == me.pos, "층을 옮기거나 멀리 가면 바로")
+	view.free()
 
 
 func _test_lighting_screen_066() -> void:
@@ -8706,27 +8835,29 @@ func _test_lighting_screen_066() -> void:
 	check(blocks._lamps.size() == sim.lamps.size() + sim.breakers.size(), "등과 차단기마다 블록 %d" % blocks._lamps.size())
 	var off: Array = sim.lamps.filter(func(l):
 		var box: Transform3D = blocks._lamp(l)[0][0]
-		return Vector2(box.origin.x, box.origin.z).distance_to(sim.flat(l.pos)) > 1.0 or floori(box.origin.y / Grid.STORY) != sim.floor_of(l.pos) + int(l.dir == Vector2i.ZERO))
+		return Vector2(box.origin.x, box.origin.z).distance_to(sim.flat(l.head)) > 0.6 or floori(box.origin.y / Grid.STORY) != sim.floor_of(l.pos) + int(l.dir == Vector2i.ZERO))
 	check(off.is_empty(), "등은 제 층 제자리에 그려짐 %s" % [off.slice(0, 2)])
+	check(sim.lamps.all(func(l): return blocks._lamps[sim.lamps.find(l)][2] == blocks._lamp(l).filter(func(q): return q.size() > 2).size()) and sim.lamps.filter(func(l): return l.kind == "gate").all(func(l): return blocks._lamp(l).slice(0, 4).all(func(q): return q.size() > 2)), "관문의 투광등은 등이 넷, 나머지는 하나")
 	check(view._glow.get_layers() == sim.glow.size() and view._glow.get_width() == sim.layout.size.x and view._glow.get_height() == sim.rows, "밝기는 층마다 한 장")
 	view._physics_process(1.0 / 30.0)
 	view._process(1.0 / 30.0)
-	check(view._level == 1.0 and view._sun.light_energy == 1.0 and view._paint(sim.player.pos) == Color.WHITE, "낮의 땅 위는 밝음")
+	check(view._sky.level == 1.0 and view._sky.night == 0.0 and view._paint(sim.player.pos) == Color.WHITE, "낮의 땅 위는 밝음")
 	var b: Dictionary = sim.breakers[0]
 	sim.player.pos = b.pos
 	view._physics_process(1.0 / 30.0)
 	view._process(1.0 / 30.0)
-	check(is_equal_approx(view._level, float(db.rules.light.under.light)) and is_equal_approx(view._sun.light_energy, view._level), "지하로 내려가면 어두워짐")
-	var drawn: Array = view._lights[0].around
-	check(view._lights[0].row == b.cell.y / sim.rows and not drawn.is_empty() and drawn.all(func(a): return int(a[1].y) / sim.rows == view._lights[0].row), "내 층의 등만 그림 %d" % drawn.size())
-	check(view._lights[1].around.is_empty(), "지하에서는 땅의 등을 그리지 않음")
+	check(is_equal_approx(view._sky.level, float(db.rules.light.under.light)) and is_equal_approx(view._sky.sun.light_energy, view._sky.level), "지하로 내려가면 어두워짐")
+	var mine = view._lights.filter(func(l): return l.row == b.cell.y / sim.rows)[0]
+	var near: Array = mine._near.values().reduce(func(all, l): return all + l, [])
+	check(not near.is_empty() and near.all(func(a): return int(a[1].y) / sim.rows == mine.row), "내 층의 등만 그림 %d" % near.size())
+	check(view._lights.all(func(l): return l._halo.visible == is_same(l, mine)), "지하에서는 땅의 등을 그리지 않음")
 	var lit: Color = view._paint(b.pos)
 	check(lit.r > Raid.BRIGHTER.r and lit.g > Raid.BRIGHTER.g, "등불 아래의 캐릭터는 밝음 %s" % lit)
 	check(view._soft.get_shader_parameter("layer") == float(b.cell.y / sim.rows) and view._soft.get_shader_parameter("dark") < 10.0, "시야 그림자도 밝기를 따름")
 	Lighting.flip(sim, 0)
 	view._physics_process(1.0 / 30.0)
 	view._process(1.0 / 30.0)
-	check(view._paint(b.pos).is_equal_approx(Raid.BRIGHTER) and not view._lights[0].around.any(func(a): return a[3] != null), "차단기를 내리면 캐릭터도 어두움 %s" % view._paint(b.pos))
+	check(view._paint(b.pos).is_equal_approx(Raid.BRIGHTER) and not near.any(func(a): return a[3] >= 0 and mine._on(a)), "차단기를 내리면 캐릭터도 어두움 %s" % view._paint(b.pos))
 	view.free()
 
 

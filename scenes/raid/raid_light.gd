@@ -1,5 +1,6 @@
-## 어두운 곳(밤, 지하)의 등불: 등마다 벽에 막힌 모양을 구해 종류마다의 색으로 그림 한 장(rays)에 겹쳐 그린다. 벽·바닥의 셰이더(cutaway)가 이것을 읽는다.
-## 그림은 시야 그림(mask)과 같은 자리를 덮고, 한 층만, 바뀔 때만 다시 그린다(내 층과 땅에 하나씩). 그 밖의 층은 밝기(sim.glow)만 쓴다. 보이는 것만 다루고, 누가 보이는지는 core/lighting.gd가 정한다
+## 어두운 곳(밤, 지하, 새벽과 저녁)의 등불 지도. 한 층 전체를 덮는 그림 한 장에 등마다의 색과 벽에 가린 그늘을 담고, 벽·바닥의 셰이더(cutaway)가 읽는다.
+## 등은 움직이지 않으니 그림을 조각(TILE)으로 나눠 가까운 것부터 한 번씩만 그려 둔다. 걷는 동안에는 새로 가까워진 조각만, 등이 깨지거나 문이 여닫히면 그 둘레만 다시 그린다.
+## 그늘은 GPU가 잰다 (lamp_map.gdshader). 보이는 것만 다루고, 누가 보이는지는 core/lighting.gd가 정한다
 extends Node3D
 
 const Grid = preload("res://core/grid.gd")
@@ -7,34 +8,50 @@ const Lighting = preload("res://core/lighting.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
 
-const PX := 8.0              # 1m를 그리는 픽셀 수
-const SPREAD := 0.28         # 등의 길이의 절반(m): 이만큼 벌린 세 점에서 비춰 그림자의 가장자리가 부드럽다
+const PX := 8                # 1m를 그리는 화소 수. 오는 방향은 그 절반
+const TILE := 16             # 조각의 한 변 (m)
+const MOST := 40             # 한 조각에 닿는 등의 가장 많은 수 (lamp_map.gdshader의 MAX). 넘치면 먼 것부터 뺀다
+const AHEAD := 34.0          # 보는 자리에서 이 거리(m) 안의 조각을 그려 둔다. 화면 구석까지의 거리보다 길다
+const QUICK := 4             # 층을 옮긴 직후 한 프레임에 그리는 조각 수. 그 뒤로는 하나씩
+const SPREAD := 0.4          # 등의 크기의 절반(m): 그늘의 가장자리가 부드러운 정도
 const FORCE := {"gate": 1.1, "fence": 1.5, "bunker": 0.7}  # 등의 세기. 없으면 1
 const LOCK_R := 2.6          # 잠긴 문의 붉은 등이 닿는 거리 (m)
-const ARM := 0.9             # 기둥에서 등까지 (RaidBlocks의 모양과 같다)
-const TURNS := 32            # 모퉁이가 없는 쪽으로도 둘레를 나누는 수
-const BUDGET := 4000         # 한 프레임에 모양을 구하는 데 쓰는 시간 (마이크로초)
-const MARGIN := 10.0         # 그림 밖의 등도 이 거리까지는 그림 안을 비춘다
 
 var sim
-var pen := Node2D.new()      # rays 그림을 그리는 것. 뷰포트는 raid.gd가 만든다
-var mat: ShaderMaterial      # 벽과 바닥의 재질
+var mats: Array = []         # 지도를 읽는 재질: 벽과 바닥, 안개 판
 var slot := ""               # 셰이더의 rays와 here의 뒤에 붙는 이름
-var around: Array = []       # 지금 그린 등 [색, 자리(지도), r, 기둥인지(잠긴 문은 null), 번호]
-var _shapes := {}            # 등의 번호(잠긴 문은 "d번호") -> [turn, 모양들 [점, 비율, 순서]]
+var row := -99               # 그린 층 (격자의 몇째 층)
+var _view := SubViewport.new()
+var _pens: Array = []        # 조각을 그리는 판 [색, 방향]
+var _near := {}              # 조각 -> 닿는 등 [색, 자리(지도), r, 번호(잠긴 문은 -1 - 문의 번호), 보는 쪽, 그쪽만 비추는지]
+var _done := {}              # 그려 둔 조각
+var _fresh := 0              # 빠르게 그릴 남은 조각 수
 var _halo := MultiMeshInstance3D.new()
-var row := -99              # 그린 층 (격자의 몇째 층)
-var _corner := Vector2.INF   # 그림의 왼쪽 위가 놓인 자리
-var _dirty := true
-var _left := false           # 아직 모양을 구하지 못한 등이 있다
 
 
-func setup(p_sim, p_mat: ShaderMaterial, p_slot: String) -> void:
+## walls: 벽 칸 그림 (plan). 두 지도가 함께 쓴다
+func setup(p_sim, p_mats: Array, p_slot: String, walls: Texture2D) -> void:
 	sim = p_sim
-	mat = p_mat
+	mats = p_mats
 	slot = p_slot
-	pen.material = _shader("res://scenes/raid/lamp_rays.gdshader")
-	pen.draw.connect(_draw_rays)
+	_view.size = Vector2i(sim.layout.size.x, sim.rows * 3 / 2) * PX  # 위에 색, 아래에 오는 방향
+	_view.disable_3d = true
+	_view.transparent_bg = true  # 네 채널을 모두 쓴다
+	_view.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_view)
+	for i in QUICK:
+		var pair := []
+		for ways in [false, true]:
+			var pen := ColorRect.new()
+			pen.material = _shader("res://scenes/raid/lamp_map.gdshader")
+			pen.material.set_shader_parameter("walls", walls)
+			pen.material.set_shader_parameter("ways", ways)
+			_view.add_child(pen)
+			pair.append(pen)
+		_pens.append(pair)
+	for m in mats:
+		m.set_shader_parameter("rays" + slot, _view.get_texture())
 	var quad := QuadMesh.new()
 	quad.material = _shader("res://scenes/raid/halo.gdshader")
 	_halo.multimesh = MultiMesh.new()
@@ -51,110 +68,153 @@ static func _shader(path: String) -> ShaderMaterial:
 	return out
 
 
-## 격자의 f째 층에서 등이 깨지거나 켜지고 꺼졌다, 또는 문이 여닫혔다
-func change(f: int) -> void:
-	_dirty = _dirty or f == row
+## 벽 칸 그림: 칸마다 Grid의 한 바이트
+static func plan(sim) -> Image:
+	return Image.create_from_data(sim.layout.size.x, sim.layout.size.y, false, Image.FORMAT_R8, sim.layout.walls)
 
 
-## 격자의 f째 층(-1이면 끈다)을 corner에서부터 그린다. 바뀐 것이 없으면 아무 일도 하지 않는다
-func update(f: int, corner: Vector2, window: Vector2) -> void:
-	if sim.glow.is_empty() or not (_dirty or _left or f != row or corner != _corner):
-		return
-	_dirty = false
-	row = f
-	_corner = corner
-	mat.set_shader_parameter("here" + slot, row if row >= 0 else -99)
-	_halo.visible = row >= 0
-	if row < 0:
-		around.clear()
-		_left = false
-		return
-	_gather(Rect2(corner, window).grow(MARGIN))
-	pen.position = -corner * PX
-	pen.scale = Vector2.ONE * PX
-	pen.queue_redraw()
-	pen.get_parent().render_target_update_mode = SubViewport.UPDATE_ONCE
+## lights(지도 두 장)로 층 rows(격자의 몇째 층들, 둘까지)를 보인다. 이미 그려 둔 층은 그대로 쓴다. at: 화면이 보는 자리(평면)
+static func follow(lights: Array, rows: Array, at: Vector2) -> void:
+	for r in rows:
+		if not lights.any(func(l): return l.row == r):
+			lights.filter(func(l): return not l.row in rows)[0]._turn(r)
+	for l in lights:
+		l._halo.visible = l.row in rows
+		if l._halo.visible:
+			l._paint(at)
 
 
-## 그릴 등을 모은다. 새로 구할 모양이 많으면 가까운 것부터 구하고 나머지는 다음 프레임으로 미룬다
-func _gather(window: Rect2) -> void:
-	var from := Time.get_ticks_usec()
+## 등이 깨지거나 켜지고 꺼졌다, 또는 문이 여닫혔다. area: 달라진 자리(평면)
+func change(f: int, area: Rect2) -> void:
+	if f == row:
+		for t in _done.keys():
+			if area.intersects(Rect2(t * TILE, Vector2.ONE * TILE)):
+				_done.erase(t)
+		_shine()
+
+
+func _turn(r: int) -> void:
+	row = r
+	_done.clear()
+	_near.clear()
 	var top := Vector2(0, row * sim.rows)
-	var want := []  # [번호, turn, 색, r, 빛이 나는 점들, 자리, 기둥인지]
 	for i in sim.lamps.size():
 		var l: Dictionary = sim.lamps[i]
-		if l.row == row and window.has_point(l.pos - top) and Lighting.on(sim, l):
-			var pole: bool = l.dir == Vector2i.ZERO
-			var at: Vector2 = l.pos + (l.face * ARM if pole else Vector2(l.dir) * -0.15)
-			var along: Vector2 = l.face.orthogonal() if pole else Vector2(l.dir).orthogonal()
-			want.append([i, l.turn, RaidFx.GLOW[l.kind] * FORCE.get(l.kind, 1.0), l.r + 1.0, [-1, 0, 1].map(func(k): return at + along * SPREAD * k), at, pole])
+		if l.row == row:
+			_spread([RaidFx.GLOW[l.kind] * FORCE.get(l.kind, 1.0), l.head, l.r + 1.0, i, l.face if l.dir == Vector2i.ZERO else -Vector2(l.dir), l.kind == "fence"], top)
 	for i in sim.doors.size():
 		var d: Dictionary = sim.doors[i]
-		if d.key != "" and not d.open and d.cell.y / sim.rows == row and window.has_point(Vector2(d.cell) - top):
-			var at: Vector2 = sim.center(d.cell) + Vector2(d.dir) * 0.5
-			for side in [0.25, -0.25]:
-				want.append(["d%d%s" % [i, side], 0, RaidFx.LOCKED, LOCK_R, [at + Vector2(d.dir) * side], at, null])
-	var mid := window.get_center() + top
-	want.sort_custom(func(a, b): return a[5].distance_squared_to(mid) < b[5].distance_squared_to(mid))
-	around.clear()
-	_left = false
-	for w in want:
-		if _shapes.get(w[0], [-1])[0] != w[1]:
-			if Time.get_ticks_usec() - from > BUDGET:
-				_left = true
-				continue
-			_shapes[w[0]] = [w[1], w[4].map(func(p): return _shape(p, w[3]))]
-		around.append([w[2], w[5], w[3], w[6], w[0]])
+		if d.key != "" and d.cell.y / sim.rows == row:
+			for side in [1.0, -1.0]:
+				_spread([RaidFx.LOCKED, sim.center(d.cell) + Vector2(d.dir) * (0.5 + side * 0.25), LOCK_R, -1 - i, Vector2(d.dir) * side, false], top)
+	for m in mats:
+		m.set_shader_parameter("here" + slot, row)
+	_view.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	_fresh = QUICK * 4
+	_shine()
 
 
-## at에서 벽에 가리지 않고 닿는 자리의 둘레 [점들, 등에서 잰 비율, 삼각형의 순서]
-func _shape(at: Vector2, r: float) -> Array:
-	var angles := []
-	for i in TURNS:
-		angles.append(-PI + TAU * i / TURNS)
-	var line: PackedVector2Array = sim.corners[floori(at.y / sim.rows)]
-	for p in line.slice(line.bsearch(Vector2(at.x - r, -INF)), line.bsearch(Vector2(at.x + r, INF))):
-		if p.distance_squared_to(at) < r * r:
-			var a: float = (p - at).angle()
-			angles.append_array([wrapf(a - 0.002, -PI, PI), wrapf(a + 0.002, -PI, PI)])
-	angles.sort()
-	var pts := PackedVector2Array([at])
-	var uv := PackedVector2Array([Vector2.ZERO])
-	var order := PackedInt32Array()
-	for a in angles:
-		var d := Vector2.from_angle(a)
-		var go: float = minf(Grid.ray(sim.layout.walls, sim.layout.size, at, d, r) + 0.2, r)  # 벽 속까지 조금 들어가 벽면도 밝다
-		pts.append(at + d * go)
-		uv.append(d * go / r)
-	for i in range(1, pts.size()):
-		order.append_array([0, i, i % (pts.size() - 1) + 1])
-	return [pts, uv, order]
+func _spread(a: Array, top: Vector2) -> void:
+	var r := Rect2(a[1] - top, Vector2.ZERO).grow(a[2])
+	for y in range(maxi(0, floori(r.position.y / TILE)), ceili(r.end.y / TILE)):
+		for x in range(maxi(0, floori(r.position.x / TILE)), ceili(r.end.x / TILE)):
+			_near.get_or_add(Vector2i(x, y), []).append(a)
 
 
-func _draw_rays() -> void:
+## 앱을 내렸다 올리면 그려 둔 그림이 사라지는 기기가 있다
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED:
+		_done.clear()
+
+
+func _on(a: Array) -> bool:
+	return Lighting.on(sim, sim.lamps[a[3]]) if a[3] >= 0 else not sim.doors[-1 - a[3]].open
+
+
+## at 둘레의 아직 그리지 않은 조각을 가까운 것부터 몇 개 그린다
+func _paint(at: Vector2) -> void:
+	var want := []
+	var from := Vector2i(((at - Vector2.ONE * AHEAD) / TILE).floor()).max(Vector2i.ZERO)
+	var to := Vector2i(((at + Vector2.ONE * AHEAD) / TILE).ceil()).min(Vector2i(ceili(float(sim.layout.size.x) / TILE), ceili(float(sim.rows) / TILE)))
+	for y in range(from.y, to.y):
+		for x in range(from.x, to.x):
+			if not _done.has(Vector2i(x, y)):
+				want.append(Vector2i(x, y))
+	if want.is_empty():
+		return
+	want.sort_custom(func(a, b): return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(at / TILE) < (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(at / TILE))
+	var n := mini(want.size(), QUICK if _fresh > 0 else 1)
+	_fresh -= n
 	var top := Vector2(0, row * sim.rows)
-	for a in around:
-		var shapes: Array = _shapes[a[4]][1]
-		for s in shapes:
-			RenderingServer.canvas_item_add_triangle_array(pen.get_canvas_item(), s[2], Transform2D(0, -top) * s[0], PackedColorArray([Color(a[0] / float(shapes.size()), 1.0)]), s[1])
-	var bulbs := around.filter(func(a): return a[3] != null)  # 잠긴 문의 붉은 등은 번지지 않는다
+	for i in QUICK:
+		for pen in _pens[i]:
+			pen.visible = i < n
+		if i < n:
+			_done[want[i]] = true
+			_fill(_pens[i], want[i], top)
+	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _fill(pair: Array, tile: Vector2i, top: Vector2) -> void:
+	var near: Array = _near.get(tile, []).filter(_on)
+	if near.size() > MOST:
+		var mid := top + (Vector2(tile) + Vector2(0.5, 0.5)) * TILE
+		near.sort_custom(func(a, b): return a[1].distance_squared_to(mid) < b[1].distance_squared_to(mid))
+		near.resize(MOST)
+	var spots := PackedVector4Array()
+	var tones := PackedVector4Array()
+	var faces := PackedVector4Array()
+	for a in near:
+		spots.append(Vector4(a[1].x, a[1].y - top.y, a[2], SPREAD if a[3] >= 0 else 0.1))
+		tones.append(Vector4(a[0].r, a[0].g, a[0].b, float(a[5])))
+		faces.append(Vector4(a[4].x, a[4].y, 0, 0))
+	for list in [spots, tones, faces]:
+		list.resize(MOST)
+	var span := (Vector2(sim.layout.size.x, sim.rows) - Vector2(tile) * TILE).min(Vector2.ONE * TILE)
+	pair[0].position = Vector2(tile) * TILE * PX
+	pair[0].size = span * PX
+	pair[1].position = Vector2(tile) * TILE * PX / 2.0 + Vector2(0, sim.rows * PX)
+	pair[1].size = span * PX / 2.0
+	for pen in pair:
+		var set_to: Callable = pen.material.set_shader_parameter
+		set_to.call("top", int(top.y))
+		set_to.call("from", Vector2(tile) * TILE)
+		set_to.call("span", span)
+		set_to.call("count", near.size())
+		set_to.call("spots", spots)
+		set_to.call("tones", tones)
+		set_to.call("faces", faces)
+
+
+## 켜진 등마다의 번짐
+func _shine() -> void:
+	var bulbs := []  # [자리, 높이, 크기, 색]
+	for l in sim.lamps:
+		if l.row != row or not Lighting.on(sim, l):
+			continue
+		var c: Color = RaidFx.GLOW[l.kind] * FORCE.get(l.kind, 1.0)
+		if l.kind == "gate":
+			bulbs.append_array(RaidBlocks.GANG.map(func(g): return [l.head + l.face * g[0] + l.face.orthogonal() * g[1], RaidBlocks.POLE + g[2], 2.0, c]))
+		elif l.dir == Vector2i.ZERO:
+			bulbs.append([l.head, RaidBlocks.POLE, 2.6, c])
+		else:
+			bulbs.append([l.head, RaidBlocks.LAMP_Y - 0.06 + sim.floor_of(l.pos) * Grid.STORY, 1.7, c])
 	_halo.multimesh.instance_count = bulbs.size()
 	for i in bulbs.size():
-		var at: Vector2 = bulbs[i][1] - top
-		var base: float = RaidBlocks.POLE if bulbs[i][3] else RaidBlocks.LAMP_Y - 0.06 + sim.floor_of(bulbs[i][1]) * Grid.STORY
-		_halo.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * (2.6 if bulbs[i][3] else 1.7)), Vector3(at.x, base, at.y)))
-		_halo.multimesh.set_instance_color(i, bulbs[i][0])
+		var b: Array = bulbs[i]
+		_halo.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * b[2]), Vector3(b[0].x, b[1], b[0].y - row * sim.rows)))
+		_halo.multimesh.set_instance_color(i, b[3])
 
 
 ## 그 자리에 선 것에 닿는 빛의 색. 어두울수록 검정
 func tint(pos: Vector2) -> Color:
 	var k := Lighting.at(sim, pos)
-	var best := 400.0  # 20m보다 먼 등의 색은 쓰지 않는다
+	var best := INF
 	var c := Color.WHITE
 	if k > 0.0:
-		for a in around:
+		for a in _near.get(Vector2i(((pos - Vector2(0, row * sim.rows)) / TILE).floor()), []):
 			var d: float = a[1].distance_squared_to(pos)
-			if d < best and a[3] != null:
+			if d < best and a[3] >= 0 and _on(a):
 				best = d
 				c = a[0]
 	return Color(c.r * k, c.g * k, c.b * k)

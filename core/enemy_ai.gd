@@ -87,7 +87,8 @@ static func _act(sim, e: Dictionary, dt: float) -> bool:
 			e.mag = int(w.mag_size)
 
 	var above := Heights.overlooks(sim, e.pos, sim.player.pos)
-	var me: bool = not (above and e.state == "patrol") and sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim) * _alert(sim, e))  # 위층에서 순찰하는 적은 아래의 나를 지나친다: 들킨 뒤에만 창에서 쏜다
+	var far: float = float(def.vision_range) * float(sim.diff.enemy_vision) * (float(ai.alert_sight) if e.state == "attack" else 1.0)  # 아무리 밝아도 이보다 멀리는 못 본다
+	var me: bool = not (above and e.state == "patrol") and sim.toward(e.pos, sim.player.pos).length_squared() <= far * far and sees(sim, e, sim.player.pos, float(ai.near_sense), Senses.hide_mult(sim) * _alert(sim, e))  # 위층에서 순찰하는 적은 아래의 나를 지나친다: 들킨 뒤에만 창에서 쏜다
 	if e.act != "flee":
 		_mind_grenade(sim, e, dt)
 	var mate := _picks_mate(sim, e, me)

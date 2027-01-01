@@ -208,29 +208,40 @@ static func way_round(sim, e: Dictionary, known: Vector2, pin: Vector2) -> Array
 static func _spread(sim, dt: float) -> void:
 	var live: Array = sim.enemies.filter(func(e): return e.hp > 0.0)
 	var at := PackedVector2Array(live.map(func(e): return e.pos))
+	var line := PackedVector2Array()  # (x, 번호)를 x 순서로: 둘레의 것끼리만 견준다
 	for i in at.size():
-		for j in range(i + 1, at.size()):
-			var gap := at[i].distance_squared_to(at[j])
-			if gap > 4.0 * DOORWAY * DOORWAY:
-				continue
-			var a: Dictionary = live[i]
-			var b: Dictionary = live[j]
-			if not a.path.is_empty() and not b.path.is_empty():
-				var gate = sim.gates.get(Grid.cell_of(a.pos), sim.gates.get(Grid.cell_of(b.pos)))
-				if gate != null and maxf(a.pos.distance_to(gate), b.pos.distance_to(gate)) < DOORWAY:
-					var late := a if a.pos.distance_to(gate) > b.pos.distance_to(gate) else b
-					var first := b if is_same(late, a) else a
-					if first.moving and (late.moving or late.hold_t > 0.0) and late.act != "go":  # 앞사람이 다 지나갈 때까지 한 번에 기다린다. 숨으러 달리는 중에는 기다리지 않는다
-						late.hold_t = 0.2
-			if gap < TAIL * TAIL and a.vel.dot(b.vel) > 0.0:  # 같은 쪽으로 걷는다: 바로 뒤에 붙은 쪽이 늦춘다
-				var tail: Dictionary = a if (b.pos - a.pos).dot(a.vel + b.vel) > 0.0 else b
-				if tail.act != "go":  # 멈춰 세우지 않는다: 멈췄다 가기를 되풀이하며 버벅인다
-					var lead: Dictionary = b if is_same(tail, a) else a
-					tail.vel = tail.vel.limit_length(maxf(0.0, lead.vel.length() + (sqrt(gap) - TAIL) * EnemyAI.ARRIVE))
-			if gap < BODY * BODY:
-				var way: Vector2 = a.pos.direction_to(b.pos) if a.pos != b.pos else Vector2.RIGHT
-				sim.step(b, way * SPREAD * dt, EnemyAI.RADIUS)
-				sim.step(a, -way * SPREAD * dt, EnemyAI.RADIUS)
-				for e in [a, b]:  # 가려던 자리에 동료가 서 있으면 그 옆에서 멈춘다
-					if e.path.size() == 1 and e.pos.distance_to(e.path[0]) < BODY:
-						e.path = []
+		line.append(Vector2(at[i].x, i))
+	line.sort()
+	var pairs := PackedVector2Array()
+	for p in line.size():
+		var q := p + 1
+		while q < line.size() and line[q].x - line[p].x <= 2.0 * DOORWAY:
+			if absf(at[int(line[p].y)].y - at[int(line[q].y)].y) <= 2.0 * DOORWAY:
+				pairs.append(Vector2(minf(line[p].y, line[q].y), maxf(line[p].y, line[q].y)))
+			q += 1
+	pairs.sort()  # 처리하는 차례는 적의 번호대로
+	for pair in pairs:
+		var a: Dictionary = live[int(pair.x)]
+		var b: Dictionary = live[int(pair.y)]
+		var gap := at[int(pair.x)].distance_squared_to(at[int(pair.y)])
+		if gap > 4.0 * DOORWAY * DOORWAY:
+			continue
+		if not a.path.is_empty() and not b.path.is_empty():
+			var gate = sim.gates.get(Grid.cell_of(a.pos), sim.gates.get(Grid.cell_of(b.pos)))
+			if gate != null and maxf(a.pos.distance_to(gate), b.pos.distance_to(gate)) < DOORWAY:
+				var late := a if a.pos.distance_to(gate) > b.pos.distance_to(gate) else b
+				var first := b if is_same(late, a) else a
+				if first.moving and (late.moving or late.hold_t > 0.0) and late.act != "go":  # 앞사람이 다 지나갈 때까지 한 번에 기다린다. 숨으러 달리는 중에는 기다리지 않는다
+					late.hold_t = 0.2
+		if gap < TAIL * TAIL and a.vel.dot(b.vel) > 0.0:  # 같은 쪽으로 걷는다: 바로 뒤에 붙은 쪽이 늦춘다
+			var tail: Dictionary = a if (b.pos - a.pos).dot(a.vel + b.vel) > 0.0 else b
+			if tail.act != "go":  # 멈춰 세우지 않는다: 멈췄다 가기를 되풀이하며 버벅인다
+				var lead: Dictionary = b if is_same(tail, a) else a
+				tail.vel = tail.vel.limit_length(maxf(0.0, lead.vel.length() + (sqrt(gap) - TAIL) * EnemyAI.ARRIVE))
+		if gap < BODY * BODY:
+			var way: Vector2 = a.pos.direction_to(b.pos) if a.pos != b.pos else Vector2.RIGHT
+			sim.step(b, way * SPREAD * dt, EnemyAI.RADIUS)
+			sim.step(a, -way * SPREAD * dt, EnemyAI.RADIUS)
+			for e in [a, b]:  # 가려던 자리에 동료가 서 있으면 그 옆에서 멈춘다
+				if e.path.size() == 1 and e.pos.distance_to(e.path[0]) < BODY:
+					e.path = []

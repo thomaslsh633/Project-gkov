@@ -15,17 +15,18 @@ uniform float full = 1.0;  // 등불에 다 밝은 자리가 보이는 거리(m)
 const float SOFT = 0.75;  // 어두워지는 경계의 폭(m)의 절반
 
 void fragment() {
+	vec2 at = corner + UV * size;
+	float away = distance(at, eye);
+	float far = max(dark, full * textureLod(glow, vec3(at / ground, layer), 0.0).r);
 	float v = 0.0;
-	float total = 0.0;
-	for (int y = -3; y <= 3; y++) {
+	float total = 1e-6;
+	for (int y = -3; y <= 3 && away < far + SOFT; y++) {  // 보일 수 없이 먼 자리는 거르지 않는다 (mask의 대부분)
 		for (int x = -3; x <= 3; x++) {
 			vec2 o = vec2(float(x), float(y));
 			float w = exp(-dot(o, o) / 4.5);
-			v += texture(sharp, UV + o * gap).r * w;
+			v += textureLod(sharp, UV + o * gap, 0.0).r * w;
 			total += w;
 		}
 	}
-	vec2 at = corner + UV * size;
-	float far = max(dark, full * textureLod(glow, vec3(at / ground, layer), 0.0).r);
-	COLOR = vec4(vec3(v / total * (1.0 - smoothstep(far - SOFT, far + SOFT, distance(at, eye)))), 1.0);
+	COLOR = vec4(vec3(v / total * (1.0 - smoothstep(far - SOFT, far + SOFT, away))), 1.0);
 }
