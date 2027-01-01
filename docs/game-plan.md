@@ -349,7 +349,7 @@
 - **문짝과 유리 그리기:** 둘 다 그 층의 블록 묶음 안에 있는 블록이라 그리기 횟수가 늘지 않습니다. 유리는 색의 알파만큼 점묘로 비칩니다.
 - **모델 (0.69, `scenes/raid/shapes.gd`, [에셋 계획](asset-plan.md)):** 창틀, 나무 상자, 작업대, 선반은 상자 5~19개를 조합한 모양입니다. 색은 점에 심고(`raid_fx.gd`의 `PAINT`, 네 계열 16색) 텍스처는 없습니다. 길이가 다른 물건은 늘리지 않고 1m 조각을 이어 붙입니다.
 - **바깥벽 (0.71, `scenes/raid/raid_blocks.gd`의 `_skin`):** 건물 둘레의 벽만 밖으로 12cm 두껍게 그려 안의 벽(24cm)의 1.5배입니다. 그림만 바뀌고 충돌, 시야, 총알, 등불은 그대로입니다. 벽에 맞은 총알의 파편은 두꺼운 면 앞에서 튑니다.
-- **바닥재 (0.72, `textures/floors.png`, `floors_n.png`, [방마다의 바닥재](floor-wall-review.md), [요철과 광택](material-plan.md)):** 방의 쓰임(`room_sets.json`)과 건물(`sites.json`의 `floor`)마다 콘크리트, 아스콘, 에폭시, 장판, 비닐 타일, 이중 바닥, 메틀라흐 타일, 무균 에폭시, 테라조, 체커플레이트를 깝니다. 무늬는 지도의 자리(m)에서 정해 방의 크기가 달라도 늘어나지 않습니다. 요철은 강도 0.3이고, 어두운 곳에서는 가까운 벽등 12개가 번들거리는 바닥에 비칩니다. 저사양 모드는 요철과 광택을 뺍니다. 그림만 바뀌고 걷기와 소리의 규칙은 그대로입니다.
+- **바닥재 (0.72, `textures/floors.png`, `floors_n.png`, [방마다의 바닥재](floor-wall-review.md), [요철과 광택](material-plan.md)):** 방의 쓰임(`room_sets.json`)과 건물(`sites.json`의 `floor`)마다 콘크리트, 아스콘, 에폭시, 장판, 비닐 타일, 이중 바닥, 메틀라흐 타일, 무균 에폭시, 테라조, 체커플레이트를 깝니다. 무늬는 지도의 자리(m)에서 정해 방의 크기가 달라도 늘어나지 않습니다. 요철은 강도 0.3이고, 어두운 곳에서는 가까운 벽등 12개가 번들거리는 바닥에 비칩니다. 저사양 모드는 요철과 광택을 뺍니다. 그림만 바뀌고 걷기와 소리의 규칙은 그대로입니다. 야외 바닥과 발소리는 [바닥 전체 계획](ground-plan.md)에 있습니다.
 - **가구 (0.70, `core/furnish.gd`, `data/furniture.json`, `data/room_sets.json`):** 방 이름에서 쓰임 18가지 가운데 하나를 정하고, 그 쓰임의 가구를 벽에 등을 붙여 놓습니다. 문 앞, 창 앞의 키 큰 가구, 계단, 등이 달릴 자리는 비우고, 방이 둘로 막히면 놓지 않습니다. 평면이 같은 층은 배열이 같습니다. 건물 밖에는 창이 없는 벽을 따라 무리로 놓습니다(`sites.json`의 `heaps`).
   - 모양마다 한 층에 묶음 하나로 그립니다. 지하는 한 층이 지도만큼 넓어 48m마다 나눕니다. 천장이 덮인 층의 물건은 그리지 않습니다.
 - **엘리베이터 (0.26, `core/lift.gd`):** 대형 건물마다 하나. 가운데 4m 칸의 북쪽에 4 × 3m 칸이 있고, 모든 층에서 같은 자리입니다. 남쪽에 폭 2m 미닫이문이 있고 그 앞은 복도로 트여 있습니다.
@@ -469,11 +469,16 @@
 - 코드도 고쳐야 하는 것: 새로운 종류. 아이템 분류, 부착 칸, 장착 칸, 적의 행동 방식(`behavior`), 투척물의 효과, 의뢰의 목표, 거점 시설의 화면. 모르는 종류를 적으면 부팅할 때 쓸 수 있는 것을 알려 줍니다.
 
 ### 5.3 폴더 구조
+정리 상태와 옮길 것은 [아키텍처 검토](architecture-review.md)에 있습니다.
+
 ```text
 project.godot
 data/        items.json, traders.json, loot_tables.json, enemies.json, maps.json, npcs.json, quests.json, facilities.json, recipes.json(제작), base.json(거점), skills.json(스킬 트리), allies.json(동료), stats.json(내 능력치),
-             difficulty.json, conditions.json(시간·날씨), rules.json(밸런스 수치), props.json(엄폐물의 재질), character_rig.json(128 스킨 레이아웃)
+             difficulty.json, conditions.json(시간·날씨), rules.json(밸런스 수치), props.json(엄폐물의 재질), sites.json(대형 맵의 도면), room_sets.json(방의 쓰임마다 가구와 바닥재), furniture.json(가구), character_rig.json(128 스킨 레이아웃)
 skins/       player.png, enemy_scrapper.png, enemy_rifleman.png, enemy_heavy_guard.png, npc_scout.png (128×128)
+textures/    floors.png(바닥재의 색), floors_n.png(요철과 거칠기), stains.png(기름 얼룩). tools/의 파이썬 도구가 만듦
+fonts/       NotoSansKR (OFL)
+tools/       APK 빌드, 도면 그림, 바닥재 그림, 적 AI 측정
 core/        inventory.gd   칸·무게·스택 연산
              loadout.gd     창고·배낭·안전 주머니·장착, 용량 불변식, 기본 키트
              shop.gd        구매·판매
@@ -546,6 +551,7 @@ scenes/      main.tscn/.gd     조립 지점 + 화면 전환: 시작 화면 → 
              raid/pause_menu.gd         일시정지 메뉴와 포기 확인
              raid/raid_marks.gd         게임 화면 위 표시: 사격각, 상호작용 원, 체력 막대
              raid/raid_fx.gd            3D 연출: 예광·총구 화염·파편·바닥 자국 (sim을 읽기만, 풀 재사용)
+             raid/site_view.gd          도면대로 세운 맵의 야외: 도로·철길·마당·담·나무·탱크
              raid/shapes.gd             물건의 모양: 상자를 조합한 표를 모델로 굽는다 (0.69)
              raid/raid_light.gd         등불 지도: 층 전체의 등 색과 그늘을 조각마다 한 번씩 (그늘은 raid/lamp_map.gdshader)
              raid/raid_sky.gd           하늘: 시간대와 날씨마다의 해·그림자·그늘의 색·안개
@@ -555,8 +561,8 @@ tests/       run_tests.gd      헤드리스 테스트
 
 ### 5.4 핵심 구현 포인트
 - **블록 캐릭터 메시:** 박스 6면의 UV를 스킨 레이아웃 좌표로 지정한 메시를 코드로 생성합니다. 기본 `BoxMesh`의 UV는 스킨 배치와 맞지 않기 때문입니다.
-- **월드:** 블록 타일 `MeshLibrary`와 `GridMap`으로 구성합니다. 배칭이 자동으로 처리됩니다.
-- **내비게이션:** 맵에 `NavigationRegion3D`를 베이크합니다.
+- **월드:** 층마다 블록을 한 묶음(`MultiMesh`)으로 그립니다. 도로와 마당 같은 땅의 무늬는 판 하나입니다.
+- **길찾기:** 지도의 칸으로 만든 `AStar3D` 그물을 씁니다.
 
 ### 5.5 테스트
 `godot --headless --path . --script res://tests/run_tests.gd` (실패 시 종료 코드 1). 현재 2835개 검사 (테스트 도중의 스크립트·엔진 오류도 실패로 셉니다):
