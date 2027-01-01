@@ -87,7 +87,7 @@ const SHAPE := {
 					"plan": {"name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
 						"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot?": "text"}]}}]}]},
 		"buildings": [{"name": "text", "at": ["int>=0", 2], "label?": ["num", 2], "blind?": "flag", "thin?": "flag",  # blind: 창이 없다, thin: 방의 칸막이가 총알이 뚫는 석고 벽
-			"parts": [{"name?": "text", "area": ["int>=0", 4], "floors": "int>0", "high?": "int>0", "roof?": "text", "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0", "floors?": ["int>0"]}], "stairs?": [["int>=0", 2]],
+			"parts": [{"name?": "text", "area": ["int>=0", 4], "floors": "int>0", "floor?": "text", "high?": "int>0", "roof?": "text", "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0", "floors?": ["int>0"]}], "stairs?": [["int>=0", 2]],
 				"plan": [{"floors": ["int>0"], "name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
 					"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot?": "text"}]}]}]}],
 	}},

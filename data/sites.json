@@ -606,6 +606,7 @@
           { "name": "정비고",
             "area": [0, 0, 16, 44],
             "floors": 6,
+            "floor": "epoxy",
             "roof": "deck",
             "doors": [
               {"side": "N", "count": 1, "width": 4},
@@ -690,6 +691,7 @@
           { "name": "세차장",
             "area": [16, 0, 12, 12],
             "floors": 6,
+            "floor": "epoxy",
             "doors": [{"side": "S", "count": 1, "width": 4}],
             "plan": [
               { "floors": [1],
@@ -790,6 +792,7 @@
           { "name": "차체 수리동",
             "area": [0, 56, 16, 12],
             "floors": 6,
+            "floor": "epoxy",
             "roof": "deck",
             "doors": [{"side": "S", "count": 1, "width": 2}, {"side": "E", "count": 1, "width": 2}],
             "stairs": [[12, 0]],
@@ -1220,6 +1223,7 @@
         "parts": [
           { "area": [0, 0, 12, 36],
             "floors": 3,
+            "floor": "epoxy",
             "roof": "deck",
             "doors": [
               {"side": "E", "count": 1, "width": 4, "at": 4},
@@ -1337,6 +1341,7 @@
           { "name": "탄약고 북쪽",
             "area": [0, 0, 32, 12],
             "floors": 1,
+            "floor": "asphalt",
             "roof": "gable",
             "doors": [{"side": "S", "count": 1, "width": 4, "at": 22}],
             "plan": [
@@ -1349,6 +1354,7 @@
           { "name": "탄약고 서쪽",
             "area": [0, 12, 12, 16],
             "floors": 1,
+            "floor": "asphalt",
             "roof": "gable",
             "doors": [{"side": "N", "count": 1, "width": 2, "at": 5}, {"side": "S", "count": 1, "width": 4, "at": 4}],
             "plan": [
@@ -1363,6 +1369,7 @@
         "parts": [
           { "area": [0, 0, 20, 12],
             "floors": 1,
+            "floor": "concrete",
             "roof": "gable",
             "doors": [{"side": "N", "count": 1, "width": 4}, {"side": "S", "count": 1, "width": 2}],
             "plan": [
@@ -1379,6 +1386,7 @@
         "parts": [
           { "area": [0, 0, 12, 16],
             "floors": 1,
+            "floor": "checker",
             "doors": [{"side": "E", "count": 1, "width": 4}, {"side": "N", "count": 1, "width": 2}],
             "plan": [
               { "floors": [1],
@@ -1410,6 +1418,7 @@
         "parts": [
           { "area": [0, 0, 12, 12],
             "floors": 1,
+            "floor": "checker",
             "roof": "deck",
             "doors": [{"side": "E", "count": 1, "width": 2}],
             "stairs": [[0, 0]],
@@ -1426,6 +1435,7 @@
         "parts": [
           { "area": [0, 0, 16, 12],
             "floors": 1,
+            "floor": "concrete",
             "roof": "gable",
             "doors": [{"side": "N", "count": 1, "width": 2}, {"side": "S", "count": 1, "width": 2}],
             "plan": [

@@ -9,7 +9,7 @@ const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const LampPlan = preload("res://core/lamp_plan.gd")
 
-const FLOORS := ["tiles"]  # 바닥재 (room_sets의 floor)
+const FLOORS := ["concrete", "asphalt", "epoxy", "lino", "vinyl", "raised", "metlakh", "white", "terrazzo", "checker"]  # 바닥재 (room_sets의 floor)
 const WELL := "well"  # shut에서 계단실인 칸
 const SHARE := 0.55   # 벽에 붙은 칸 가운데 가구가 차지하는 몫
 const DOOR_GAP := 3   # 마당의 무리와 출입구 사이 (m)

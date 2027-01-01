@@ -231,7 +231,7 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for piece in s.wall.map(func(w): return w.piece) + ([s.table] if s.has("table") else []):
 			if not db.furniture.has(piece):
 				e.append("room_sets/%s: 가구 '%s' 없음" % [id, piece])
-		if db.furniture.get(s.get("table", ""), {}).has("tall") or not s.get("floor", "tiles") in Furnish.FLOORS:
+		if db.furniture.get(s.get("table", ""), {}).has("tall") or not s.get("floor", "terrazzo") in Furnish.FLOORS:
 			e.append("room_sets/%s: table은 낮은 가구, floor는 %s 가운데 하나" % [id, Furnish.FLOORS])
 		if s.has("table") and int(db.furniture.get(s.table, {}).get("long", 1)) > 1 and not db.furniture[s.table].has("tail"):
 			e.append("room_sets/%s: 두 칸짜리 table '%s'에 tail이 없음" % [id, s.table])
@@ -413,6 +413,8 @@ static func _validate_plan(e: PackedStringArray, who: String, p: Dictionary, siz
 	var roof: String = p.get("roof", "")
 	if not roof in ["", "deck", "gable", "pyramid"]:
 		e.append("%s의 roof는 deck, gable, pyramid 중 하나" % who)
+	if p.has("floor") and not p.floor in Furnish.FLOORS:
+		e.append("%s의 floor는 바닥재(%s) 중 하나" % [who, ", ".join(Furnish.FLOORS)])
 	if p.has("high") and (int(p.high) < int(p.floors) or roof == "deck"):
 		e.append("%s의 high(벽의 높이)는 floors 이상이고 옥상이 없을 때만" % who)
 	if (int(p.floors) > 1 or roof == "deck") and wells.is_empty():

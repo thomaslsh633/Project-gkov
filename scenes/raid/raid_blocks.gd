@@ -45,7 +45,7 @@ const WALL := Color(0.6, 0.6, 0.6)
 const COVER := Color(0.48, 0.48, 0.48)
 const BOARD := Color(0.68, 0.68, 0.68)     # 석고 벽
 const BORE := Color(0.16, 0.16, 0.16)      # 총알구멍
-const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0, "tiles": 6.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
+const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0, "concrete": 6.0, "asphalt": 7.0, "epoxy": 8.0, "lino": 9.0, "vinyl": 10.0, "raised": 11.0, "metlakh": 12.0, "white": 13.0, "terrazzo": 14.0, "mat": 15.0, "grating": 16.0, "checker": 17.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
 const TIERS := 4             # 모래주머니의 층
 const BORES := 48
 const LAMP_Y := 1.95          # 벽등의 높이
@@ -56,7 +56,6 @@ const POST := Color(0.54, 0.54, 0.54)      # 가로등의 기둥
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
 const ROOF := Color(0.5, 0.5, 0.5)
-const PAVING := {"tiles": ["stone", 2, 0.9]}  # 방의 바닥재 (core/furnish.gd) -> 색상표의 칸과 밝기
 const DOOR := Color(0.85, 0.85, 0.85)  # 벽보다 밝게: 닫힌 문이 뚫린 자리로 보이지 않게
 const GLASS := Color(0.85, 0.85, 0.85, 0.35)
 
@@ -93,6 +92,9 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	_layout = layout
 	_rows = layout.get("rows", layout.size.y)
 	mat.shader = preload("res://scenes/raid/cutaway.gdshader")
+	mat.set_shader_parameter("floors", preload("res://textures/floors.png"))
+	mat.set_shader_parameter("bumps", preload("res://textures/floors_n.png"))
+	mat.set_shader_parameter("stains", preload("res://textures/stains.png"))
 	var under: Dictionary = layout.get("under", {})
 	if not under.is_empty():
 		_under_row = layout.size.y - _rows * under.depth
@@ -393,7 +395,7 @@ func _dig(under: Dictionary, story: int) -> Array:
 	var r: Rect2i = (under.digs[-1 - story] + stairs.map(func(s): return Rect2i(s.at, MapGen.WELL))).reduce(func(a, b): return a.merge(b))
 	for p in under.tunnels + under.bunkers:
 		empty.merge(_pave(out, p.get("paving", []), story, base - 0.12, base))
-	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
+	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR, "concrete")
 	_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
 	for i in r.get_area():
 		var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
@@ -499,13 +501,13 @@ func _outline(b: Dictionary) -> Rect2:
 
 
 ## 바닥판: 줄마다 뚫린 칸(hole)에서 끊는다
-func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color: Color) -> void:
+func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color: Color, paved := "") -> void:
 	for y in range(r.position.y, r.end.y):
 		var x := r.position.x
 		for k in range(x, r.end.x + 1):
 			if k == r.end.x or hole.call(Vector2i(k, y)):
 				if k > x:
-					out.append(_box(Rect2(x, y, k - x, 1), low, high, color))
+					out.append(_box(Rect2(x, y, k - x, 1), low, high, color) + ([Color(LOOK[paved], 0, 0)] if paved else []))
 				x = k + 1
 
 
@@ -513,11 +515,37 @@ func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color
 func _pave(out: Array, zones: Array, story: int, low: float, high: float) -> Dictionary:
 	var done := {}
 	for z in zones.filter(func(o): return o.story == story):
-		var look: Array = PAVING[z.floor]
-		out.append(_box(Rect2(z.rect), low, high, RaidFx.PAINT[look[0]][look[1]].darkened(1.0 - look[2])) + [Color(LOOK[z.floor], 0, 0)])
+		out.append(_box(Rect2(z.rect), low, high, FLOOR) + [Color(LOOK[z.floor], 0, 0)])
 		for i in z.rect.get_area():
 			done[z.rect.position + Vector2i(i % z.rect.size.x, i / z.rect.size.x)] = true
 	return done
+
+
+## 건물 한 층에서 방이 아닌 자리(홀, 복도, 계단실)의 바닥재
+func _hall(b: Dictionary, f: int) -> String:
+	return "terrazzo" if f > 0 else b.get("floor", "concrete" if MapGen.tall(b) > b.floors else "terrazzo")
+
+
+## 바닥 위에 얹는 것: 출입문 안쪽의 고무 매트, 지하 계단 앞과 정비실 가운데 배수로의 철 그레이팅. 시야 안개 판(바닥에서 3cm 위)보다 낮아야 한다
+func _trims(out: Array, b: Dictionary, f: int) -> void:
+	var low := f * STORY + 0.01
+	for z in b.get("paving", []).filter(func(o): return o.story == f and o.floor == "epoxy" and mini(o.rect.size.x, o.rect.size.y) > 4):
+		var long := int(z.rect.size.y > z.rect.size.x)
+		var half := Vector2(0.2, 0.2)
+		half[long] = z.rect.size[long] / 2.0 - 2.0
+		var strip := Rect2(Rect2(z.rect).get_center() - half, half * 2.0)
+		if range(strip.size[long] + 1.0).any(func(i): return Grid.at(_layout.walls, _layout.size, Vector2i(strip.position + half * Vector2(1 - long, long).orthogonal().abs() + Vector2(1 - long, long) * i) + Vector2i(0, f * _rows)) != Grid.OPEN):
+			continue
+		out.append(_box(Rect2(Rect2(z.rect).get_center() - half, half * 2.0), low, low + 0.012, FLOOR) + [Color(LOOK.grating, 0, 0)])
+	if f > 0:
+		return
+	for dir in MapGen.SIDES if _hall(b, f) == "terrazzo" else []:  # 차와 짐이 드나드는 건물에는 깔지 않는다
+		for c in MapGen.face(b.rect, dir):
+			if Grid.side(_layout.walls, _layout.size, c, dir) in [Grid.OPEN, Grid.DOOR] and not _built.has(c + dir):
+				var half := Vector2(0.5, 0.4) if dir.x == 0 else Vector2(0.4, 0.5)
+				out.append(_box(Rect2(Vector2(c) + Vector2(0.5, 0.5) - half, half * 2.0), low, low + 0.012, FLOOR) + [Color(LOOK.mat, 0, 0)])
+	for s in b.get("cellars", []):
+		out.append(_box(Rect2(s.at.x + 2.15, s.at.y + MapGen.WELL.y + 0.1, 1.7, 0.6), low, low + 0.012, FLOOR) + [Color(LOOK.grating, 0, 0)])
 
 
 ## 건물 한 층의 블록: 벽, 난간, 창턱, 바닥판, 계단
@@ -526,10 +554,11 @@ func _story(b: Dictionary, f: int) -> Array:
 	var base := f * STORY
 	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false), true)
 	var paved := _pave(out, b.get("paving", []), f, base - 0.12 if f > 0 else 0.0, base + 0.01)
-	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
+	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR, "" if MapGen.on_deck(b, f) else _hall(b, f))  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
 	if f == 0:
 		for s in b.get("cellars", []):
 			_pit(out, s.at, 0)
+	_trims(out, b, f)
 	if MapGen.tall(b) > b.floors:
 		out.append_array([_upper(b)[0], _upper(b)[2]])
 	for p in b.stairs:

@@ -743,6 +743,8 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	_blocks = RaidBlocks.new()
 	add_child(_blocks)
 	_blocks.setup(L, sim.doors, sim.lifts)
+	if _opts.get("fx_low", false):
+		_blocks.mat.set_shader_parameter("depth", 0.0)  # 바닥의 요철과 광택을 뺀다
 	_glow.create_from_images([Image.create_empty(1, 1, false, Image.FORMAT_R8)] if sim.glow.is_empty() else range(sim.glow.size()).map(_glow_image))
 	_blocks.mat.set_shader_parameter("glow", _glow)
 	_blocks.mat.set_shader_parameter("ground", ground)

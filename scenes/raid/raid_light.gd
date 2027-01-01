@@ -15,6 +15,8 @@ const AHEAD := 34.0          # 보는 자리에서 이 거리(m) 안의 조각�
 const QUICK := 4             # 층을 옮긴 직후 한 프레임에 그리는 조각 수. 그 뒤로는 하나씩
 const SPREAD := 0.4          # 등의 크기의 절반(m): 그늘의 가장자리가 부드러운 정도
 const FORCE := {"gate": 1.1, "fence": 1.5, "bunker": 0.7}  # 등의 세기. 없으면 1
+const GLINTS := 12           # 바닥에 비치는 등의 가장 많은 수 (cutaway.gdshader의 bulbs)
+const REACH := 16.0          # 보는 자리에서 이 거리(m) 안의 벽등이 바닥에 비친다
 const LOCK_R := 2.6          # 잠긴 문의 붉은 등이 닿는 거리 (m)
 
 var sim
@@ -27,6 +29,7 @@ var _near := {}              # 조각 -> 닿는 등 [색, 자리(지도), r, 번
 var _done := {}              # 그려 둔 조각
 var _fresh := 0              # 빠르게 그릴 남은 조각 수
 var _halo := MultiMeshInstance3D.new()
+var _bulbs: Array = []       # 켜진 벽등 [자리(월드), 보는 쪽 × 등 길이의 절반]
 
 
 ## walls: 벽 칸 그림 (plan). 두 지도가 함께 쓴다
@@ -91,6 +94,32 @@ static func follow(lights: Array, rows: Array, at: Vector2) -> void:
 		l._halo.visible = l.row in rows
 		if l._halo.visible:
 			l._paint(at)
+	_reflect(lights, at)
+
+
+## 바닥에 비칠 등: at에서 가까운 것부터. 자리가 바뀌는 등은 세기가 0이라 툭 나타나지 않는다
+static func _reflect(lights: Array, at: Vector2) -> void:
+	var near := []
+	for l in lights:
+		if l._halo.visible:
+			for b in l._bulbs:
+				var d := at.distance_to(Vector2(b[0].x, b[0].z))
+				if d < REACH:
+					near.append([d, b])
+	near.sort_custom(func(a, b): return a[0] < b[0])
+	var end: float = near[GLINTS][0] if near.size() > GLINTS else REACH
+	var spots := PackedVector4Array()
+	var faces := PackedVector2Array()
+	for n in near.slice(0, GLINTS):
+		var p: Vector3 = n[1][0]
+		spots.append(Vector4(p.x, p.y, p.z, minf(1.0, (end - n[0]) / 2.0)))
+		faces.append(n[1][1])
+	var mat: ShaderMaterial = lights[0].mats[0]  # 벽과 바닥
+	mat.set_shader_parameter("bulb_count", spots.size())
+	spots.resize(GLINTS)
+	faces.resize(GLINTS)
+	mat.set_shader_parameter("bulbs", spots)
+	mat.set_shader_parameter("bulb_faces", faces)
 
 
 ## 등이 깨지거나 켜지고 꺼졌다, 또는 문이 여닫혔다. area: 달라진 자리(평면)
@@ -198,6 +227,7 @@ func _fill(pair: Array, tile: Vector2i, top: Vector2) -> void:
 ## 켜진 등마다의 번짐
 func _shine() -> void:
 	var bulbs := []  # [자리, 높이, 크기, 색]
+	_bulbs.clear()
 	for l in sim.lamps:
 		if l.row != row or not Lighting.on(sim, l):
 			continue
@@ -208,6 +238,7 @@ func _shine() -> void:
 			bulbs.append([l.head, RaidBlocks.POLE, 2.6, c])
 		else:
 			bulbs.append([l.head, RaidBlocks.LAMP_Y - 0.06 + sim.floor_of(l.pos) * Grid.STORY, 1.7, c])
+			_bulbs.append([Vector3(l.head.x, bulbs[-1][1], l.head.y - row * sim.rows), -Vector2(l.dir) * RaidBlocks.BULBS[l.kind].x / 2.0])
 	_halo.multimesh.instance_count = bulbs.size()
 	for i in bulbs.size():
 		var b: Array = bulbs[i]

@@ -27,6 +27,8 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 		for p in b.parts:
 			var at := _cell(b.at) + _cell(p.area)
 			var more := {"high": int(p.high)} if p.has("high") else {}
+			if p.has("floor"):  # 1층에서 방이 아닌 자리의 바닥재
+				more.floor = p.floor
 			buildings.append(more.merged({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
 				"doors": p.doors, "blind": b.get("blind", false), "thin": b.get("thin", false), "plan": p.plan, "goods": _goods(at, p.plan), "rooms": _rooms(at, p.plan), "named": _named(at, p.plan)}))
 	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물

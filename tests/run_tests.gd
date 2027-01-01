@@ -177,6 +177,7 @@ func _initialize() -> void:
 		_test_shapes_069()
 		_test_furnish_070()
 		_test_outer_walls_071()
+		_test_floors_072()
 		_test_lamps_066()
 		_test_lamp_plan_067()
 		_test_sky_068()
@@ -2782,6 +2783,7 @@ func _test_site_data_061() -> void:
 		[func(d): d.sites.depot.buildings[7].parts[0].plan[0].rooms[1].loot = "gold", "'교육관': loot 'gold' 없음"],
 		[func(d): d.sites.depot.buildings[7].parts[0].plan[1].floors = [1.0], "'교육관'의 plan은 1~5층을 한 번씩"],
 		[func(d): d.sites.depot.buildings[7].parts[0].roof = "dome", "'교육관'의 roof는 deck, gable, pyramid 중 하나"],
+		[func(d): d.sites.depot.buildings[7].parts[0].floor = "wood", "'교육관'의 floor는 바닥재("],
 		[func(d): d.sites.depot.under.hatches[0] = [22.0, 24.0], "지하 1층의 계단 (22, 24) 아래(y = 29)에서 시작하는 복도가 없음"],
 		[func(d): d.sites.depot.under.levels[0].rooms.append({"name": "저장실", "area": [70.0, 50.0, 8.0, 8.0], "doors": [], "loot": "crate_common"}), "지하 1층의 방 '저장실'이 지도를 벗어나거나 다른 방·복도·계단과 겹침"],
 		[func(d): d.sites.depot.under.stairs[0].at[0] = 70.0, "계단 (70, 44) 위에 건물 1층의 빈자리(4×5칸)가 없음"],
@@ -8844,6 +8846,7 @@ func _test_light_map_068() -> void:
 	var l: Dictionary = sim.lamps[lamp]
 	var up = of.call(1)[0]
 	var was: Array = up._done.keys()
+	var bulbs: int = up._bulbs.size()
 	sim.events.clear()
 	var at: Vector2 = l.get("foot", l.pos)
 	Lighting.graze(sim, at + Vector2(-0.3, -0.3), at + Vector2(0.3, 0.3), true)
@@ -8852,6 +8855,16 @@ func _test_light_map_068() -> void:
 	up.change(1, told[0].area)
 	var gone: Array = was.filter(func(t): return not up._done.has(t))
 	check(not gone.is_empty() and gone.size() < was.size() and gone.all(func(t): return told[0].area.intersects(Rect2(t * RaidLight.TILE, Vector2.ONE * RaidLight.TILE))), "그 둘레만 다시 그림 %d/%d" % [gone.size(), was.size()])
+	step.call(1)
+	var mat: ShaderMaterial = view._blocks.mat
+	var spots: Array = Array(mat.get_shader_parameter("bulbs")).slice(0, mat.get_shader_parameter("bulb_count"))
+	var eye := Vector2(view._focus.x + view._lead.x, view._focus.z + view._lead.y)
+	var away := spots.map(func(s): return Vector2(s.x, s.z).distance_to(eye))
+	var all: Array = (up._bulbs + land._bulbs).map(func(b): return Vector2(b[0].x, b[0].z).distance_to(eye))
+	all.sort()
+	check(up._bulbs.size() == bulbs - 1, "깨진 등은 바닥에 비치지 않음 %d -> %d" % [bulbs, up._bulbs.size()])
+	check(not spots.is_empty() and spots.size() == mini(all.filter(func(d): return d < RaidLight.REACH).size(), RaidLight.GLINTS) and range(away.size()).all(func(i): return is_equal_approx(away[i], all[i])) and spots[0].w == 1.0, "가까운 등부터 바닥에 비침 %s" % [away])
+	check(load("res://scenes/raid/cutaway.gdshader").code.count("[%d];" % RaidLight.GLINTS) == 2, "셰이더가 받는 비치는 등의 수가 같음")
 	var tops := view._roofs()
 	var c: Vector2i = home.rect.get_center()
 	check(tops.get_pixel(c.x, c.y).r8 == MapGen.covered(home) + home.floors * 16 and tops.get_pixel(118, 152).r8 == 0, "칸마다 그 위의 건물")
@@ -9035,10 +9048,10 @@ func _test_furnish_070() -> void:
 	var made: Array = got.goods
 	check(not made.has(desk) and Grid.at(L.walls, L.size, Vector2i(5, 4)) == Grid.OPEN, "사무실 가운데의 탁자는 벽의 책상으로 바뀜")
 	check(made.any(func(g): return g.piece == "desk") and made.any(func(g): return g.piece == "bookcase") and made.filter(func(g): return g.piece == "curtain").size() == 1, "사무실에는 책상과 책장, 창에는 커튼 %s" % [made.map(func(g): return g.piece)])
-	check(got.paving.is_empty() and Furnish.fill(L.walls, L.size, 10, [{"name": "세면장", "rect": room, "story": 0}], [], {}, decor).paving == [{"rect": room, "story": 0, "floor": "tiles"}], "바닥재는 정해진 방에만: 세면장은 타일")
+	check(got.paving == [{"rect": room, "story": 0, "floor": "vinyl"}] and Furnish.fill(L.walls, L.size, 10, [{"name": "세면장", "rect": room, "story": 0}], [], {}, decor).paving == [{"rect": room, "story": 0, "floor": "metlakh"}], "바닥재는 방의 쓰임대로: 사무실은 비닐 타일, 세면장은 메틀라흐 타일")
 	var tiled := []
 	var blocks := RaidBlocks.new()
-	blocks._pave(tiled, [{"rect": room, "story": 0, "floor": "tiles"}], 0, 0.0, 0.01)
+	blocks._pave(tiled, [{"rect": room, "story": 0, "floor": "metlakh"}], 0, 0.0, 0.01)
 	check(tiled.size() == 1 and tiled[0][1].a == 1.0, "바닥재는 비치지 않음: %s" % [tiled])
 	blocks.free()
 	check(Furnish.role(db.room_sets, "작전 회의실").id == "meet" and Furnish.role(db.room_sets, "모형 창고").id == "meet" and Furnish.role(db.room_sets, "창고").id == "store" and Furnish.role(db.room_sets, "마당").is_empty(), "이름에서 쓰임을 읽음: 앞의 항목이 먼저")
@@ -9125,3 +9138,56 @@ func _test_outer_walls_071() -> void:
 				gaps.append([b.name, f, area])
 	check(alone > 15 and gaps.is_empty(), "건물 %d채의 바깥벽이 빠짐없이 두꺼움 %s" % [alone, gaps.slice(0, 3)])
 	view.free()
+
+
+## 바닥재: 텍스처의 장과 번호가 맞고, 방마다 깔리고, 얹는 것은 안개 판보다 낮고 가구와 겹치지 않는다
+func _test_floors_072() -> void:
+	var art: TextureLayered = load("res://textures/floors.png")
+	var tool := FileAccess.get_file_as_string("res://tools/floor_textures.py")
+	var shader := FileAccess.get_file_as_string("res://scenes/raid/cutaway.gdshader")
+	var names: Array = str_to_var(tool.get_slice("NAMES = ", 1).get_slice("\n", 0))
+	var spans: String = tool.get_slice("SPAN = [", 1).get_slice("]", 0)
+	check(art.get_layers() == names.size() and names.all(func(n): return RaidBlocks.LOOK[n] == 6.0 + names.find(n)), "바닥재 %d장의 순서가 번호와 같음" % names.size())
+	check(shader.contains("SPAN[12] = {%s}" % spans), "텍스처 한 장의 크기가 만드는 도구와 같음: %s" % spans)
+	check(Furnish.FLOORS.all(func(k): return names.has(k)) and db.room_sets.values().all(func(r): return r.get("floor", "") in Furnish.FLOORS), "방의 쓰임마다 바닥재가 있음")
+	var relief: TextureLayered = load("res://textures/floors_n.png")
+	var art_n := Image.load_from_file(ProjectSettings.globalize_path("res://textures/floors_n.png"))
+	var steep := range(names.size()).map(func(k):
+		var im := art_n.get_region(Rect2i(k % 4 * 256, k / 4 * 256, 256, 256))
+		im.resize(1, 1, Image.INTERPOLATE_LANCZOS)
+		return im.get_pixel(0, 0))
+	check(relief.get_layers() == names.size() and relief.has_mipmaps() and steep.all(func(c): return absf(c.r - 0.5) < 0.03 and absf(c.g - 0.5) < 0.03), "요철은 어느 쪽으로도 치우치지 않음 %s" % [steep.map(func(c): return "%.2f %.2f" % [c.r, c.g])])
+	check(steep[names.find("epoxy")].b < 0.35 and steep[names.find("asphalt")].b > 0.9, "에폭시는 번들거리고 아스콘은 거침")
+	check(shader.contains("depth = 0.3;"), "요철의 세기")
+	var plain := Raid.new()
+	root.add_child(plain)
+	plain.start(db, "factory", _raid_loadout(), load("res://skins/player.png"), 5, {"fx_low": true}, {}, {})
+	check(plain._blocks.mat.get_shader_parameter("depth") == 0.0, "저사양 모드는 바닥의 요철과 광택을 뺌")
+	plain.free()
+	var oil: Image = load("res://textures/stains.png").get_image()
+	var n := oil.get_width()
+	var edge := range(n).all(func(i): return [0, n / 2 - 1, n / 2, n - 1].all(func(k): return oil.get_pixel(i, k).r == 0.0 and oil.get_pixel(k, i).r == 0.0))
+	check(oil.has_mipmaps() and edge, "기름 얼룩은 제 칸 안에서 끝남: 칸의 경계에서 잘리거나 번지지 않음")
+	var sim := RaidSim.new(db, "depot", _raid_loadout(), 5)
+	var blocks := RaidBlocks.new()
+	blocks._layout = sim.layout
+	blocks._rows = sim.rows
+	var count := {}
+	var bad := []
+	for b in sim.layout.buildings:
+		for f in b.floors:
+			var made := []
+			blocks._trims(made, b, f)
+			for q in made:
+				var at: Vector3 = q[0].origin
+				var half: Vector3 = q[0].basis.get_scale() / 2.0
+				var id: String = names[int(q[2].r) - 6]
+				count[id] = count.get(id, 0) + 1
+				if at.y + half.y > f * Grid.STORY + 0.029 or not Rect2(b.rect).encloses(Rect2(at.x - half.x, at.z - half.z, half.x * 2.0, half.z * 2.0)):
+					bad.append([b.name, f, id, at])
+	var halls := {}
+	for b in sim.layout.buildings:
+		halls[b.name] = blocks._hall(b, 0)
+	check(halls["정비고"] == "epoxy" and halls["탄약고 북쪽"] == "asphalt" and halls["식량 창고"] == "concrete" and halls["기지 본부"] == "terrazzo", "건물의 홀도 쓰임대로 %s" % [halls])
+	check(bad.is_empty() and count.get("mat", 0) > 50 and count.get("grating", 0) > 10, "매트와 그레이팅 %s, 벗어난 것 %s" % [count, bad.slice(0, 3)])
+	blocks.free()
