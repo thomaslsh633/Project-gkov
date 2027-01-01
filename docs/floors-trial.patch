@@ -1,0 +1,246 @@
+--- a/scenes/raid/cutaway.gdshader
++++ b/scenes/raid/cutaway.gdshader
+@@ -90,6 +90,112 @@
+ 	return shade;
+ }
+ 
++// 부드러운 얼룩. 1/8m 눈금으로 끊어 블록의 결과 맞춘다
++float blot(vec2 p, float n) {
++	p = (floor(p / 0.125) * 0.125 + 31.0) / n;
++	vec2 i = floor(p);
++	vec2 f = fract(p);
++	f = f * f * (3.0 - 2.0 * f);
++	return mix(mix(noise(i), noise(i + vec2(1, 0)), f.x), mix(noise(i + vec2(0, 1)), noise(i + vec2(1, 1)), f.x), f.y);
++}
++
++// n(m)마다의 줄에 얼마나 가까운지: 1 = 줄 위. wide = 줄의 폭
++float seam(float x, float n, float wide, float blur) {
++	float d = abs(fract(x / n + 0.5) - 0.5) * n;
++	return 1.0 - smoothstep(wide * 0.5 - blur * 0.5, wide * 0.5 + blur * 0.5, d);
++}
++
++const vec3 INK = vec3(0.09);
++const vec3 LINE = vec3(0.66, 0.5, 0.13);   // 안전선
++const vec3 BRASS = vec3(0.54, 0.43, 0.315);
++const vec3 BRICK = vec3(0.36, 0.21, 0.145);
++const vec3 BROWN = vec3(0.3, 0.235, 0.18);
++
++// 바닥재. p = 지도의 자리, s = 방의 모서리에서 잰 자리, e = 방의 크기 (m)
++vec3 pave(float kind, vec2 p, vec2 s, vec2 e, vec3 c) {
++	float blur = max(fwidth(p.x), fwidth(p.y));
++	float rim = min(min(s.x, e.x - s.x), min(s.y, e.y - s.y));
++	float grit = noise(floor(p / 0.125));
++	int k = int(kind + 0.5);
++	if (k == 6) {  // 하드너 콘크리트: 3m 줄눈, 균열, 벽가의 먼지
++		c *= 0.93 + 0.14 * blot(p, 1.7);
++		float crack = abs(blot(p * 1.0, 1.1) - 0.5);
++		if (crack < 0.014 && blot(p + 9.0, 2.6) > 0.62) { c *= 0.7; }
++		c *= 1.0 + 0.1 * step(0.62, blot(p, 0.9));
++		c *= 1.0 - 0.38 * max(seam(p.x, 3.0, 0.05, blur), seam(p.y, 3.0, 0.05, blur));
++	} else if (k == 7) {  // 아스콘: 자갈 알갱이, 4m 이음, 덧바른 자리
++		c *= 0.9 + 0.2 * noise(floor(p / 0.0625));
++		if (noise(floor(p / 0.0625) + 5.0) > 0.94) { c *= 1.7; }
++		if (noise(floor(p / vec2(2.0, 1.5)) + 3.0) > 0.86) { c *= 0.72; }
++		c *= 1.0 - 0.3 * seam(p.x, 4.0, 0.05, blur);
++	} else if (k == 8) {  // 에폭시: 안전선, 기름 얼룩, 가운데 배수 그레이팅
++		c *= 0.97 + 0.06 * blot(p, 2.5);
++		float oil = blot(p + 17.0, 0.8);
++		if (oil > 0.76) { c = mix(c, INK, oil > 0.82 ? 0.6 : 0.32); }
++		if (min(e.x, e.y) > 4.5) {
++			float band = 1.0 - smoothstep(0.06 - blur * 0.5, 0.06 + blur * 0.5, abs(rim - 1.25));
++			if (noise(floor(p / 0.125) + 2.0) > 0.12) { c = mix(c, LINE, band); }
++		}
++		vec2 m = e.x > e.y ? s - e * 0.5 : (s - e * 0.5).yx;
++		float half_m = max(e.x, e.y) * 0.5 - 2.0;
++		if (abs(m.y) < 0.2 && abs(m.x) < half_m) { c = abs(m.y) > 0.15 ? c * 0.55 : mix(INK, c * 0.8, seam(m.x, 0.125, 0.05, blur)); }
++	} else if (k == 9) {  // 리놀륨: 2m 폭의 장판, 닳은 가운데, 들뜬 이음매
++		c *= 0.9 + 0.2 * blot(p, 0.35);
++		c = mix(c, c * 1.35, smoothstep(0.9, 2.0, rim) * 0.5 * smoothstep(0.3, 0.7, blot(p + 4.0, 1.3)));
++		float lift = abs(fract(p.x / 2.0 + 0.5) - 0.5) * 2.0;
++		if (lift < 0.19 && blot(p.yy + floor(p.x / 2.0 + 0.5) * 7.0, 0.9) > 0.68) { c *= lift < 0.07 ? 0.45 : 1.3; }
++		c *= 1.0 - 0.45 * seam(p.x, 2.0, 0.04, blur);
++	} else if (k == 10) {  // 비닐 타일: 두 색의 바둑판, 떨어져 나간 장
++		vec2 i = floor(p / 0.5);
++		if (fract((i.x + i.y) * 0.5) > 0.25) { c = BROWN; }
++		c *= 0.9 + 0.2 * noise(i);
++		float lost = noise(i + 11.0);
++		if (lost > 0.985) { c = vec3(0.3) * (0.85 + 0.3 * grit); }
++		c *= 1.0 - 0.3 * max(seam(p.x, 0.5, 0.025, blur), seam(p.y, 0.5, 0.025, blur));
++	} else if (k == 11) {  // 이중 바닥: 0.6m 철판, 군데군데 구멍 뚫린 판
++		vec2 i = floor(p / 0.6);
++		vec2 f = fract(p / 0.6) * 0.6;
++		c *= 0.92 + 0.16 * noise(i);
++		if (noise(i + 2.0) > 0.84 && min(min(f.x, 0.6 - f.x), min(f.y, 0.6 - f.y)) > 0.08) {
++			vec2 h = abs(fract(f / 0.1) - 0.5) * 0.1;
++			c *= mix(1.0, 0.25, 1.0 - smoothstep(0.03 - blur * 0.5, 0.03 + blur * 0.5, length(h)));
++		}
++		vec2 g = min(f, 0.6 - f);
++		if (max(abs(g.x - 0.07), abs(g.y - 0.07)) < 0.02) { c *= 0.5; }
++		c *= 1.0 - 0.65 * max(seam(p.x, 0.6, 0.04, blur), seam(p.y, 0.6, 0.04, blur));
++	} else if (k == 12) {  // 메틀라흐 타일: 팔각 타일과 모서리의 작은 네모
++		vec2 i = floor(p / 0.4);
++		vec2 f = abs(fract(p / 0.4) - 0.5) * 0.4;       // 가운데에서
++		float d = 0.4 - (f.x + f.y);                     // 모서리에서 잰 마름모
++		c *= 0.9 + 0.16 * noise(i);
++		float gap = max(1.0 - smoothstep(0.0, blur + 0.012, 0.2 - max(f.x, f.y)), 1.0 - smoothstep(0.0, blur + 0.008, abs(d - 0.11)));
++		if (d < 0.11) { c = BRICK; gap = 1.0 - smoothstep(0.0, blur + 0.008, abs(d - 0.11)); }
++		c *= 1.0 - 0.35 * gap;
++	} else if (k == 13) {  // 무균 에폭시: 이음매 없는 흰 바닥, 벽가의 녹색 띠
++		c *= 0.97 + 0.05 * blot(p, 3.0);
++		if (blot(p + 21.0, 0.35) > 0.9) { c *= 0.9; }
++		c = mix(c, vec3(0.24, 0.275, 0.19) * 1.5, 1.0 - smoothstep(0.16 - blur * 0.5, 0.16 + blur * 0.5, rim));
++	} else if (k == 14) {  // 테라조: 대리석 알갱이, 2m마다의 황동 줄눈
++		float a = noise(floor(p / 0.0625));
++		float b = noise(floor((p + 0.03) / 0.1));
++		c *= a > 0.93 ? 1.3 : a < 0.07 ? 0.72 : 1.0;
++		if (b > 0.97) { c = mix(c, vec3(0.52, 0.32, 0.22), 0.4); }
++		c *= 0.97 + 0.07 * blot(p, 2.0);
++		c = mix(c, BRASS * 0.8, max(seam(p.x, 2.0, 0.045, blur), seam(p.y, 2.0, 0.045, blur)));
++	} else if (k == 15) {  // 고무 매트: 골과 테두리
++		c *= rim < 0.1 ? 1.5 : mix(0.75, 1.5, seam(p.y, 0.125, 0.05, blur));
++	} else if (k == 16) {  // 철 그레이팅
++		c = rim < 0.06 ? c : mix(INK * 0.5, c, max(seam(p.x, 0.125, 0.04, blur), seam(p.y, 0.5, 0.05, blur)));
++	} else {  // 체커플레이트: 번갈아 누운 마름모 돌기, 1m마다 이음
++		vec2 i = floor(p / 0.125);
++		vec2 f = (fract(p / 0.125) - 0.5);
++		f = fract((i.x + i.y) * 0.5) > 0.25 ? f : f.yx;
++		c *= abs(f.x) * 1.1 + abs(f.y) * 3.0 < 0.5 ? 1.35 : 0.92;
++		c *= 1.0 - 0.45 * max(seam(p.x, 1.0, 0.04, blur), seam(p.y, 1.0, 0.04, blur));
++	}
++	return c;
++}
++
+ float bayer2(vec2 p) {
+ 	p = floor(p);
+ 	return fract(p.x / 2.0 + p.y * p.y * 0.75);
+@@ -143,11 +249,10 @@
+ 		vec3 g = floor((world - face * 0.03) / 0.125);
+ 		shade = noise(g.xz + g.y * 7.3) < look.y * 0.45 ? 0.5 : 1.0;
+ 	}
+-	if (look.x > 5.5 && face.y > 0.5) {  // 0.5m 타일
+-		vec2 edge = fract(world.xz / 0.5) * 0.5;
+-		shade = (min(edge.x, edge.y) < 0.03 ? 0.72 : 1.0) * (0.92 + 0.14 * noise(floor(world.xz / 0.5)));
+-	}
+ 	vec3 color = COLOR.rgb * shade;
++	if (look.x > 5.5 && face.y > 0.5) {
++		color = pave(look.x, world.xz, spot.xz, extent.xz, COLOR.rgb);
++	}
+ 	vec3 glowing = vec3(0.0);
+ 	vec3 veil = away;  // 보이지 않는 자리에 섞는 색. 등이 비추는 자리에는 같은 밝기의 등의 색
+ 	bool upright = abs(face.y) < 0.5;
+--- a/scenes/raid/raid_blocks.gd
++++ b/scenes/raid/raid_blocks.gd
+@@ -44,7 +44,7 @@
+ const COVER := Color(0.48, 0.48, 0.48)
+ const BOARD := Color(0.68, 0.68, 0.68)     # 석고 벽
+ const BORE := Color(0.16, 0.16, 0.16)      # 총알구멍
+-const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0, "tiles": 6.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
++const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0, "concrete": 6.0, "asphalt": 7.0, "epoxy": 8.0, "lino": 9.0, "vinyl": 10.0, "raised": 11.0, "metlakh": 12.0, "white": 13.0, "terrazzo": 14.0, "mat": 15.0, "grating": 16.0, "checker": 17.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
+ const TIERS := 4             # 모래주머니의 층
+ const BORES := 48
+ const LAMP_Y := 1.95          # 벽등의 높이
+@@ -55,7 +55,7 @@
+ const GROUND := Color(0.32, 0.32, 0.32)
+ const FLOOR := Color(0.38, 0.38, 0.38)
+ const ROOF := Color(0.5, 0.5, 0.5)
+-const PAVING := {"tiles": ["stone", 2, 0.9]}  # 방의 바닥재 (core/furnish.gd) -> 색상표의 칸과 밝기
++const PAVING := {"concrete": ["stone", 2, 0.72], "asphalt": ["stone", 1, 0.62], "epoxy": ["stone", 2, 0.86], "lino": ["army", 2, 0.86], "vinyl": ["stone", 3, 0.74], "raised": ["stone", 2, 0.95], "metlakh": ["stone", 3, 0.84], "white": ["stone", 3, 1.05], "terrazzo": ["stone", 2, 0.86], "mat": ["stone", 0, 1.2], "grating": ["stone", 2, 0.9], "checker": ["stone", 2, 0.8]}  # 방의 바닥재 (core/furnish.gd) -> 색상표의 칸과 밝기
+ const DOOR := Color(0.85, 0.85, 0.85)  # 벽보다 밝게: 닫힌 문이 뚫린 자리로 보이지 않게
+ const GLASS := Color(0.85, 0.85, 0.85, 0.35)
+ 
+@@ -388,7 +388,7 @@
+ 	var r: Rect2i = (under.digs[-1 - story] + stairs.map(func(s): return Rect2i(s.at, MapGen.WELL))).reduce(func(a, b): return a.merge(b))
+ 	for p in under.tunnels + under.bunkers:
+ 		empty.merge(_pave(out, p.get("paving", []), story, base - 0.12, base))
+-	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
++	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR, "concrete")
+ 	_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
+ 	for i in r.get_area():
+ 		var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
+@@ -448,13 +448,13 @@
+ 
+ 
+ ## 바닥판: 줄마다 뚫린 칸(hole)에서 끊는다
+-func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color: Color) -> void:
++func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color: Color, paved := "") -> void:
+ 	for y in range(r.position.y, r.end.y):
+ 		var x := r.position.x
+ 		for k in range(x, r.end.x + 1):
+ 			if k == r.end.x or hole.call(Vector2i(k, y)):
+ 				if k > x:
+-					out.append(_box(Rect2(x, y, k - x, 1), low, high, color))
++					out.append(_box(Rect2(x, y, k - x, 1), low, high, color) if paved == "" else _box(Rect2(x, y, k - x, 1), low, high, Color(RaidFx.PAINT[PAVING[paved][0]][PAVING[paved][1]] * PAVING[paved][2], 1.0)) + [Color(LOOK[paved], 0, 0)])
+ 				x = k + 1
+ 
+ 
+@@ -463,7 +463,7 @@
+ 	var done := {}
+ 	for z in zones.filter(func(o): return o.story == story):
+ 		var look: Array = PAVING[z.floor]
+-		out.append(_box(Rect2(z.rect), low, high, RaidFx.PAINT[look[0]][look[1]].darkened(1.0 - look[2])) + [Color(LOOK[z.floor], 0, 0)])
++		out.append(_box(Rect2(z.rect), low, high, Color(RaidFx.PAINT[look[0]][look[1]] * look[2], 1.0)) + [Color(LOOK[z.floor], 0, 0)])
+ 		for i in z.rect.get_area():
+ 			done[z.rect.position + Vector2i(i % z.rect.size.x, i / z.rect.size.x)] = true
+ 	return done
+@@ -475,7 +475,7 @@
+ 	var base := f * STORY
+ 	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false))
+ 	var paved := _pave(out, b.get("paving", []), f, base - 0.12 if f > 0 else 0.0, base + 0.01)
+-	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
++	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR, "" if MapGen.on_deck(b, f) else "concrete" if MapGen.tall(b) > b.floors else "terrazzo")  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
+ 	if f == 0:
+ 		for s in b.get("cellars", []):
+ 			_pit(out, s.at, 0)
+--- a/core/furnish.gd
++++ b/core/furnish.gd
+@@ -9,7 +9,7 @@
+ const MapGen = preload("res://core/map_gen.gd")
+ const LampPlan = preload("res://core/lamp_plan.gd")
+ 
+-const FLOORS := ["tiles"]  # 바닥재 (room_sets의 floor)
++const FLOORS := ["concrete", "asphalt", "epoxy", "lino", "vinyl", "raised", "metlakh", "white", "terrazzo", "mat", "grating", "checker"]  # 바닥재 (room_sets의 floor)
+ const WELL := "well"  # shut에서 계단실인 칸
+ const SHARE := 0.55   # 벽에 붙은 칸 가운데 가구가 차지하는 몫
+ const DOOR_GAP := 3   # 마당의 무리와 출입구 사이 (m)
+--- a/data/room_sets.json
++++ b/data/room_sets.json
+@@ -1,21 +1,21 @@
+ [
+-  { "id": "sleep", "name": "잠자는 곳", "names": ["침실", "취침", "숙직", "입원", "병동"], "curtain": true, "table": "bed",
++  { "id": "sleep", "name": "잠자는 곳", "names": ["침실", "취침", "숙직", "입원", "병동"], "floor": "lino", "curtain": true, "table": "bed",
+     "wall": [{"piece": "bed", "count": 1}, {"piece": "locker", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "bed", "count": 1}, {"piece": "desk", "count": 1}] },
+-  { "id": "toilet", "name": "화장실", "names": ["화장실", "영창"], "floor": "tiles", "wall": [{"piece": "toilet", "count": 3}, {"piece": "sink", "count": 2}] },
+-  { "id": "wash", "name": "씻는 곳", "names": ["세면", "욕탕", "한증막", "제독", "세척", "이발"], "floor": "tiles", "wall": [{"piece": "sink", "count": 4}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 2}] },
+-  { "id": "laundry", "name": "빨래하는 곳", "names": ["세탁", "건조실"], "floor": "tiles", "wall": [{"piece": "washer", "count": 3}, {"piece": "rack", "count": 2}, {"piece": "drawers", "count": 1}] },
+-  { "id": "kitchen", "name": "부엌", "names": ["조리", "취사실", "주방"], "floor": "tiles", "table": "counter", "wall": [{"piece": "stove", "count": 2}, {"piece": "counter", "count": 2}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 1}] },
+-  { "id": "medical", "name": "치료하는 곳", "names": ["의무실", "처치", "간호", "구급", "약품실"], "floor": "tiles", "curtain": true, "wall": [{"piece": "bed", "count": 1}, {"piece": "medcab", "count": 2}, {"piece": "sink", "count": 1}, {"piece": "desk", "count": 1}] },
+-  { "id": "eat", "name": "먹는 곳", "names": ["식당", "식사"], "table": "table", "wall": [{"piece": "drawers", "count": 2}, {"piece": "counter", "count": 2}] },
+-  { "id": "records", "name": "서류를 두는 곳", "names": ["문서고", "문서", "기록", "열람", "도서", "자료", "교범", "도면", "지도", "부품 대장"], "wall": [{"piece": "bookcase", "count": 3}, {"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}] },
+-  { "id": "meet", "name": "모이는 곳", "names": ["회의", "상황실", "교육실", "강의", "학습", "모형", "지휘소", "시청각", "실습", "평가"], "table": "table", "wall": [{"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 2}] },
+-  { "id": "radio", "name": "통신과 계기를 다루는 곳", "names": ["통신", "암호", "전산", "교환", "무전", "감청", "신호", "계측", "계기", "레이더", "제어", "관측", "전장", "측정", "통제", "사진", "영사", "편집", "조준경"], "table": "console", "wall": [{"piece": "console", "count": 1}, {"piece": "panel", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "console", "count": 1}] },
+-  { "id": "power", "name": "기계가 도는 곳", "names": ["발전", "배전", "축전지", "보일러", "냉방", "펌프", "환기", "난방", "물탱크", "냉각", "충전", "배선"], "table": "generator", "wall": [{"piece": "panel", "count": 2}, {"piece": "drum", "count": 2}, {"piece": "machine", "count": 2}] },
+-  { "id": "arms", "name": "무기를 두는 곳", "names": ["무기", "소총", "탄약", "신관", "총기", "방독면", "장비실", "장비 보관", "금고", "보안", "압수", "소지품"], "table": "crate", "wall": [{"piece": "locker", "count": 3}, {"piece": "crate", "count": 2}, {"piece": "bench", "count": 2}] },
+-  { "id": "store", "name": "쌓아 두는 곳", "names": ["창고", "보관", "비축", "폐자재", "비품", "물품", "연료", "곡물"], "table": "crate", "wall": [{"piece": "rack", "count": 3}, {"piece": "sacks", "count": 2}, {"piece": "crate", "count": 2}] },
+-  { "id": "work", "name": "고치고 만드는 곳", "names": ["공구", "용접", "수리", "정비", "공작", "판금", "절단", "연마", "도장", "엔진", "포장", "재단", "수선", "검사", "점검", "제작", "인쇄", "도구", "예비 부품"], "table": "bench", "wall": [{"piece": "bench", "count": 2}, {"piece": "rack", "count": 2}, {"piece": "drum", "count": 1}, {"piece": "crate", "count": 1}] },
+-  { "id": "guard", "name": "지키는 곳", "names": ["당직", "경비", "경호", "검문", "대기실", "위병"], "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "locker", "count": 2}, {"piece": "sofa", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "bookcase", "count": 1}] },
+-  { "id": "lounge", "name": "쉬는 곳", "names": ["여가", "휴게", "면회", "응접", "음악", "체력", "무대", "의상", "분장"], "curtain": true, "wall": [{"piece": "sofa", "count": 1}, {"piece": "bookcase", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "sofa", "count": 1}, {"piece": "locker", "count": 1}] },
+-  { "id": "hall", "name": "지나가는 곳", "names": ["전실"], "wall": [{"piece": "locker", "count": 1}] },
+-  { "id": "office", "name": "사무 보는 곳", "names": ["행정", "실", "과"], "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "desk", "count": 1}, {"piece": "sofa", "count": 1}] }
++  { "id": "toilet", "name": "화장실", "names": ["화장실", "영창"], "floor": "metlakh", "wall": [{"piece": "toilet", "count": 3}, {"piece": "sink", "count": 2}] },
++  { "id": "wash", "name": "씻는 곳", "names": ["세면", "욕탕", "한증막", "제독", "세척", "이발"], "floor": "metlakh", "wall": [{"piece": "sink", "count": 4}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 2}] },
++  { "id": "laundry", "name": "빨래하는 곳", "names": ["세탁", "건조실"], "floor": "metlakh", "wall": [{"piece": "washer", "count": 3}, {"piece": "rack", "count": 2}, {"piece": "drawers", "count": 1}] },
++  { "id": "kitchen", "name": "부엌", "names": ["조리", "취사실", "주방"], "floor": "metlakh", "table": "counter", "wall": [{"piece": "stove", "count": 2}, {"piece": "counter", "count": 2}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 1}] },
++  { "id": "medical", "name": "치료하는 곳", "names": ["의무실", "처치", "간호", "구급", "약품실"], "floor": "white", "curtain": true, "wall": [{"piece": "bed", "count": 1}, {"piece": "medcab", "count": 2}, {"piece": "sink", "count": 1}, {"piece": "desk", "count": 1}] },
++  { "id": "eat", "name": "먹는 곳", "names": ["식당", "식사"], "floor": "metlakh", "table": "table", "wall": [{"piece": "drawers", "count": 2}, {"piece": "counter", "count": 2}] },
++  { "id": "records", "name": "서류를 두는 곳", "names": ["문서고", "문서", "기록", "열람", "도서", "자료", "교범", "도면", "지도", "부품 대장"], "floor": "vinyl", "wall": [{"piece": "bookcase", "count": 3}, {"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}] },
++  { "id": "meet", "name": "모이는 곳", "names": ["회의", "상황실", "교육실", "강의", "학습", "모형", "지휘소", "시청각", "실습", "평가"], "floor": "vinyl", "table": "table", "wall": [{"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 2}] },
++  { "id": "radio", "name": "통신과 계기를 다루는 곳", "names": ["통신", "암호", "전산", "교환", "무전", "감청", "신호", "계측", "계기", "레이더", "제어", "관측", "전장", "측정", "통제", "사진", "영사", "편집", "조준경"], "floor": "raised", "table": "console", "wall": [{"piece": "console", "count": 1}, {"piece": "panel", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "console", "count": 1}] },
++  { "id": "power", "name": "기계가 도는 곳", "names": ["발전", "배전", "축전지", "보일러", "냉방", "펌프", "환기", "난방", "물탱크", "냉각", "충전", "배선"], "floor": "checker", "table": "generator", "wall": [{"piece": "panel", "count": 2}, {"piece": "drum", "count": 2}, {"piece": "machine", "count": 2}] },
++  { "id": "arms", "name": "무기를 두는 곳", "names": ["무기", "소총", "탄약", "신관", "총기", "방독면", "장비실", "장비 보관", "금고", "보안", "압수", "소지품"], "floor": "asphalt", "table": "crate", "wall": [{"piece": "locker", "count": 3}, {"piece": "crate", "count": 2}, {"piece": "bench", "count": 2}] },
++  { "id": "store", "name": "쌓아 두는 곳", "names": ["창고", "보관", "비축", "폐자재", "비품", "물품", "연료", "곡물"], "floor": "concrete", "table": "crate", "wall": [{"piece": "rack", "count": 3}, {"piece": "sacks", "count": 2}, {"piece": "crate", "count": 2}] },
++  { "id": "work", "name": "고치고 만드는 곳", "names": ["공구", "용접", "수리", "정비", "공작", "판금", "절단", "연마", "도장", "엔진", "포장", "재단", "수선", "검사", "점검", "제작", "인쇄", "도구", "예비 부품"], "floor": "epoxy", "table": "bench", "wall": [{"piece": "bench", "count": 2}, {"piece": "rack", "count": 2}, {"piece": "drum", "count": 1}, {"piece": "crate", "count": 1}] },
++  { "id": "guard", "name": "지키는 곳", "names": ["당직", "경비", "경호", "검문", "대기실", "위병"], "floor": "lino", "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "locker", "count": 2}, {"piece": "sofa", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "bookcase", "count": 1}] },
++  { "id": "lounge", "name": "쉬는 곳", "names": ["여가", "휴게", "면회", "응접", "음악", "체력", "무대", "의상", "분장"], "floor": "lino", "curtain": true, "wall": [{"piece": "sofa", "count": 1}, {"piece": "bookcase", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "sofa", "count": 1}, {"piece": "locker", "count": 1}] },
++  { "id": "hall", "name": "지나가는 곳", "names": ["전실"], "floor": "terrazzo", "wall": [{"piece": "locker", "count": 1}] },
++  { "id": "office", "name": "사무 보는 곳", "names": ["행정", "실", "과"], "floor": "vinyl", "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "desk", "count": 1}, {"piece": "sofa", "count": 1}] }
+ ]

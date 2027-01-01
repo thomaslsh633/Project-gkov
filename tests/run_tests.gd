@@ -9034,6 +9034,11 @@ func _test_furnish_070() -> void:
 	check(not made.has(desk) and Grid.at(L.walls, L.size, Vector2i(5, 4)) == Grid.OPEN, "사무실 가운데의 탁자는 벽의 책상으로 바뀜")
 	check(made.any(func(g): return g.piece == "desk") and made.any(func(g): return g.piece == "bookcase") and made.filter(func(g): return g.piece == "curtain").size() == 1, "사무실에는 책상과 책장, 창에는 커튼 %s" % [made.map(func(g): return g.piece)])
 	check(got.paving.is_empty() and Furnish.fill(L.walls, L.size, 10, [{"name": "세면장", "rect": room, "story": 0}], [], {}, decor).paving == [{"rect": room, "story": 0, "floor": "tiles"}], "바닥재는 정해진 방에만: 세면장은 타일")
+	var tiled := []
+	var blocks := RaidBlocks.new()
+	blocks._pave(tiled, [{"rect": room, "story": 0, "floor": "tiles"}], 0, 0.0, 0.01)
+	check(tiled.size() == 1 and tiled[0][1].a == 1.0, "바닥재는 비치지 않음: %s" % [tiled])
+	blocks.free()
 	check(Furnish.role(db.room_sets, "작전 회의실").id == "meet" and Furnish.role(db.room_sets, "모형 창고").id == "meet" and Furnish.role(db.room_sets, "창고").id == "store" and Furnish.role(db.room_sets, "마당").is_empty(), "이름에서 쓰임을 읽음: 앞의 항목이 먼저")
 	var long: Array = Furnish._split({"rect": Rect2i(0, 0, 5, 2), "story": 0, "tall": false}, "bed", db.furniture)
 	check(long.size() == 6 and long.filter(func(g): return g.piece == "drawers").size() == 2 and long.reduce(func(n, g): return n + g.rect.get_area(), 0) == 10, "5×2칸은 침대 넷과 서랍장 둘 %s" % [long.map(func(g): return g.rect)])

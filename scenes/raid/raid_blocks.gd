@@ -463,7 +463,7 @@ func _pave(out: Array, zones: Array, story: int, low: float, high: float) -> Dic
 	var done := {}
 	for z in zones.filter(func(o): return o.story == story):
 		var look: Array = PAVING[z.floor]
-		out.append(_box(Rect2(z.rect), low, high, RaidFx.PAINT[look[0]][look[1]] * look[2]) + [Color(LOOK[z.floor], 0, 0)])
+		out.append(_box(Rect2(z.rect), low, high, RaidFx.PAINT[look[0]][look[1]].darkened(1.0 - look[2])) + [Color(LOOK[z.floor], 0, 0)])
 		for i in z.rect.get_area():
 			done[z.rect.position + Vector2i(i % z.rect.size.x, i / z.rect.size.x)] = true
 	return done
