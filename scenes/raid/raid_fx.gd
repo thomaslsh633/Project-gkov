@@ -609,7 +609,7 @@ func _burst(at: Vector2, dir: Vector2, surface: String) -> CPUParticles3D:
 			p.direction = Vector3(dir.x, 0.4, dir.y)  # 뚫고 나간 쪽으로
 		"wall", "steel":
 			p.color = CHIP
-			p.position = place.call(at, HEIGHT)
+			p.position = place.call(at - dir * 0.15, HEIGHT)  # 바깥벽은 판정보다 두껍게 그려진다: 그 앞에서
 			p.direction = Vector3(-dir.x, 0.5, -dir.y)  # 튀어 돌아온다
 		"wood", "plaster", "sandbag":
 			p.color = SURFACE[surface]

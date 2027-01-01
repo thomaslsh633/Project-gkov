@@ -176,6 +176,7 @@ func _initialize() -> void:
 		_test_props_screen_065()
 		_test_shapes_069()
 		_test_furnish_070()
+		_test_outer_walls_071()
 		_test_lamps_066()
 		_test_lamp_plan_067()
 		_test_sky_068()
@@ -8918,7 +8919,7 @@ func _test_lighting_screen_066() -> void:
 
 ## 0.69: 상자를 조합한 모양이 규격에 맞는지, 낮에 지하에서 올라오면 지하의 등이 꺼지는지
 func _test_shapes_069() -> void:
-	var tall := {"frame": [Vector3(2.2, 1.2, 0.5), 60], "crate": [Vector3(1.0, 1.0, 1.0), 150], "bench": [Vector3(1.0, 1.0, 1.0), 150], "rack": [Vector3(1.0, 1.9, 1.0), 300]}  # 들어갈 크기 (m), 삼각형
+	var tall := {"frame": [Vector3(2.2, 1.2, 0.6), 60], "crate": [Vector3(1.0, 1.0, 1.0), 150], "bench": [Vector3(1.0, 1.0, 1.0), 150], "rack": [Vector3(1.0, 1.9, 1.0), 300]}  # 들어갈 크기 (m), 삼각형
 	for id in db.furniture.keys().filter(func(k): return not tall.has(k)):
 		tall[id] = [Vector3(int(db.furniture[id].long), 1.9 if db.furniture[id].has("tall") else 1.2, 1.0), 200]
 	tall.curtain = [Vector3(2.2, 1.4, 0.3), 60]
@@ -8968,7 +8969,8 @@ func _test_props_screen_065() -> void:
 		var made: Array = blocks._thing(p)
 		var mid: Vector3 = made.reduce(func(sum, b): return sum + b[0].origin, Vector3.ZERO) / made.size()
 		var foot: float = made[0][0].origin.y - (0.0 if blocks._shape(p) else made[0][0].basis.y.length() / 2.0)
-		return Vector2(mid.x, mid.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0) > 0.01 \
+		var out: float = blocks.SKIN if p.has("dir") and sim.floor_of(Vector2(p.rect.position)) == 0 and not blocks._built.has(p.rect.position) else 0.0  # 건물 밖의 것은 두꺼운 바깥벽만큼 나온다
+		return Vector2(mid.x, mid.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0 - Vector2(p.get("dir", Vector2i.ZERO)) * out) > 0.01 \
 				or absf(foot - sim.floor_of(Vector2(p.rect.position)) * Grid.STORY) > 0.01)
 	check(off.is_empty(), "물건은 제 층 제자리에 그려짐 %s" % [off.slice(0, 3)])
 	var bag: Array = blocks._thing(sim.props[15])
@@ -9081,3 +9083,45 @@ func _test_furnish_070() -> void:
 	check(SiteMap.goods(again.layout.buildings, again.layout.under).filter(func(g): return not g.tall) == SiteMap.goods(sim.layout.buildings, sim.layout.under).filter(func(g): return not g.tall), "가구는 레이드마다 같은 자리")
 	var yard: Array = sim.props.filter(func(p): return p.has("piece") and p.rect.position.y < sim.rows and not sim.layout.buildings.any(func(b): return b.rect.has_point(p.rect.position)))
 	check(yard.size() > 100 and yard.all(func(p): return sim.doors.all(func(d): return not p.rect.intersects(Rect2i(d.cell + d.dir, Vector2i.ONE).grow(1)))), "마당의 무리는 문 앞을 비켜 섬 %d" % yard.size())
+
+
+## 0.71: 건물의 바깥벽만 밖으로 1.5배 두껍게 그린다. 안의 벽과 판정은 그대로
+func _test_outer_walls_071() -> void:
+	var H := Grid.HALF
+	var K := RaidBlocks.SKIN
+	check(is_equal_approx(H * 2.0 + K, H * 3.0), "바깥벽은 안의 벽의 1.5배")
+	var blocks := RaidBlocks.new()
+	var home := Rect2i(2, 2, 6, 5)
+	for r in [home, Rect2i(8, 4, 3, 3)]:  # 동쪽 벽의 아래쪽에 맞댄 건물
+		for i in r.get_area():
+			blocks._built[r.position + Vector2i(i % r.size.x, i / r.size.x)] = true
+	var made: Array = blocks._skin(Rect2(2 - H, 2 - H, 6 + H * 2, H * 2), home)
+	check(made.size() == 1 and made[0].is_equal_approx(Rect2(2 - H - K, 2 - H - K, 6 + (H + K) * 2, K)), "북쪽 벽의 겉은 모퉁이까지 %s" % [made])
+	made = blocks._skin(Rect2(8 - H, 2 - H, H * 2, 5 + H * 2), home)
+	check(made.size() == 1 and made[0].is_equal_approx(Rect2(8 + H, 2 - H - K, K, 2 + H + K)), "맞댄 자리에는 겉이 없음 %s" % [made])
+	check(blocks._skin(Rect2(4 - H, 2 - H, H * 2, 5 + H * 2), home).is_empty(), "안의 벽에는 겉이 없음")
+	blocks.free()
+
+	# 보급 기지의 건물마다, 층마다: 둘레를 빠짐없이 두르고 지붕이 그 끝과 맞는다
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "depot", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, {})
+	view.set_physics_process(false)
+	blocks = view._blocks
+	var sim = view.sim
+	var gaps := []
+	var alone := 0
+	for b in sim.layout.buildings:
+		if sim.layout.buildings.any(func(o): return o != b and o.rect.grow(1).intersects(b.rect)):
+			continue
+		alone += 1
+		var full := Rect2(b.rect).grow(H + K)
+		for f in MapGen.covered(b):
+			var area := 0.0
+			for q in Grid.runs(blocks._over, sim.layout.size, Rect2i(b.rect.position + Vector2i(0, f * sim.rows), b.rect.size), Grid.WALL):
+				q.position.y -= f * sim.rows
+				area += blocks._skin(q, b.rect).reduce(func(n, s): return n + s.get_area(), 0.0)
+			if absf(area - (full.get_area() - Rect2(b.rect).grow(H).get_area() + 4 * K * K)) > 0.01 or not blocks._outline(b).is_equal_approx(full):
+				gaps.append([b.name, f, area])
+	check(alone > 15 and gaps.is_empty(), "건물 %d채의 바깥벽이 빠짐없이 두꺼움 %s" % [alone, gaps.slice(0, 3)])
+	view.free()

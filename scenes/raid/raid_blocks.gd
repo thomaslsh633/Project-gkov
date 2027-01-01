@@ -35,7 +35,8 @@ const SWING_SEC := 0.2       # 문짝이 다 열리는 시간
 const SLIDE_SEC := 0.5       # 엘리베이터 문이 다 열리는 시간 (rules.lift.door_sec보다 짧게)
 const SILL_HEIGHT := Grid.SILL_HEIGHT
 const PARAPET := 0.45        # 지붕 둘레의 턱
-const EAVE := 0.3            # 지붕의 처마
+const SKIN := 0.12           # 바깥벽은 안의 벽(0.24m)보다 이만큼 밖으로 두껍게 그린다: 1.5배. 판정은 그대로다
+const EAVE := 0.3 + SKIN     # 지붕의 처마
 const BROW := 0.9            # 피라미드 지붕의 처마
 const SHEET := 1.0           # ∧자 지붕의 슬레이트 판 폭
 const CEILING := -0.15       # 지하 벽의 꼭대기: 땅(두께 0.12m) 위로 비치지 않게 그 밑에서 끝낸다
@@ -77,6 +78,7 @@ var _things := {}            # 물건(layout.props의 번호) -> [블록 묶음,
 var _racks: Array = []       # 키 큰 가구와 커튼: 물건(layout.props)이 아니라 부서지지 않는 것
 var _meshes := {}            # 모양(shapes.gd) -> 메쉬
 var _inner := {}             # 층의 블록 묶음 -> 그 층 안의 물건들 (창틀은 아님). 천장이 덮은 동안은 그리지 않는다
+var _built := {}             # 건물이 선 평면 칸
 var _mine := {}              # 물건이 차지한 칸: 콘크리트 엄폐물과 겹쳐 그리지 않게
 var _bores := {}             # 층의 블록 묶음 -> [그 층 석고 벽의 총알구멍 묶음, 다음 자리]
 var _lamps := {}             # 등(layout.lamps의 번호) -> [블록 묶음, 몇 번째 블록부터, 몇 개]. 차단기의 표시등은 "b0", "b1"…
@@ -114,6 +116,9 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	for p in layout.get("props", []):
 		for i in p.rect.get_area():
 			_mine[p.rect.position + Vector2i(i % p.rect.size.x, i / p.rect.size.x)] = true
+	for b in layout.get("buildings", []):
+		for i in b.rect.get_area():
+			_built[b.rect.position + Vector2i(i % b.rect.size.x, i / b.rect.size.x)] = true
 	_racks = racks(layout) + SiteMap.goods(layout.get("buildings", []), {}).filter(func(g): return g.has("flat")).map(func(g): return _placed(layout, g))
 	for b in layout.get("buildings", []):
 		for dir in MapGen.SIDES:
@@ -142,7 +147,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				_bare(layers[f], false)
 		if MapGen.tall(b) > b.floors:
 			layers.append(props([_upper(b)[1], _upper(b)[3]]))
-		var lid := props([_box(Rect2(b.rect).grow(Grid.HALF), 0.0, 0.02, ROOF.darkened(0.3))])
+		var lid := props([_box(_outline(b), 0.0, 0.02, ROOF.darkened(0.3))])
 		match b.get("roof", ""):
 			"gable":
 				layers.append(props(_gable(b), PrismMesh.new()))
@@ -438,13 +443,59 @@ func _rooms() -> Array:
 
 
 ## 한 층(칸 범위 part)의 벽, 난간, 창턱. 문·창·출입구는 벽에 난 구멍이라 그 위로는 벽이 top까지 끊기지 않는다
-func _walls(out: Array, part: Rect2i, low: float, top: float, thin := false) -> void:
+func _walls(out: Array, part: Rect2i, low: float, top: float, thin := false, outer := false) -> void:
 	var board := [[_layout.walls, Grid.THIN, low, low + DOOR_HEIGHT, BOARD], [_over, Grid.THIN, low + DOOR_HEIGHT, top, BOARD]] if thin else []
 	for k in board + [[_layout.walls, Grid.WALL, low, low + DOOR_HEIGHT, WALL], [_over, Grid.WALL, low + DOOR_HEIGHT, top, WALL],
 			[_solid, Grid.COVER, low, low + COVER_HEIGHT, COVER], [_layout.walls, Grid.WINDOW, low, low + SILL_HEIGHT, WALL]]:
 		for q in Grid.runs(k[0], _layout.size, part, k[1]):
 			q.position.y -= part.position.y / _rows * _rows
 			out.append(_box(q, k[2], k[3], k[4]) + ([Color(LOOK.plaster, 0, 0)] if k[1] == Grid.THIN else []))
+			if outer:
+				out.append_array(_skin(q, Rect2i(part.position.x, part.position.y % _rows, part.size.x, part.size.y)).map(func(s): return _box(s, k[2], k[3], k[4])))
+
+
+## 건물 r의 둘레에 선 벽 q의 바깥 면에 덧대는 겉. 옆 건물과 맞댄 자리에는 없다
+func _skin(q: Rect2, r: Rect2i) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var a := int(q.size.y < q.size.x)  # 벽을 가로지르는 축
+	var o := 1 - a
+	var way := -1 if absf(q.get_center()[a] - r.position[a]) < 0.01 else 1 if absf(q.get_center()[a] - r.end[a]) < 0.01 else 0
+	if way == 0:
+		return out
+	var along := Vector2i(a, o)
+	var over := Vector2i(o, a) * way
+	var c := Vector2i.ZERO
+	c[a] = r.position[a] - 1 if way < 0 else r.end[a]
+	var from := INF
+	for k in range(ceili(q.position[o]), floori(q.end[o]) + 1):
+		c[o] = k
+		var on := k < floori(q.end[o]) and not _built.has(c)
+		if on and from == INF:
+			from = q.position[o] if k == ceili(q.position[o]) else float(k)
+			if k == r.position[o] and not _built.has(c - along - over):
+				from -= SKIN  # 모퉁이: 옆 벽의 겉까지
+		elif not on and from < INF:
+			var to := q.end[o] if k == floori(q.end[o]) else float(k)
+			if k == r.end[o] and not _built.has(c - over):
+				to += SKIN
+			var s := Rect2()
+			s.position[o] = from
+			s.size[o] = to - from
+			s.position[a] = q.end[a] if way > 0 else q.position[a] - SKIN
+			s.size[a] = SKIN
+			out.append(s)
+			from = INF
+	return out
+
+
+## 건물 b의 평면에 바깥벽을 더한 것. 옆 건물과 맞댄 쪽은 벽이 두껍지 않다
+func _outline(b: Dictionary) -> Rect2:
+	var r := Rect2(b.rect).grow(Grid.HALF)
+	for side in [[SIDE_LEFT, Rect2i(b.rect.position.x - 1, b.rect.position.y, 1, b.rect.size.y)], [SIDE_RIGHT, Rect2i(b.rect.end.x, b.rect.position.y, 1, b.rect.size.y)],
+			[SIDE_TOP, Rect2i(b.rect.position.x, b.rect.position.y - 1, b.rect.size.x, 1)], [SIDE_BOTTOM, Rect2i(b.rect.position.x, b.rect.end.y, b.rect.size.x, 1)]]:
+		if not _layout.buildings.any(func(h): return h.rect.intersects(side[1])):
+			r = r.grow_side(side[0], SKIN)
+	return r
 
 
 ## 바닥판: 줄마다 뚫린 칸(hole)에서 끊는다
@@ -473,7 +524,7 @@ func _pave(out: Array, zones: Array, story: int, low: float, high: float) -> Dic
 func _story(b: Dictionary, f: int) -> Array:
 	var out := []
 	var base := f * STORY
-	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false))
+	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false), true)
 	var paved := _pave(out, b.get("paving", []), f, base - 0.12 if f > 0 else 0.0, base + 0.01)
 	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
 	if f == 0:
@@ -499,7 +550,8 @@ func _story(b: Dictionary, f: int) -> Array:
 
 ## 높은 창고의 위쪽 벽 [북, 남, 서, 동]. 화면 안쪽인 북쪽과 서쪽은 안에 들어가도 끝까지 서고, 앞쪽인 남쪽과 동쪽은 지붕과 함께 걷힌다
 func _upper(b: Dictionary) -> Array:
-	return _rim(Rect2(b.rect).grow(-Grid.HALF), Grid.HALF * 2.0, b.floors * STORY, MapGen.tall(b) * STORY, WALL)
+	var thick := Grid.HALF * 2.0 + SKIN
+	return _rim(_outline(b).grow(-thick), thick, b.floors * STORY, MapGen.tall(b) * STORY, WALL)
 
 
 ## 키 큰 선반과 가구들 (rect는 격자의 칸 범위)
@@ -524,7 +576,9 @@ func _frames(part: Rect2i) -> Array:
 	var base := part.position.y / _rows * STORY
 	return Grid.runs(_layout.walls, _layout.size, part, Grid.WINDOW).map(func(q):
 		var c: Vector2 = q.get_center()
-		return _piece("frame", int(q.size.y > q.size.x), Vector3(c.x, base + SILL_HEIGHT, c.y - part.position.y / _rows * _rows), 1.0))
+		var a := int(q.size.y < q.size.x)
+		c[a] += signf(c[a] - Rect2(part).get_center()[a]) * SKIN / 2.0  # 바깥벽은 밖으로만 두껍다
+		return _piece("frame", 1 - a, Vector3(c.x, base + SILL_HEIGHT, c.y - part.position.y / _rows * _rows), 1.0))
 
 
 ## 모양 하나를 k번 직각으로 돌려 at에 놓은 블록. tone: 밝기
@@ -536,7 +590,7 @@ func _piece(shape: String, k: int, at: Vector3, tone: float) -> Array:
 func _pieces(p: Dictionary, shape: String) -> Array:
 	var r: Rect2i = p.rect
 	if p.has("dir"):
-		var mid := Rect2(r).get_center()
+		var mid := Rect2(r).get_center() - (Vector2.ZERO if r.position.y >= _rows or _built.has(r.position) else Vector2(p.dir) * SKIN)  # 건물 밖의 것은 두꺼운 벽만큼 나온다
 		return [_piece(shape, [Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN, Vector2i.RIGHT].find(p.dir), Vector3(mid.x, _level(mid.y) * STORY, fposmod(mid.y, _rows)), 0.9 + 0.05 * (hash(r.position) / 4 % 5))]
 	return range(r.get_area()).map(func(i):
 		var c := r.position + Vector2i(i % r.size.x, i / r.size.x)
@@ -698,7 +752,7 @@ static func _spire() -> ArrayMesh:
 
 ## 평지붕: 판과 둘레의 턱. 옥상이면 계단탑과 옥탑방의 지붕만
 func _roof(b: Dictionary) -> Array:
-	var r := Rect2(b.rect).grow(Grid.HALF)
+	var r := _outline(b)
 	var low: float = MapGen.tall(b) * STORY + 0.15
 	if MapGen.has_deck(b):
 		var huts: Array = b.stairs.map(func(p): return Rect2(p, MapGen.WELL))

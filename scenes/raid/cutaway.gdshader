@@ -157,7 +157,7 @@ void fragment() {
 	float rise = outside ? world.y : mod(world.y + 0.01, STORY);  // 바깥벽은 땅에서, 방 안은 그 층 바닥에서 잰 높이
 	if (night > 0.0) {
 		float f = world.y < -0.1 ? floor((world.y + 0.05) / STORY) + float(layers) : outside ? 0.0 : clamp(floor((world.y - 0.005) / STORY), 0.0, float((house >> 4) - 1));
-		if (!upright && extent.y > 0.3 && min(extent.x, extent.z) < 0.3) {  // 잘린 벽의 윗면은 빛을 받지 않는다: 방과 방이 또렷이 갈린다
+		if (!upright && extent.y > 0.3 && min(extent.x, extent.z) < 0.37) {  // 잘린 벽의 윗면은 빛을 받지 않는다: 방과 방이 또렷이 갈린다
 			color *= mix(1.0, 0.3, night);
 		} else if (int(f) == here || int(f) == here_low) {
 			vec3 l = outside && house > 0 ? vec3(0.0) : beam(int(f) == here, q, upright);  // 지붕 위에는 등이 없다
@@ -180,7 +180,7 @@ void fragment() {
 	if (upright) {
 		color *= mix(0.72, 1.0, smoothstep(0.0, 1.5, rise));  // 벽과 물건의 발치는 어둡다
 	}
-	if (upright || min(extent.x, extent.z) < 0.3 || look.x > 4.5) {
+	if (upright || min(extent.x, extent.z) < 0.37 || look.x > 4.5) {
 		color *= mix(WALL_SUN, 1.0, min(night * 2.0, 1.0));
 	}
 	float sight = pow(1.0 - darkness * (1.0 - lit * (1.0 - dim)), 1.6);  // 안개 판은 화면의 색에 섞으니 그만큼 맞춘다
