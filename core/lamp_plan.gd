@@ -52,8 +52,8 @@ static func _zone(out: Array, layout: Dictionary, z: Dictionary, rules: Dictiona
 		_add(out, layout, {"kind": "hall" if kind == "tunnel" else kind, "cell": s[0] + o, "twin": s[1] + o, "dir": dir, "face": Vector2.ZERO, "row": z.row, "layers": z.layers}, rules, rng)
 	if z.parts.size() == 1 and maxi(z.parts[0].size.x, z.parts[0].size.y) <= SMALL:
 		for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-			for w in _runs(cells, dir):
-				var s := _between(w, w.size / 2.0)
+			for w in runs(cells, dir):
+				var s := between(w, w.size / 2.0)
 				if w.size >= SHORT and _holds(layout, z.row, s, dir):
 					put.call(s, dir)
 					return
@@ -61,7 +61,7 @@ static func _zone(out: Array, layout: Dictionary, z: Dictionary, rules: Dictiona
 	for dirs in [[Vector2i.UP], [Vector2i.LEFT, Vector2i.RIGHT], [Vector2i.DOWN]]:
 		var groups := {}  # 벽의 길이 -> 그 길이의 벽들 [벽, 방향]
 		for dir in dirs:
-			for w in _runs(cells, dir):
+			for w in runs(cells, dir):
 				if w.size >= SHORT and not (dir == Vector2i.RIGHT and w.deep <= NARROW):
 					groups.get_or_add(w.size, []).append([w, dir])
 		var sizes := groups.keys()
@@ -70,7 +70,7 @@ static func _zone(out: Array, layout: Dictionary, z: Dictionary, rules: Dictiona
 		for n in sizes:
 			var from := out.size()
 			for g in groups[n]:
-				for pair in _spots(layout, z.row, g[0], g[1], float(rules.gap.wall)):
+				for pair in spots(layout, z.row, g[0], g[1], float(rules.gap.wall)):
 					if pair.any(func(s): return not bright.has(s[0]) or not bright.has(s[1])):
 						for s in pair:
 							put.call(s, g[1])
@@ -81,7 +81,7 @@ static func _zone(out: Array, layout: Dictionary, z: Dictionary, rules: Dictiona
 
 
 ## 구역의 dir 쪽 벽들 {at(첫 칸), along(이어지는 쪽), size(칸 수), deep(가운데에서 맞은편까지의 칸 수)}
-static func _runs(cells: Dictionary, dir: Vector2i) -> Array:
+static func runs(cells: Dictionary, dir: Vector2i) -> Array:
 	var out := []
 	var along := Vector2i(absi(dir.y), absi(dir.x))
 	for c in cells:
@@ -98,13 +98,13 @@ static func _runs(cells: Dictionary, dir: Vector2i) -> Array:
 
 
 ## 벽 w의 처음에서 q미터인 자리 [칸, 옆 칸]: 칸의 가운데면 같은 칸, 두 칸의 사이면 그 둘
-static func _between(w: Dictionary, q: float) -> Array:
+static func between(w: Dictionary, q: float) -> Array:
 	var c: Vector2i = w.at + w.along * int(ceilf(q) - 1)
 	return [c, c if fmod(q, 1.0) != 0.0 else c + w.along]
 
 
 ## 벽 w에 등을 달 자리의 짝들 [[칸, 옆 칸], ...]. 한가운데의 것은 혼자다. 모두 달 수 있는 첫 배열, 없으면 가장 많이 남는 배열
-static func _spots(layout: Dictionary, row: int, w: Dictionary, dir: Vector2i, gap: float) -> Array:
+static func spots(layout: Dictionary, row: int, w: Dictionary, dir: Vector2i, gap: float) -> Array:
 	var n: int = w.size
 	var most := maxi(1, roundi(n / gap))
 	var best := []
@@ -116,7 +116,7 @@ static func _spots(layout: Dictionary, row: int, w: Dictionary, dir: Vector2i, g
 				var p: float = n / 2.0 if alone else snappedf((2 * i + 1) * n / (2.0 * count), 0.5) + shift
 				if p < 0.5 or not alone and p >= n / 2.0:
 					continue
-				var pair := ([p] if alone else [p, n - p]).map(func(q): return _between(w, q))
+				var pair := ([p] if alone else [p, n - p]).map(func(q): return between(w, q))
 				if pair.all(func(s): return _holds(layout, row, s, dir)):
 					pairs.append(pair)
 			var full: bool = count > 0 and pairs.size() == (count + 1) / 2

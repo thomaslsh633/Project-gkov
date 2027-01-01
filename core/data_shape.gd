@@ -79,7 +79,7 @@ const SHAPE := {
 		"roads": [{"name": "text", "at": ["num", 2], "width": "num>0", "points": [["num", 2]]}], "rails": [[["num", 2]]], "paths": [[["num", 2]]], "fences?": [[["int>=0", 2]]],  # at: 그림에서 이름을 적을 자리
 		"lawns": [[["num", 2]]], "groves": [[["num", 2]]], "yards": [{"name": "text", "area": [["num", 2]], "grass?": "flag", "marks?": "flag"}],  # marks: 줄 맞춤 선
 		"helipads": [["num>0", 3]], "tanks": [["num", 2]], "chimneys": [["num", 2]], "towers": [["num", 2]],
-		"stands": [["int>=0", 4]], "props?": [{"kind": "text", "area": ["int>=0", 4]}],  # props: 야외에 놓은 낮은 엄폐물. kind는 props.json의 id
+		"stands": [["int>=0", 4]], "heaps?": [[{"piece": "text", "at": ["int>=0", 2]}]], "props?": [{"kind": "text", "area": ["int>=0", 4]}],  # props: 야외에 놓은 낮은 엄폐물. kind는 props.json의 id
 		"under?": {"hatches": [["int>=0", 2]], "stairs": [{"at": ["int>=0", 2], "top": "int>=0", "deep": "int>0"}],  # 계단은 지하 top층(0 = 건물 1층)과 deep층을 잇는다
 			"levels": [{"halls": [["int>=0", 4]], "breaker": ["int>=0", 2], "tables?": [["int>=0", 4]],  # 앞이 지하 1층. 층마다 통로도 방도 다르다
 				"rooms": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot": "text"}],
@@ -91,6 +91,8 @@ const SHAPE := {
 				"plan": [{"floors": ["int>0"], "name?": "text", "loot?": "text", "racks?": [["int>=0", 4]], "tables?": [["int>=0", 4]],
 					"rooms?": [{"name": "text", "area": ["int>=0", 4], "doors": [{"side": "text", "count": "int>0", "width": "int>0", "at?": "int>=0"}], "loot?": "text"}]}]}]}],
 	}},
+	"furniture": {"*": {"id": "text", "name": "text", "long": "int>0", "tall?": "flag", "kind?": "text", "tail?": "text"}},  # 가구: 벽을 따라 차지하는 칸(1이나 2), 키가 커 시야를 막는지, 낮은 것의 재질(props.json), 줄지어 놓고 남는 한 칸의 가구 (core/furnish.gd)
+	"room_sets": {"*": {"id": "text", "name": "text", "names": ["text"], "floor?": "text", "curtain?": "flag", "table?": "text", "wall": [{"piece": "text", "count": "int>0"}]}},  # 방의 쓰임: 방 이름에 든 낱말(앞의 항목이 먼저), 바닥재, 도면의 탁자가 될 가구, 벽에 놓을 [가구, 개수]
 	"props": {"*": {"id": "text", "name": "text", "pen?": "num>0", "keep?": "num>0", "hp?": "num>0"}},  # 엄폐물과 벽의 재질: 뚫는 데 필요한 관통, 뚫은 뒤 남는 피해의 비율, 한 칸의 내구도 (core/props.gd)
 	"conditions": {"*": {"id": "text", "name": "text", "from?": "int>=0", "weight?": "num>0", "vision": "num>0", "enemy_vision": "num>0", "enemy_hearing": "num>0", "light": "num>0", "rain?": "flag", "dark?": "flag", "lamps?": "flag"}},
 	"difficulty": {"*": {

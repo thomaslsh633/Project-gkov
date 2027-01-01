@@ -23,7 +23,7 @@ const CLEAR := 5.0           # 카메라와 나 사이에서 비워 두는 둘�
 const CLEAR_TOP := 0.8       # 카메라 높이에서는 이만큼
 const SIGN_NEAR := 3.0       # 건물에서 이 거리(m) 안이면 계단·엘리베이터 이름표가 보인다
 const FADE_SEC := 0.25
-const CHUNK := 48            # 지하의 물건을 나눠 묶는 너비 (m)
+const CHUNK := 48            # 야외와 지하의 물건을 나눠 묶는 너비 (m)
 const MAX_HOLES := 16        # cutaway.gdshader의 holes 크기와 같다
 const STEPS := 6             # 반 층을 오르는 계단 단 수
 const RAMP_STEPS := 12       # 거점의 한 층짜리 곧은 계단
@@ -44,7 +44,7 @@ const WALL := Color(0.6, 0.6, 0.6)
 const COVER := Color(0.48, 0.48, 0.48)
 const BOARD := Color(0.68, 0.68, 0.68)     # 석고 벽
 const BORE := Color(0.16, 0.16, 0.16)      # 총알구멍
-const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
+const LOOK := {"plaster": 1.0, "sandbag": 3.0, "lamp": 4.0, "shape": 5.0, "tiles": 6.0}  # 재질마다의 무늬 (cutaway.gdshader). lamp는 상한 정도 대신 켜졌는지(1)
 const TIERS := 4             # 모래주머니의 층
 const BORES := 48
 const LAMP_Y := 1.95          # 벽등의 높이
@@ -55,6 +55,7 @@ const POST := Color(0.54, 0.54, 0.54)      # 가로등의 기둥
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
 const ROOF := Color(0.5, 0.5, 0.5)
+const PAVING := {"tiles": ["stone", 2, 0.9]}  # 방의 바닥재 (core/furnish.gd) -> 색상표의 칸과 밝기
 const DOOR := Color(0.85, 0.85, 0.85)  # 벽보다 밝게: 닫힌 문이 뚫린 자리로 보이지 않게
 const GLASS := Color(0.85, 0.85, 0.85, 0.35)
 
@@ -73,7 +74,7 @@ var _over_cell := {}         # 1층 칸 -> 그 자리에 선 건물 (_houses의 
 var _steps := {}             # 바닥 높이가 달라지는 칸: 계단실
 var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 층의 블록 묶음, i: 몇 번째 블록, swing: 0 닫힘 ~ 1 열림, sign: '잠김' 이름표나 null}
 var _things := {}            # 물건(layout.props의 번호) -> [블록 묶음, 첫 블록, 블록 수]
-var _racks: Array = []
+var _racks: Array = []       # 키 큰 가구와 커튼: 물건(layout.props)이 아니라 부서지지 않는 것
 var _meshes := {}            # 모양(shapes.gd) -> 메쉬
 var _inner := {}             # 층의 블록 묶음 -> 그 층 안의 물건들 (창틀은 아님). 천장이 덮은 동안은 그리지 않는다
 var _mine := {}              # 물건이 차지한 칸: 콘크리트 엄폐물과 겹쳐 그리지 않게
@@ -113,7 +114,7 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	for p in layout.get("props", []):
 		for i in p.rect.get_area():
 			_mine[p.rect.position + Vector2i(i % p.rect.size.x, i / p.rect.size.x)] = true
-	_racks = racks(layout)
+	_racks = racks(layout) + SiteMap.goods(layout.get("buildings", []), {}).filter(func(g): return g.has("flat")).map(func(g): return _placed(layout, g))
 	for b in layout.get("buildings", []):
 		for dir in MapGen.SIDES:
 			for c in MapGen.face(b.rect, dir):
@@ -361,9 +362,9 @@ func _furnish(boxes: Array, part: Rect2i, doors: Array) -> MultiMeshInstance3D:
 	var glass := _glass(part)
 	boxes.append_array(glass.values())
 	var shapes := {"frame": _frames(part)}
-	for r in _racks:
-		if part.has_point(r.position):
-			shapes.get_or_add(_bundle("rack", r), []).append_array(_pieces(r, "rack"))
+	for g in _racks:
+		if part.has_point(g.rect.position):
+			shapes.get_or_add(_bundle(g.get("piece", "rack"), g.rect, part), []).append_array(_pieces(g, g.get("piece", "rack")))
 	var node := props(boxes, BoxMesh.new(), part, shapes)
 	for k in here.size():
 		var sign = null
@@ -385,6 +386,8 @@ func _dig(under: Dictionary, story: int) -> Array:
 	var lower: Array = stairs.filter(func(s): return s.deep > -story)  # 더 내려가는 계단
 	var out := []
 	var r: Rect2i = (under.digs[-1 - story] + stairs.map(func(s): return Rect2i(s.at, MapGen.WELL))).reduce(func(a, b): return a.merge(b))
+	for p in under.tunnels + under.bunkers:
+		empty.merge(_pave(out, p.get("paving", []), story, base - 0.12, base))
 	_slab(out, r, func(c): return empty.has(c) or lower.any(func(s): return _hole(s.at, c) if s.top == -story else Rect2i(s.at + Vector2i(2, 0), Vector2i(2, MapGen.WELL.y)).has_point(c)), base - 0.12, base, FLOOR)
 	_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
 	for i in r.get_area():
@@ -455,12 +458,24 @@ func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color
 				x = k + 1
 
 
+## story층의 바닥재를 깐 방들. 돌려주는 것: 깐 칸들 {평면 칸: true} (_slab은 그 자리를 비운다)
+func _pave(out: Array, zones: Array, story: int, low: float, high: float) -> Dictionary:
+	var done := {}
+	for z in zones.filter(func(o): return o.story == story):
+		var look: Array = PAVING[z.floor]
+		out.append(_box(Rect2(z.rect), low, high, RaidFx.PAINT[look[0]][look[1]] * look[2]) + [Color(LOOK[z.floor], 0, 0)])
+		for i in z.rect.get_area():
+			done[z.rect.position + Vector2i(i % z.rect.size.x, i / z.rect.size.x)] = true
+	return done
+
+
 ## 건물 한 층의 블록: 벽, 난간, 창턱, 바닥판, 계단
 func _story(b: Dictionary, f: int) -> Array:
 	var out := []
 	var base := f * STORY
 	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false))
-	_slab(out, b.rect, func(c): return _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
+	var paved := _pave(out, b.get("paving", []), f, base - 0.12 if f > 0 else 0.0, base + 0.01)
+	_slab(out, b.rect, func(c): return paved.has(c) or _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
 	if f == 0:
 		for s in b.get("cellars", []):
 			_pit(out, s.at, 0)
@@ -487,18 +502,21 @@ func _upper(b: Dictionary) -> Array:
 	return _rim(Rect2(b.rect).grow(-Grid.HALF), Grid.HALF * 2.0, b.floors * STORY, MapGen.tall(b) * STORY, WALL)
 
 
-## 키 큰 선반들 (격자의 칸 범위)
+## 키 큰 선반과 가구들 (rect는 격자의 칸 범위)
 static func racks(layout: Dictionary) -> Array:
 	var out := []
-	for b in layout.get("buildings", []) + layout.get("under", {}).get("bunkers", []):
-		for g in b.get("goods", []).filter(func(o): return o.tall):
-			out.append(Rect2i(g.rect.position + MapGen.origin(layout.size, layout.rows, g.story), g.rect.size))
+	for g in SiteMap.goods(layout.get("buildings", []), layout.get("under", {})).filter(func(o): return o.tall):
+		out.append(_placed(layout, g))
 	return out
 
 
-## 칸 범위 r에 놓인 모양이 들어갈 묶음의 이름. 지하는 한 층이 지도만큼 넓어 CHUNK마다 나눈다: 화면 밖의 묶음은 그리지 않는다
-func _bundle(shape: String, r: Rect2i) -> String:
-	return shape if r.position.y < _under_row else "%s %d" % [shape, r.position.x / CHUNK]
+static func _placed(layout: Dictionary, g: Dictionary) -> Dictionary:
+	return g.merged({"rect": Rect2i(g.rect.position + MapGen.origin(layout.size, layout.rows, g.story), g.rect.size)}, true)
+
+
+## 칸 범위 r에 놓인 모양이 들어갈 묶음의 이름. 야외와 지하처럼 지도만큼 넓은 층(part)은 CHUNK마다 나눈다: 화면 밖의 묶음은 그리지 않는다
+func _bundle(shape: String, r: Rect2i, part: Rect2i) -> String:
+	return shape if part.size.x <= CHUNK else "%s %d" % [shape, r.position.x / CHUNK]
 
 
 ## 창 하나(2m)마다의 창틀
@@ -514,17 +532,23 @@ func _piece(shape: String, k: int, at: Vector3, tone: float) -> Array:
 	return [Transform3D(Shapes.turn(k), at), Color(tone, tone, tone), Color(LOOK.shape, 0, 0)]
 
 
-## 칸 범위 r에 모양을 칸마다 하나씩 이어 놓는다. 늘리지 않으니 어느 크기든 굵기가 같다. 짐은 칸마다, 상판이 이어지는 작업대는 물건마다 밝기가 조금 다르다
-func _pieces(r: Rect2i, shape: String) -> Array:
+## 물건 p를 그리는 블록들. 벽에 댄 쪽(dir)이 있는 가구는 그쪽에 등을 대고 하나가 선다. 나머지는 모양을 칸마다 하나씩 이어 놓는다. 늘리지 않으니 어느 크기든 굵기가 같다. 짐은 칸마다, 상판이 이어지는 작업대는 물건마다 밝기가 조금 다르다
+func _pieces(p: Dictionary, shape: String) -> Array:
+	var r: Rect2i = p.rect
+	if p.has("dir"):
+		var mid := Rect2(r).get_center()
+		return [_piece(shape, [Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN, Vector2i.RIGHT].find(p.dir), Vector3(mid.x, _level(mid.y) * STORY, fposmod(mid.y, _rows)), 0.9 + 0.05 * (hash(r.position) / 4 % 5))]
 	return range(r.get_area()).map(func(i):
 		var c := r.position + Vector2i(i % r.size.x, i / r.size.x)
 		var dice := hash(c)
 		var k := dice % 4 if shape == "crate" else dice % 2 * 2 + int(r.size.y > r.size.x)
-		return _piece(shape, k, Vector3(c.x + 0.5, _level(c.y) * STORY, c.y % _rows + 0.5), 0.9 + 0.05 * ((hash(r.position) if shape == "bench" else dice) / 4 % 5)))
+		return _piece(shape, k, Vector3(c.x + 0.5, _level(c.y) * STORY, c.y % _rows + 0.5), 0.9 + 0.05 * ((dice if shape in ["crate", "rack"] else hash(r.position)) / 4 % 5)))
 
 
 ## 재질이 있는 낮은 엄폐물 p(layout.props의 항목)의 모양. ""면 블록으로 쌓는다. 실내의 좁고 긴 것은 작업대, 나머지 나무는 상자
 func _shape(p: Dictionary) -> String:
+	if p.has("piece"):
+		return p.piece
 	if p.kind != "wood":
 		return ""
 	var flat := Vector2i(p.rect.position.x, p.rect.position.y % _rows)
@@ -535,7 +559,7 @@ func _shape(p: Dictionary) -> String:
 ## 낮은 엄폐물 p의 블록들. 모래주머니는 위로 갈수록 좁아지는 층이고, 모양이 없는 나머지는 상자 하나다
 func _thing(p: Dictionary) -> Array:
 	if _shape(p):
-		return _pieces(p.rect, _shape(p))
+		return _pieces(p, _shape(p))
 	var base := _level(p.rect.position.y) * STORY
 	var q := Rect2(p.rect.position.x, p.rect.position.y % _rows, p.rect.size.x, p.rect.size.y).grow(-GOODS_GAP)
 	var many := TIERS if p.kind == "sandbag" else 1
@@ -758,7 +782,7 @@ func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i(), shapes :=
 	for i in all.size():
 		if part.has_point(all[i].rect.position) and not _things.has(i):
 			var made := _thing(all[i])
-			var key := _bundle(_shape(all[i]), all[i].rect) if _shape(all[i]) else ""
+			var key := _bundle(_shape(all[i]), all[i].rect, part) if _shape(all[i]) else ""
 			var list: Array = shapes.get_or_add(key, []) if key else boxes
 			_things[i] = [sets.get_or_add(key, MultiMesh.new()), list.size(), made.size()]
 			list.append_array(made)
@@ -784,9 +808,9 @@ func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i(), shapes :=
 			_meshes[shape] = Shapes.bake(shape)
 		var node := _batch(sets.get_or_add(key, MultiMesh.new()), _meshes[shape], shapes[key])
 		out.add_child(node)
-		if shape == "frame":
+		if shape in ["frame", "curtain"]:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		else:
+		if shape != "frame":
 			_inner.get_or_add(out, []).append(node)
 	return out
 

@@ -120,7 +120,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	ctl = rules.controls
 	rng.seed = seed
 	time_left = float(map_def.time_limit_sec)
-	layout = p_layout if not p_layout.is_empty() else SiteMap.build(db.sites[map_def.site], map_def, rng, float(diff.enemy_count)) if map_def.has("site") else MapGen.generate(map_def, rng, float(diff.enemy_count))
+	layout = p_layout if not p_layout.is_empty() else SiteMap.build(db.sites[map_def.site], map_def, rng, float(diff.enemy_count), {"sets": db.room_sets, "pieces": db.furniture, "gap": float(db.rules.light.gap.wall)}) if map_def.has("site") else MapGen.generate(map_def, rng, float(diff.enemy_count))
 
 	rows = layout.get("rows", layout.size.y)
 	if not layout.get("under", {}).is_empty():

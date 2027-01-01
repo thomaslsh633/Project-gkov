@@ -2,7 +2,7 @@
 //  fade  = 층 전체가 사라지는 정도 (지붕 투명화, 위층 숨기기). 노드마다 다르다
 //  색의 알파 = 비치는 정도 (창유리)
 //  mask = 시야. 보이지 않는 곳의 벽을 바닥의 안개 판(vision_fog.gdshader)과 같은 정도로 어둡게 한다
-//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 3 모래주머니, 4 등, 5 모양이 있는 물건(shapes.gd: 늘리지 않고, 색은 정점에) / y 상한 정도 (등은 켜짐 1) / z 모래주머니의 몇째 층
+//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 3 모래주머니, 4 등, 5 모양이 있는 물건(shapes.gd: 늘리지 않고, 색은 정점에), 6 타일 바닥 / y 상한 정도 (등은 켜짐 1) / z 모래주머니의 몇째 층
 //  rays = 등불 지도 (raid_light.gd): 내 층과 또 한 층(땅이나 겨눈 위층). 건물의 바깥벽은 위층 높이까지 땅의 불빛을 받고, 높을수록 어둡다. 그 밖의 층은 칸마다의 밝기(glow)만 쓴다
 //  holes = 가려지면 안 되는 것들. 카메라와 그 사이에 끼인 부분만 둥글게 깎는다 (벽 컷어웨이)
 shader_type spatial;
@@ -142,6 +142,10 @@ void fragment() {
 	if (look.x > 4.5) {
 		vec3 g = floor((world - face * 0.03) / 0.125);
 		shade = noise(g.xz + g.y * 7.3) < look.y * 0.45 ? 0.5 : 1.0;
+	}
+	if (look.x > 5.5 && face.y > 0.5) {  // 0.5m 타일
+		vec2 edge = fract(world.xz / 0.5) * 0.5;
+		shade = (min(edge.x, edge.y) < 0.03 ? 0.72 : 1.0) * (0.92 + 0.14 * noise(floor(world.xz / 0.5)));
 	}
 	vec3 color = COLOR.rgb * shade;
 	vec3 glowing = vec3(0.0);

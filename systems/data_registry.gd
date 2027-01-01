@@ -15,6 +15,8 @@ const TABLES := {
 	"maps": "maps.json",
 	"sites": "sites.json",
 	"props": "props.json",
+	"furniture": "furniture.json",
+	"room_sets": "room_sets.json",
 	"conditions": "conditions.json",
 	"difficulty": "difficulty.json",
 	"stats": "stats.json",

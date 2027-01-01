@@ -11,7 +11,7 @@ const EDGE := 0.002  # 뚫고 나온 총알을 경계에서 떼어 놓는 거리
 const KINDS := ["wood", "sandbag", THIN]  # 코드가 이름으로 쓰는 재질 (나무는 실내의 낮은 물건)
 
 
-## 배치(layout.props의 {kind, rect})를 놓는다. 낮은 엄폐물이 실제로 선 칸만 차지한다
+## 배치(layout.props의 {kind, rect, 가구면 piece와 dir})를 놓는다. 낮은 엄폐물이 실제로 선 칸만 차지한다
 static func setup(sim) -> void:
 	for p in sim.layout.get("props", []):
 		var cells := []
@@ -20,7 +20,7 @@ static func setup(sim) -> void:
 			if Grid.at(sim.layout.walls, sim.layout.size, c) == Grid.COVER and not sim.prop_on.has(c):
 				cells.append(c)
 				sim.prop_on[c] = sim.props.size()
-		sim.props.append({"kind": p.kind, "rect": p.rect, "cells": cells, "hp": float(sim.db.props[p.kind].get("hp", INF)) * cells.size(), "whole": cells.size()})
+		sim.props.append(p.merged({"cells": cells, "hp": float(sim.db.props[p.kind].get("hp", INF)) * cells.size(), "whole": cells.size()}))
 
 
 ## 총알 b가 stop에서 멈췄다. 무엇에 맞았는지 따져 피해를 주고, 뚫으면 그 너머의 자리와 줄어든 무기를 돌려준다

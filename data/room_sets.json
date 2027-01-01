@@ -1,0 +1,21 @@
+[
+  { "id": "sleep", "name": "잠자는 곳", "names": ["침실", "취침", "숙직", "입원", "병동"], "curtain": true, "table": "bed",
+    "wall": [{"piece": "bed", "count": 1}, {"piece": "locker", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "bed", "count": 1}, {"piece": "desk", "count": 1}] },
+  { "id": "toilet", "name": "화장실", "names": ["화장실", "영창"], "floor": "tiles", "wall": [{"piece": "toilet", "count": 3}, {"piece": "sink", "count": 2}] },
+  { "id": "wash", "name": "씻는 곳", "names": ["세면", "욕탕", "한증막", "제독", "세척", "이발"], "floor": "tiles", "wall": [{"piece": "sink", "count": 4}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 2}] },
+  { "id": "laundry", "name": "빨래하는 곳", "names": ["세탁", "건조실"], "floor": "tiles", "wall": [{"piece": "washer", "count": 3}, {"piece": "rack", "count": 2}, {"piece": "drawers", "count": 1}] },
+  { "id": "kitchen", "name": "부엌", "names": ["조리", "취사실", "주방"], "floor": "tiles", "table": "counter", "wall": [{"piece": "stove", "count": 2}, {"piece": "counter", "count": 2}, {"piece": "locker", "count": 1}, {"piece": "sink", "count": 1}] },
+  { "id": "medical", "name": "치료하는 곳", "names": ["의무실", "처치", "간호", "구급", "약품실"], "floor": "tiles", "curtain": true, "wall": [{"piece": "bed", "count": 1}, {"piece": "medcab", "count": 2}, {"piece": "sink", "count": 1}, {"piece": "desk", "count": 1}] },
+  { "id": "eat", "name": "먹는 곳", "names": ["식당", "식사"], "table": "table", "wall": [{"piece": "drawers", "count": 2}, {"piece": "counter", "count": 2}] },
+  { "id": "records", "name": "서류를 두는 곳", "names": ["문서고", "문서", "기록", "열람", "도서", "자료", "교범", "도면", "지도", "부품 대장"], "wall": [{"piece": "bookcase", "count": 3}, {"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}] },
+  { "id": "meet", "name": "모이는 곳", "names": ["회의", "상황실", "교육실", "강의", "학습", "모형", "지휘소", "시청각", "실습", "평가"], "table": "table", "wall": [{"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 2}] },
+  { "id": "radio", "name": "통신과 계기를 다루는 곳", "names": ["통신", "암호", "전산", "교환", "무전", "감청", "신호", "계측", "계기", "레이더", "제어", "관측", "전장", "측정", "통제", "사진", "영사", "편집", "조준경"], "table": "console", "wall": [{"piece": "console", "count": 1}, {"piece": "panel", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "console", "count": 1}] },
+  { "id": "power", "name": "기계가 도는 곳", "names": ["발전", "배전", "축전지", "보일러", "냉방", "펌프", "환기", "난방", "물탱크", "냉각", "충전", "배선"], "table": "generator", "wall": [{"piece": "panel", "count": 2}, {"piece": "drum", "count": 2}, {"piece": "machine", "count": 2}] },
+  { "id": "arms", "name": "무기를 두는 곳", "names": ["무기", "소총", "탄약", "신관", "총기", "방독면", "장비실", "장비 보관", "금고", "보안", "압수", "소지품"], "table": "crate", "wall": [{"piece": "locker", "count": 3}, {"piece": "crate", "count": 2}, {"piece": "bench", "count": 2}] },
+  { "id": "store", "name": "쌓아 두는 곳", "names": ["창고", "보관", "비축", "폐자재", "비품", "물품", "연료", "곡물"], "table": "crate", "wall": [{"piece": "rack", "count": 3}, {"piece": "sacks", "count": 2}, {"piece": "crate", "count": 2}] },
+  { "id": "work", "name": "고치고 만드는 곳", "names": ["공구", "용접", "수리", "정비", "공작", "판금", "절단", "연마", "도장", "엔진", "포장", "재단", "수선", "검사", "점검", "제작", "인쇄", "도구", "예비 부품"], "table": "bench", "wall": [{"piece": "bench", "count": 2}, {"piece": "rack", "count": 2}, {"piece": "drum", "count": 1}, {"piece": "crate", "count": 1}] },
+  { "id": "guard", "name": "지키는 곳", "names": ["당직", "경비", "경호", "검문", "대기실", "위병"], "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "locker", "count": 2}, {"piece": "sofa", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "bookcase", "count": 1}] },
+  { "id": "lounge", "name": "쉬는 곳", "names": ["여가", "휴게", "면회", "응접", "음악", "체력", "무대", "의상", "분장"], "curtain": true, "wall": [{"piece": "sofa", "count": 1}, {"piece": "bookcase", "count": 1}, {"piece": "drawers", "count": 1}, {"piece": "sofa", "count": 1}, {"piece": "locker", "count": 1}] },
+  { "id": "hall", "name": "지나가는 곳", "names": ["전실"], "wall": [{"piece": "locker", "count": 1}] },
+  { "id": "office", "name": "사무 보는 곳", "names": ["행정", "실", "과"], "curtain": true, "wall": [{"piece": "desk", "count": 1}, {"piece": "bookcase", "count": 2}, {"piece": "drawers", "count": 1}, {"piece": "desk", "count": 1}, {"piece": "sofa", "count": 1}] }
+]

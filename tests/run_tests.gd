@@ -49,6 +49,7 @@ const Cover = preload("res://core/cover.gd")
 const Props = preload("res://core/props.gd")
 const Lighting = preload("res://core/lighting.gd")
 const LampPlan = preload("res://core/lamp_plan.gd")
+const Furnish = preload("res://core/furnish.gd")
 const Squad = preload("res://core/squad.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
@@ -174,6 +175,7 @@ func _initialize() -> void:
 		_test_halls_063()
 		_test_props_screen_065()
 		_test_shapes_069()
+		_test_furnish_070()
 		_test_lamps_066()
 		_test_lamp_plan_067()
 		_test_sky_068()
@@ -8709,7 +8711,7 @@ func _test_lamp_plan_067() -> void:
 					cells.erase(r.position + Vector2i(i % r.size.x, i / r.size.x))
 			var n := 0
 			for dir in MapGen.SIDES:
-				for w in LampPlan._runs(cells, dir):
+				for w in LampPlan.runs(cells, dir):
 					var at := {}
 					for k in w.size:
 						var l = on.get([w.at + w.along * k + Vector2i(0, z.row * L.rows), dir])
@@ -8748,7 +8750,7 @@ func _test_lamp_plan_067() -> void:
 	var M := _room_layout(28, 21)
 	M.merge({"rows": 21, "under": {}})
 	MapGen.line(M.walls, M.size, Vector2i(5, 5), Vector2i.RIGHT, 12, Grid.WALL)
-	var at := func() -> Array: return LampPlan._spots(M, 0, w, Vector2i.UP, 8.0).map(func(p): return p.map(func(s): return (s[0].x + s[1].x) / 2.0 - 4.5))
+	var at := func() -> Array: return LampPlan.spots(M, 0, w, Vector2i.UP, 8.0).map(func(p): return p.map(func(s): return (s[0].x + s[1].x) / 2.0 - 4.5))
 	check(at.call() == [[3.0, 9.0]], "12m 벽에는 둘 %s" % [at.call()])
 	Grid.put_side(M.walls, M.size, Vector2i(7, 5), Vector2i.UP, Grid.WINDOW)
 	check(at.call() == [[3.5, 8.5]], "한쪽이 창에 걸리면 짝이 함께 비킴 %s" % [at.call()])
@@ -8809,7 +8811,8 @@ func _test_light_map_068() -> void:
 	var sim = view.sim
 	sim.enemies.map(func(e): e.hp = 0.0)
 	var drawn: PackedByteArray = RaidLight.plan(sim).get_data()
-	for r in RaidBlocks.racks(sim.layout):
+	for g in RaidBlocks.racks(sim.layout):
+		var r: Rect2i = g.rect
 		for i in r.get_area():
 			var k: int = (r.position.y + i / r.size.x) * sim.layout.size.x + r.position.x + i % r.size.x
 			drawn[k] = sim.layout.walls[k]
@@ -8916,14 +8919,19 @@ func _test_lighting_screen_066() -> void:
 ## 0.69: 상자를 조합한 모양이 규격에 맞는지, 낮에 지하에서 올라오면 지하의 등이 꺼지는지
 func _test_shapes_069() -> void:
 	var tall := {"frame": [Vector3(2.2, 1.2, 0.5), 60], "crate": [Vector3(1.0, 1.0, 1.0), 150], "bench": [Vector3(1.0, 1.0, 1.0), 150], "rack": [Vector3(1.0, 1.9, 1.0), 300]}  # 들어갈 크기 (m), 삼각형
-	check(Shapes.SHAPES.keys() == tall.keys(), "모양마다 규격이 있음")
+	for id in db.furniture.keys().filter(func(k): return not tall.has(k)):
+		tall[id] = [Vector3(int(db.furniture[id].long), 1.9 if db.furniture[id].has("tall") else 1.2, 1.0), 200]
+	tall.curtain = [Vector3(2.2, 1.4, 0.3), 60]
+	for id in ["desk", "sink", "stove"]:  # 벽에 걸린 것이 딸렸다
+		tall[id][0].y = 1.9
+	check(Shapes.SHAPES.size() == tall.size() and Shapes.SHAPES.has_all(tall.keys()), "모양마다 규격이 있음 %s" % [Shapes.SHAPES.keys().filter(func(k): return not tall.has(k))])
 	for shape in tall:
 		var mesh: ArrayMesh = Shapes.bake(shape)
 		var box := mesh.get_aabb()
 		var on: Array = mesh.surface_get_arrays(0)
 		var faces: int = on[Mesh.ARRAY_INDEX].size() / 3
 		check(mesh.get_surface_count() == 1 and faces <= tall[shape][1], "%s: 면 묶음 하나, 삼각형 %d개" % [shape, faces])
-		check(box.size.x <= tall[shape][0].x + 0.001 and box.size.y <= tall[shape][0].y + 0.001 and box.size.z <= tall[shape][0].z + 0.001 and absf(box.get_center().x) < 0.01 and absf(box.get_center().z) < 0.01, "%s: 칸 안에 들고 가운데가 중심 %s" % [shape, box])
+		check(box.size.x <= tall[shape][0].x + 0.001 and box.size.y <= tall[shape][0].y + 0.001 and box.size.z <= tall[shape][0].z + 0.001 and absf(box.get_center().x) < 0.01 and (box.end.z <= 0.5 and box.position.z >= -0.5 if db.furniture.has(shape) or shape == "curtain" else absf(box.get_center().z) < 0.01), "%s: 칸 안에 들고 가운데가 중심 %s" % [shape, box])
 		var wrong := 0
 		for i in faces:
 			var v := range(3).map(func(k): return on[Mesh.ARRAY_VERTEX][on[Mesh.ARRAY_INDEX][i * 3 + k]])
@@ -8959,7 +8967,7 @@ func _test_props_screen_065() -> void:
 	var off: Array = sim.props.filter(func(p):  # 헤드리스에서는 블록 묶음의 값을 읽을 수 없어, 묶음에 넣기 전의 블록을 본다
 		var made: Array = blocks._thing(p)
 		var mid: Vector3 = made.reduce(func(sum, b): return sum + b[0].origin, Vector3.ZERO) / made.size()
-		var foot: float = made[0][0].origin.y - (0.0 if p.kind == "wood" else made[0][0].basis.y.length() / 2.0)
+		var foot: float = made[0][0].origin.y - (0.0 if blocks._shape(p) else made[0][0].basis.y.length() / 2.0)
 		return Vector2(mid.x, mid.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0) > 0.01 \
 				or absf(foot - sim.floor_of(Vector2(p.rect.position)) * Grid.STORY) > 0.01)
 	check(off.is_empty(), "물건은 제 층 제자리에 그려짐 %s" % [off.slice(0, 3)])
@@ -8981,7 +8989,7 @@ func _test_props_screen_065() -> void:
 	check(sim.props[0].cells.is_empty() and view._fx._next_burst != bursts, "부서진 물건은 파편을 남김")
 
 	# 0.69: 모양이 있는 물건. 1m 조각을 늘리지 않고 칸마다 하나씩 잇는다
-	var even: Array = sim.props.filter(func(p): return p.kind == "wood" and (blocks._thing(p).size() != p.rect.get_area() or blocks._thing(p).any(func(b): return b[0].basis.determinant() != 1.0)))
+	var even: Array = sim.props.filter(func(p): return blocks._shape(p) and (blocks._thing(p).size() != (1 if p.has("dir") else p.rect.get_area()) or blocks._thing(p).any(func(b): return b[0].basis.determinant() != 1.0)))
 	check(even.is_empty(), "나무 물건은 칸마다 조각 하나, 크기는 그대로 %s" % [even.slice(0, 3)])
 	var kinds := {}
 	for p in sim.props:
@@ -8991,7 +8999,7 @@ func _test_props_screen_065() -> void:
 	check(wide.is_empty(), "창은 모두 2m: 창틀 모양 하나로 됨 %s" % [wide.slice(0, 3)])
 	var shut: Array = blocks._inner.keys().filter(func(l): return blocks._houses.any(func(h): return h.layers.has(l) and h.fades[h.layers.find(l) + 1] == 0.0))
 	check(shut.size() > 20 and shut.all(func(l): return blocks._inner[l].all(func(n): return not n.visible)), "천장이 덮은 층의 물건은 그리지 않음 %d" % shut.size())
-	var rack: Rect2i = RaidBlocks.racks(sim.layout)[0]
+	var rack: Rect2i = RaidBlocks.racks(sim.layout)[0].rect
 	var mark: int = int(RaidLight.plan(sim).get_pixelv(rack.position).r8)
 	check(mark & 3 == Grid.WALL and (mark >> 2 & 7 == Grid.SILL or mark >> 5 == Grid.SILL) and Grid.side(sim.layout.walls, sim.layout.size, rack.position, Vector2i.UP) != Grid.SILL, "선반의 칸은 빛 지도에서만 표시됨 %d" % mark)
 
@@ -9005,3 +9013,66 @@ func _test_props_screen_065() -> void:
 	var hole: MultiMesh = blocks._bores.values()[1][0]
 	check(hole.instance_count == RaidBlocks.BORES and blocks._bores.values()[1][1] == 2, "구멍은 층마다 %d개까지, 오래된 것부터 옮겨 씀" % RaidBlocks.BORES)
 	view.queue_free()
+
+
+## 0.70: 방의 쓰임에 맞는 가구를 규칙으로 놓는다
+func _test_furnish_070() -> void:
+	var L := _room_layout(1, 1)
+	L.size = Vector2i(12, 10)
+	L.walls = PackedByteArray()
+	L.walls.resize(120)
+	var room := Rect2i(2, 2, 7, 6)
+	MapGen.shell(L.walls, L.size, room)
+	Grid.put_side(L.walls, L.size, Vector2i(5, 7), Vector2i.DOWN, Grid.DOOR)
+	for x in [4, 5]:
+		Grid.put_side(L.walls, L.size, Vector2i(x, 2), Vector2i.UP, Grid.WINDOW)
+	var decor := {"sets": db.room_sets, "pieces": db.furniture, "gap": float(db.rules.light.gap.wall)}
+	Grid.put(L.walls, L.size, Vector2i(5, 4), Grid.COVER)
+	var desk := {"rect": Rect2i(5, 4, 1, 1), "story": 0, "tall": false, "zone": ""}
+	var got: Dictionary = Furnish.fill(L.walls, L.size, 10, [{"name": "지휘관실", "rect": room, "story": 0}], [desk], {}, decor)
+	var made: Array = got.goods
+	check(not made.has(desk) and Grid.at(L.walls, L.size, Vector2i(5, 4)) == Grid.OPEN, "사무실 가운데의 탁자는 벽의 책상으로 바뀜")
+	check(made.any(func(g): return g.piece == "desk") and made.any(func(g): return g.piece == "bookcase") and made.filter(func(g): return g.piece == "curtain").size() == 1, "사무실에는 책상과 책장, 창에는 커튼 %s" % [made.map(func(g): return g.piece)])
+	check(got.paving.is_empty() and Furnish.fill(L.walls, L.size, 10, [{"name": "세면장", "rect": room, "story": 0}], [], {}, decor).paving == [{"rect": room, "story": 0, "floor": "tiles"}], "바닥재는 정해진 방에만: 세면장은 타일")
+	check(Furnish.role(db.room_sets, "작전 회의실").id == "meet" and Furnish.role(db.room_sets, "모형 창고").id == "meet" and Furnish.role(db.room_sets, "창고").id == "store" and Furnish.role(db.room_sets, "마당").is_empty(), "이름에서 쓰임을 읽음: 앞의 항목이 먼저")
+	var long: Array = Furnish._split({"rect": Rect2i(0, 0, 5, 2), "story": 0, "tall": false}, "bed", db.furniture)
+	check(long.size() == 6 and long.filter(func(g): return g.piece == "drawers").size() == 2 and long.reduce(func(n, g): return n + g.rect.get_area(), 0) == 10, "5×2칸은 침대 넷과 서랍장 둘 %s" % [long.map(func(g): return g.rect)])
+
+	# 보급 기지 전체
+	var sim := RaidSim.new(db, "depot", _raid_loadout(), 5)
+	var bare := SiteMap.build(db.sites.depot, db.maps.depot, RandomNumberGenerator.new())
+	var all: Array = SiteMap.goods(sim.layout.buildings, sim.layout.under).filter(func(g): return g.has("dir") and not g.has("flat"))
+	var W: PackedByteArray = sim.layout.walls
+	var Z: Vector2i = sim.layout.size
+	var rooms: Array = (sim.layout.buildings + sim.layout.under.bunkers + sim.layout.under.tunnels).reduce(func(out, b): return out + b.get("named", []), [])
+	var bad := {"벽에 등": [], "창 앞의 키 큰 것": [], "겹침": [], "드나드는 자리": []}
+	var used := {}
+	for g in all:
+		var o := MapGen.origin(Z, sim.rows, g.story)
+		var home: Array = rooms.filter(func(r): return r.story == g.story and r.rect.encloses(g.rect))
+		for i in g.rect.get_area():
+			var c: Vector2i = g.rect.position + Vector2i(i % g.rect.size.x, i / g.rect.size.x) + o
+			if used.has(c) or Grid.at(W, Z, c) != (Grid.WALL if g.tall else Grid.COVER):
+				bad["겹침"].append(g)
+			used[c] = true
+			if g.tall and not Grid.side(W, Z, c, g.dir) in [Grid.WALL, Grid.THIN]:
+				bad["벽에 등"].append(g)
+			if MapGen.SIDES.any(func(d): return Grid.side(W, Z, c, d) == Grid.WINDOW) and g.tall:
+				bad["창 앞의 키 큰 것"].append(g)
+			if home and g.tall and MapGen.SIDES.any(func(d): return not home[0].rect.has_point(c - o + d) and Grid.side(W, Z, c, d) in [Grid.OPEN, Grid.DOOR]):
+				bad["드나드는 자리"].append(g)
+	for why in bad:
+		check(bad[why].is_empty(), "가구 %d개: %s 어긋남 %d %s" % [all.size(), why, bad[why].size(), bad[why].slice(0, 2)])
+	check(all.size() > 1200 and MapGen.all_reachable(sim.layout), "가구를 놓아도 모두 닿음 (%d개)" % all.size())
+	var cut: Array = rooms.filter(func(r): return not Furnish._whole(W, Z, Rect2i(r.rect.position + MapGen.origin(Z, sim.rows, r.story), r.rect.size)))
+	var was: Array = rooms.filter(func(r): return not Furnish._whole(bare.walls, Z, Rect2i(r.rect.position + MapGen.origin(Z, sim.rows, r.story), r.rect.size)))
+	check(cut.size() <= was.size(), "가구가 방을 끊지 않음 %d (도면 %d) %s" % [cut.size(), was.size(), cut.slice(0, 3)])
+	var lit := [bare, sim.layout].map(func(m): return LampPlan.make(m, db.rules.light, 5).map(func(l): return l.cell))
+	var moved: int = lit[1].filter(func(c): return not lit[0].has(c)).size()
+	check(lit[0].size() == lit[1].size() and moved <= 2, "키 큰 가구는 등의 자리를 비킴 %d/%d" % [moved, lit[1].size()])
+	var holes: Array = sim.layout.buildings.filter(func(b): return b.get("paving", []).any(func(p): return b.stairs.any(func(s): return Rect2i(s, MapGen.WELL).intersects(p.rect)) or b.get("cellars", []).any(func(s): return p.story == 0 and Rect2i(s.at, MapGen.WELL).intersects(p.rect))))
+	check(holes.is_empty(), "바닥재가 계단을 덮지 않음 %s" % [holes.map(func(b): return b.name)])
+	var again := RaidSim.new(db, "depot", _raid_loadout(), 77)
+	check(SiteMap.goods(again.layout.buildings, again.layout.under).filter(func(g): return not g.tall) == SiteMap.goods(sim.layout.buildings, sim.layout.under).filter(func(g): return not g.tall), "가구는 레이드마다 같은 자리")
+	var yard: Array = sim.props.filter(func(p): return p.has("piece") and p.rect.position.y < sim.rows and not sim.layout.buildings.any(func(b): return b.rect.has_point(p.rect.position)))
+	check(yard.size() > 100 and yard.all(func(p): return sim.doors.all(func(d): return not p.rect.intersects(Rect2i(d.cell + d.dir, Vector2i.ONE).grow(1)))), "마당의 무리는 문 앞을 비켜 섬 %d" % yard.size())

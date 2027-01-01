@@ -72,7 +72,8 @@ static func _shader(path: String) -> ShaderMaterial:
 static func plan(sim) -> Image:
 	var size: Vector2i = sim.layout.size
 	var walls: PackedByteArray = sim.layout.walls.duplicate()
-	for r in RaidBlocks.racks(sim.layout):
+	for g in RaidBlocks.racks(sim.layout):
+		var r: Rect2i = g.rect
 		for i in r.get_area():
 			var k: int = (r.position.y + i / r.size.x) * size.x + r.position.x + i % r.size.x
 			for side in [2, 5]:

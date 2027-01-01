@@ -12,6 +12,7 @@ const Flight = preload("res://core/flight.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const SiteMap = preload("res://core/site_map.gd")
 const Props = preload("res://core/props.gd")
+const Furnish = preload("res://core/furnish.gd")
 const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot", "drone"]
 const TOOL_USES := ["weapon", "armor", "battery", "drone"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
@@ -217,6 +218,29 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 		for p in db.sites[id].get("props", []):
 			if not db.props.has(p.kind):
 				e.append("sites/%s: props의 kind '%s' 없음" % [id, p.kind])
+		for b in db.sites[id].buildings.map(func(o): return o.parts).reduce(func(all, p): return all + p, []).map(func(o): return o.plan).reduce(func(all, p): return all + p, []) \
+				+ db.sites[id].get("under", {}).get("levels", []).reduce(func(all, l): return all + [l] + l.bunkers.map(func(u): return u.plan), []):
+			for r in b.get("rooms", []):
+				if Furnish.role(db.room_sets, r.name).is_empty():
+					e.append("sites/%s: 방 '%s'에 맞는 room_sets 항목 없음" % [id, r.name])
+		for h in db.sites[id].get("heaps", []).reduce(func(all, l): return all + l, []):
+			if not db.furniture.has(h.piece) or db.furniture[h.piece].has("tall"):
+				e.append("sites/%s: heaps의 '%s'는 낮은 가구가 아님" % [id, h.piece])
+	for id in db.room_sets:
+		var s: Dictionary = db.room_sets[id]
+		for piece in s.wall.map(func(w): return w.piece) + ([s.table] if s.has("table") else []):
+			if not db.furniture.has(piece):
+				e.append("room_sets/%s: 가구 '%s' 없음" % [id, piece])
+		if db.furniture.get(s.get("table", ""), {}).has("tall") or not s.get("floor", "tiles") in Furnish.FLOORS:
+			e.append("room_sets/%s: table은 낮은 가구, floor는 %s 가운데 하나" % [id, Furnish.FLOORS])
+		if s.has("table") and int(db.furniture.get(s.table, {}).get("long", 1)) > 1 and not db.furniture[s.table].has("tail"):
+			e.append("room_sets/%s: 두 칸짜리 table '%s'에 tail이 없음" % [id, s.table])
+	for id in db.furniture:
+		if db.furniture[id].has("tall") == db.props.has(db.furniture[id].get("kind", "")):
+			e.append("furniture/%s: 낮은 것만 props의 kind가 있어야 함" % id)
+		var tail: Dictionary = db.furniture.get(db.furniture[id].get("tail", id), {})
+		if not int(db.furniture[id].long) in [1, 2] or tail.is_empty() or (db.furniture[id].has("tail") and (tail.has("tall") or int(tail.long) != 1)):
+			e.append("furniture/%s: long은 1이나 2, tail은 낮은 한 칸짜리" % id)
 	for id in Props.KINDS:
 		if not db.props.has(id):
 			e.append("props: '%s' 없음" % id)

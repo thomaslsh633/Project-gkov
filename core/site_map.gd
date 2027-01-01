@@ -4,6 +4,7 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const MapGen = preload("res://core/map_gen.gd")
+const Furnish = preload("res://core/furnish.gd")
 
 const SIDE := {"N": Vector2i.UP, "S": Vector2i.DOWN, "W": Vector2i.LEFT, "E": Vector2i.RIGHT}
 const RAIL_WIDTH := 3.0   # 철길의 자갈 폭 (m)
@@ -18,7 +19,8 @@ const POST := 150         # 건물과 벙커의 층마다 이 넓이(㎡)에 적
 const AROUND := 12        # 적은 건물 안이나 이 거리(m) 안의 둘레에 선다
 
 
-static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator, enemy_mult := 1.0) -> Dictionary:
+## decor: {sets: 방의 쓰임, pieces: 가구, gap: 벽등의 간격} (Furnish). 비면 가구를 놓지 않는다
+static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator, enemy_mult := 1.0, decor := {}) -> Dictionary:
 	var ground := Vector2i(int(site.size[0]), int(site.size[1]))
 	var buildings := []
 	for b in site.buildings:
@@ -26,7 +28,7 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 			var at := _cell(b.at) + _cell(p.area)
 			var more := {"high": int(p.high)} if p.has("high") else {}
 			buildings.append(more.merged({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
-				"doors": p.doors, "blind": b.get("blind", false), "thin": b.get("thin", false), "plan": p.plan, "goods": _goods(at, p.plan), "rooms": _rooms(at, p.plan)}))
+				"doors": p.doors, "blind": b.get("blind", false), "thin": b.get("thin", false), "plan": p.plan, "goods": _goods(at, p.plan), "rooms": _rooms(at, p.plan), "named": _named(at, p.plan)}))
 	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물
 	var under := _bury(site.under, buildings) if site.has("under") else {}
 	var stories: int = houses.reduce(func(n, b): return maxi(n, MapGen.tall(b)), 1)
@@ -46,6 +48,8 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	for s in under.get("stairs", []):
 		if not buildings.any(func(b): return b.kind == "hatch" and is_same(b.cellars[0], s)):
 			MapGen.shaft(walls, size, ground.y, s)
+	if decor:
+		_decorate(walls, size, ground.y, houses, under, doors, decor)
 
 	var ways := []  # 바닥의 띠 {kind, width, line}. 나무와 엄폐물은 이것을 비켜 선다
 	for r in site.roads:
@@ -79,11 +83,18 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 	var trees := _trees(site.groves + site.lawns, ways, solid, exits)
 	for c in trees:
 		Grid.put(walls, size, c, Grid.COVER)
+	var heaps := []
+	if decor and site.has("heaps"):
+		heaps = Furnish.yard(walls, size, houses, site.heaps, decor.pieces, func(c): return _free(c, 1.0, ways, [] as Array[Rect2i], exits) and not stands.any(func(r): return r.has_point(c)))
+		solid.append_array(heaps.map(func(g): return g.rect))
 
-	for b in houses + under.get("bunkers", []):  # 실내의 낮은 물건은 나무다
-		props.append_array(b.goods.filter(func(g): return not g.tall).map(func(g): return {"kind": "wood", "rect": Rect2i(g.rect.position + MapGen.origin(size, ground.y, g.story), g.rect.size)}))
-	for i in under.get("depth", 0):
-		props.append_array(site.under.levels[i].get("tables", []).map(func(a): return {"kind": "wood", "rect": Rect2i(_cell(a) + MapGen.origin(size, ground.y, -1 - i), _rect(a).size)}))
+	for g in heaps + goods(houses, under):  # 도면의 낮은 물건은 나무다
+		if not g.tall and not g.has("flat"):
+			var p := {"kind": g.get("kind", "wood"), "rect": Rect2i(g.rect.position + MapGen.origin(size, ground.y, g.story), g.rect.size)}
+			for k in ["piece", "dir"]:
+				if g.has(k):
+					p[k] = g[k]
+			props.append(p)
 
 	var spawn: Vector2i = exits[rng.randi_range(0, exits.size() - 1)]
 	exits.sort_custom(func(a, b): return a.distance_to(spawn) < b.distance_to(spawn))
@@ -226,14 +237,15 @@ static func _bury(under: Dictionary, buildings: Array) -> Dictionary:
 		buildings.append({"kind": "hatch", "name": "지하도 입구", "rect": Rect2i(_cell(h), MapGen.HATCH), "floors": 1, "stairs": [], "cellars": [out.stairs[-1]]})
 	for i in out.depth:
 		var level: Dictionary = under.levels[i]
-		out.tunnels.append({"halls": level.halls.map(_rect), "rooms": level.rooms.map(func(r): return _rect(r.area))})
+		out.tunnels.append({"halls": level.halls.map(_rect), "rooms": level.rooms.map(func(r): return _rect(r.area)), "named": level.rooms.map(func(r): return {"name": r.name, "rect": _rect(r.area), "story": -1 - i}),
+				"goods": level.get("tables", []).map(func(a): return {"rect": _rect(a), "story": -1 - i, "tall": false})})
 		out.digs.append(level.halls.map(_rect) + (level.rooms + level.bunkers).map(func(r): return _rect(r.area)))
 		for u in level.bunkers:
 			var r := _rect(u.area)
 			var on := {"floors": [-1.0 - i]}
 			var plan := [u.plan.merged(on)]
 			out.bunkers.append({"kind": "bunker", "name": u.name, "rect": r, "low": -1 - i, "floors": -i, "stairs": [], "cellars": MapGen.wells(out, -1 - i).filter(func(s): return r.has_point(s.at)),
-				"doors": u.doors.map(func(d): return d.merged(on)), "blind": true, "plan": plan, "goods": _goods(r.position, plan), "rooms": _rooms(r.position, plan)})
+				"doors": u.doors.map(func(d): return d.merged(on)), "blind": true, "plan": plan, "goods": _goods(r.position, plan), "rooms": _rooms(r.position, plan), "named": _named(r.position, plan)})
 	return out
 
 
@@ -249,14 +261,49 @@ static func _tunnel(walls: PackedByteArray, size: Vector2i, o: Vector2i, level: 
 			Grid.put(walls, size, o + _cell(a) + Vector2i(k % int(a[2]), k / int(a[2])), Grid.COVER)
 
 
-## 층마다의 키 큰 선반(시야를 막는다)과 낮은 책상·적재물·기계 {rect, story, tall}. at: 건물의 왼쪽 위
+## 방마다 쓰임에 맞는 가구와 바닥재
+static func _decorate(walls: PackedByteArray, size: Vector2i, rows: int, houses: Array, under: Dictionary, doors: Array, decor: Dictionary) -> void:
+	var shut := {}
+	for d in doors:
+		var along := Vector2i(absi(d.dir.y), absi(d.dir.x))
+		for c in [d.cell, d.cell + d.dir, d.cell - d.dir, d.cell + d.dir * 2, d.cell + along]:
+			shut[c] = true
+	for c in under.get("breakers", []):
+		for dir in MapGen.SIDES:
+			shut[c] = true
+			shut[c + dir] = true
+	for b in houses + under.get("bunkers", []):
+		for p in b.stairs + b.get("cellars", []).map(func(s): return s.at):
+			for f in range(b.get("low", 0), b.floors):
+				for i in MapGen.WELL.x * MapGen.WELL.y:
+					shut[p + MapGen.origin(size, rows, f) + Vector2i(i % MapGen.WELL.x, i / MapGen.WELL.x)] = Furnish.WELL
+		b.merge(Furnish.fill(walls, size, rows, b.named, b.goods, shut, decor), true)
+	for t in under.get("tunnels", []):
+		t.merge(Furnish.fill(walls, size, rows, t.named, t.goods, shut, decor), true)
+
+
+## 건물, 벙커, 지하도에 놓인 모든 물건 (Furnish의 것)
+static func goods(houses: Array, under: Dictionary) -> Array:
+	return (houses + under.get("bunkers", []) + under.get("tunnels", [])).reduce(func(all, b): return all + b.get("goods", []), [])
+
+
+## 이름이 있는 방들 {name, rect(평면), story}
+static func _named(at: Vector2i, plan: Array) -> Array:
+	var out := []
+	for p in plan:
+		for f in p.floors:
+			out.append_array(p.get("rooms", []).map(func(r): return {"name": r.name, "rect": Rect2i(at + _cell(r.area), _rect(r.area).size), "story": _story(f)}))
+	return out
+
+
+## 층마다의 키 큰 선반(시야를 막는다)과 낮은 책상·적재물·기계 {rect, story, tall, zone: 구역의 이름}. at: 건물의 왼쪽 위
 static func _goods(at: Vector2i, plan: Array) -> Array:
 	var out := []
 	for p in plan:
 		for f in p.floors:
 			for kind in ["racks", "tables"]:
 				for a in p.get(kind, []):
-					out.append({"rect": Rect2i(at + _cell(a), _rect(a).size), "story": _story(f), "tall": kind == "racks"})
+					out.append({"rect": Rect2i(at + _cell(a), _rect(a).size), "story": _story(f), "tall": kind == "racks", "zone": p.get("name", "")})
 	return out
 
 

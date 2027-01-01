@@ -465,8 +465,8 @@ static func voids(walls: PackedByteArray, size: Vector2i, rows: int, under: Dict
 		if walls[from + i] & 3 == Grid.WALL:
 			out[Vector2i(i % size.x, i / size.x)] = true
 	var filled: Array = wells(under, story).map(func(s): return Rect2i(s.at, WELL))
-	for b in under.bunkers:
-		filled.append_array(b.goods.filter(func(g): return g.story == story).map(func(g): return g.rect))
+	for b in under.bunkers + under.get("tunnels", []):
+		filled.append_array(b.get("goods", []).filter(func(g): return g.story == story).map(func(g): return g.rect))
 	for r in filled:
 		for i in r.get_area():
 			out.erase(r.position + Vector2i(i % r.size.x, i / r.size.x))
