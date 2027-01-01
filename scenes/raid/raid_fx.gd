@@ -13,7 +13,15 @@ const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
 const SURFACE := {"wood": Color(0.66, 0.52, 0.34), "plaster": Color(0.92, 0.91, 0.88), "sandbag": Color(0.66, 0.6, 0.46)}  # 재질마다의 파편
 const GLASS := Color(0.8, 0.88, 0.92)          # 창유리 조각
-const LAMP := Color(1.0, 0.93, 0.8)           # 등불: 등과, 등이 비추는 벽과 바닥에 옅게
+const LAMP := Color(1.0, 0.95, 0.88)          # 내가 없는 층의 등불, 등의 유리 조각
+const GLOW := {  # 등의 종류(core/lamp_plan.gd)마다의 빛
+	"fence": Color(0.94, 0.97, 1.0), "gate": Color(1.0, 1.0, 1.0),  # 담의 경계등과 관문의 투광등: 백색
+	"street": Color(1.0, 0.64, 0.28),                                # 길의 나트륨등: 주황
+	"room": Color(1.0, 0.8, 0.56), "hall": Color(0.78, 0.92, 1.0),  # 방의 백열전구: 누런빛, 복도의 형광등: 푸르스름한 흰빛
+	"bay": Color(0.74, 0.98, 0.88), "bunker": Color(0.98, 0.9, 0.62)}  # 창고의 수은등: 청록, 벙커의 방폭등: 옅은 노랑
+const LOCKED := Color(1.0, 0.16, 0.1)         # 잠긴 문의 표시등
+const GLOOM := Color(0.52, 0.62, 1.0)         # 어두운 곳을 물들이는 빛: 밤과 지하
+const ABYSS := Color(0.016, 0.02, 0.16)       # 어두운 곳에서 보이지 않는 자리와 빈 곳
 const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
 const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
 const SMOKE := Color(0.75, 0.75, 0.73)

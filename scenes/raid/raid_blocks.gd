@@ -8,6 +8,7 @@ const Heights = preload("res://core/heights.gd")
 const SiteMap = preload("res://core/site_map.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
 const SiteView = preload("res://scenes/raid/site_view.gd")
+const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 
 const WALL_HEIGHT := 2.0     # 야외의 담
 const COVER_HEIGHT := 1.0    # 낮은 엄폐물·난간: 총구 높이보다 낮게
@@ -46,7 +47,7 @@ const TIERS := 4             # 모래주머니의 층
 const BORES := 48
 const LAMP_Y := 1.95          # 벽등의 높이
 const POLE := 4.0             # 가로등의 높이
-const BULB := Color(0.55, 0.55, 0.55)  # 꺼진 등
+const BULBS := {"room": Vector3(0.34, 0.16, 0.1), "hall": Vector3(1.2, 0.08, 0.1), "bay": Vector3(0.6, 0.22, 0.2), "bunker": Vector3(0.44, 0.2, 0.12)}  # 벽등의 [길이, 높이, 두께] (m)
 const RACK := Color(0.54, 0.54, 0.54)
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
@@ -472,14 +473,15 @@ func _lamp(l: Dictionary) -> Array:
 	var base := _level(l.cell.y) * STORY
 	var at := Vector2(l.cell.x + 0.5, l.cell.y % _rows + 0.5)
 	var off := [Color(LOOK.lamp, 0, 0)]
-	if l.kind == "wall":
-		at += Vector2(l.dir) * (0.5 - Grid.HALF - 0.05)
-		var wide := 0.35 if l.dir.x == 0 else 0.05
-		var deep := 0.05 if l.dir.x == 0 else 0.35
-		return [_box(Rect2(at, Vector2.ZERO).grow_individual(wide, deep, wide, deep), base + LAMP_Y - 0.12, base + LAMP_Y, BULB) + off]
-	var turn := Basis(Vector3.UP, -l.face.angle())  # x쪽이 길을 본다
+	var glass: Color = RaidFx.GLOW[l.kind]
+	if BULBS.has(l.kind):
+		at += Vector2(l.twin - l.cell) * 0.5 + Vector2(l.dir) * (0.5 - Grid.HALF - 0.05)
+		var s: Vector3 = BULBS[l.kind] / 2.0
+		var half := Vector2(s.x, s.z) if l.dir.x == 0 else Vector2(s.z, s.x)
+		return [_box(Rect2(at, Vector2.ZERO).grow_individual(half.x, half.y, half.x, half.y), base + LAMP_Y - s.y * 2.0, base + LAMP_Y, glass) + off]
+	var turn := Basis(Vector3.UP, -l.face.angle())  # x쪽이 비추는 쪽
 	var head: Vector2 = at + l.face * 0.9
-	return [[Transform3D(turn.scaled_local(Vector3(0.7, 0.08, 0.3)), Vector3(head.x, POLE - 0.06, head.y)), BULB] + off,
+	return [[Transform3D(turn.scaled_local(Vector3(0.5, 0.14, 1.5) if l.kind == "gate" else Vector3(0.7, 0.08, 0.3)), Vector3(head.x, POLE - 0.06, head.y)), glass] + off,
 			[Transform3D(turn.scaled_local(Vector3(1.0, 0.08, 0.08)), Vector3(at.x + l.face.x * 0.5, POLE, at.y + l.face.y * 0.5)), RACK],
 			_box(Rect2(at, Vector2.ZERO).grow(0.07), 0.0, POLE, RACK)]
 
@@ -659,7 +661,7 @@ func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i()) -> MultiM
 			var q := Rect2(breakers[i].x + 0.5, breakers[i].y % _rows + Grid.HALF + 0.1, 0, 0)
 			var base := _level(breakers[i].y) * STORY
 			_lamps["b%d" % i] = [mm, boxes.size()]
-			boxes.append_array([_box(q.grow_individual(0.08, -0.08, 0.08, 0.14), base + 1.6, base + 1.7, BULB) + [Color(LOOK.lamp, 1, 0)], _box(q.grow_individual(0.4, 0.1, 0.4, 0.1), base + 0.7, base + 1.8, DOOR)])
+			boxes.append_array([_box(q.grow_individual(0.08, -0.08, 0.08, 0.14), base + 1.6, base + 1.7, RaidFx.GLOW.room) + [Color(LOOK.lamp, 1, 0)], _box(q.grow_individual(0.4, 0.1, 0.4, 0.1), base + 0.7, base + 1.8, DOOR)])
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.use_custom_data = true

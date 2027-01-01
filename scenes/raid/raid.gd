@@ -11,6 +11,7 @@ const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const DataRegistry = preload("res://systems/data_registry.gd")
 const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
+const RaidLight = preload("res://scenes/raid/raid_light.gd")
 const SiteView = preload("res://scenes/raid/site_view.gd")
 const Grid = preload("res://core/grid.gd")
 const Heights = preload("res://core/heights.gd")
@@ -38,7 +39,10 @@ const MASK_M := 96.0      # mask가 덮는 한 변(m). 이보다 큰 지도에�
 const MASK_SLACK := 8.0   # 눈이 mask의 가운데에서 이만큼(m) 벗어나면 옮긴다. 1m 단위로 옮겨 그림이 떨리지 않는다
 const MASK_BLUR := 0.25   # 시야 경계를 흐리는 간격(m). 경계의 폭은 이것의 네 배쯤
 const FOG_DARK := 0.3      # 시야 밖을 어둡게 하는 정도 (밝기 70%)
+const FOG_NIGHT := 0.5     # 밤과 지하에서
+const BRIGHTER := Color(1.7, 1.6, 1.3)  # 어두운 곳에서 캐릭터를 둘레보다 밝게 그리는 배율: 묻히지 않게
 const SHOW_NEAR := 8.0    # 이 거리(m) 안의 상자·시체는 벽에 가리지 않게 깎아 보여 준다
+const PAINT_EVERY := 8    # 상자의 밝기는 이만큼의 프레임마다 다시 본다
 const HOLE_BODY := 1.7    # 벽을 깎는 구멍 반지름(m)
 const HOLE_CRATE := 1.2
 const AIM_HEIGHT := 1.2  # 총구·궤적 높이
@@ -77,12 +81,14 @@ var _fog_fan: FogFan     # 시야 mask 뷰포트 안의 보이는 영역
 var _mask_at := Vector2.ZERO  # mask의 왼쪽 위가 놓인 지도 자리
 var _env: Environment
 var _sun: DirectionalLight3D
+var _night := 0.0        # 어두운 정도 0 낮 ~ 1 밤과 지하
 var _level := 1.0        # 불빛이 없는 자리의 밝기: 땅 위는 시간과 날씨, 지하는 늘 어둡다
 var _glow := Texture2DArray.new()  # 등불의 밝기: 격자의 층마다 한 장 (sim.glow)
 var _soft: ShaderMaterial  # 시야 mask를 거르는 재질
 var _surface := Node3D.new()  # 땅 위에만 있는 것 (풀, 탈출 지점, 바닥 글씨). 지하에서는 안 보인다
 var _ground_fog: MeshInstance3D
 var _blocks: RaidBlocks  # 벽·엄폐물·건물
+var _lights: Array = []  # 등불을 그리는 RaidLight: [내가 있는 층, 위층에서 내려다보이는 땅]
 var _pile_mesh := BoxMesh.new()  # 버린 물건 더미
 var _fx: RaidFx                  # 예광·화염·파편·바닥 자국
 var _opts := {}                  # 전역 설정 (start 참고)
@@ -274,6 +280,7 @@ func _physics_process(dt: float) -> void:
 					_blocks.bore(e.at, e.alt, e.line)
 			"light":
 				_glow.update_layer(_glow_image(e.layer), e.layer)
+				_lights.map(func(l): l.change(e.layer))
 			"lamp":
 				_blocks.light(e.index, false)
 			"power":
@@ -350,10 +357,8 @@ func _process(dt: float) -> void:
 		if _crates[i] != null:
 			_crates[i].visible = full and _on_view(c.pos)
 			if _crates[i].visible:
-				var gray: float = (0.7 if c.get("pile", false) else 0.8) * _bright(c.pos)
-				var paint: StandardMaterial3D = _crates[i].material_override
-				if absf(paint.albedo_color.r - gray) > 0.02:
-					paint.albedo_color = Color(gray, gray, gray)
+				if (Engine.get_process_frames() + i) % PAINT_EVERY == 0:
+					_crates[i].material_override.albedo_color = _paint(c.pos) * lerpf(0.7 if c.get("pile", false) else 0.8, 0.4, _night)
 			if c.get("pile", false):  # 엘리베이터 안에 버린 것은 함께 움직인다
 				_crates[i].position = _at(c.pos, 0.1)
 		if full and c.pos.distance_to(sim.player.pos) < SHOW_NEAR and not _blocks.roofed(c.pos):
@@ -465,7 +470,7 @@ func _process(dt: float) -> void:
 		_cam.set_cull_mask_value(f + 2, (level == story if story < 0 else level >= 0 and level <= story) and _ride < 0)
 	var outside := story >= 0 and _ride < 0
 	_surface.visible = outside
-	_env.background_color = SKY if outside and not hud.home else VOID
+	_env.background_color = (SKY if outside and not hud.home else VOID).lerp(RaidFx.ABYSS, _night)
 	_fx.follow_weather(here + _lead, sim.time_left <= RaidHud.STORM_SEC, outside and not hud.home)
 	# 화면 밖에서 나를 노리는 적: 가장자리 화살표
 	var view := get_viewport().get_visible_rect()
@@ -520,7 +525,12 @@ func _update_fog(dt: float, story: int, eye: Dictionary) -> void:
 	_soft.set_shader_parameter("full", eye.full)
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
-	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
+	var gloom := lerpf(FOG_DARK, FOG_NIGHT, _night)
+	_ground_fog.material_override.set_shader_parameter("darkness", gloom)
+	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else gloom)
+	if _night > 0.0:
+		_lights[0].update(story if story >= 0 else story + sim.layout.size.y / sim.rows, _mask_at, _mask_size())
+		_lights[1].update(0 if story > 0 else -1, _mask_at, _mask_size())
 	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
 
 
@@ -529,14 +539,19 @@ func _daylight(level: float) -> void:
 	if level == _level:
 		return
 	_level = level
-	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * level
+	_night = clampf((1.0 - level) * 2.0, 0.0, 1.0)
+	var tone := Color.WHITE.lerp(RaidFx.GLOOM, _night)
+	_env.ambient_light_color = Color(0.5, 0.5, 0.5) * level * tone
 	_sun.light_energy = level
+	_sun.light_color = tone
+	_ground_fog.material_override.set_shader_parameter("tint", Color.BLACK.lerp(RaidFx.ABYSS, _night))
 	_blocks.mat.set_shader_parameter("level", level)
 
 
-## 그 자리가 둘레의 햇빛보다 몇 배 밝은지 (등불 아래)
-func _bright(pos: Vector2) -> float:
-	return 1.0 if _level >= 1.0 else maxf(1.0, Lighting.at(sim, pos) / _level)
+## 그 자리에 선 것을 둘레의 햇빛보다 몇 배 밝게, 어떤 색으로 그릴지 (등불 아래)
+func _paint(pos: Vector2) -> Color:
+	var c: Color = _lights[int(int(pos.y) / sim.rows == _lights[1].row)].tint(pos) * 0.8 * _night if _night > 0.0 else Color.BLACK
+	return Color.WHITE.lerp(BRIGHTER, _night) + Color(c.r / RaidFx.GLOOM.r, c.g / RaidFx.GLOOM.g, c.b, 0.0)
 
 
 func _show_lamps() -> void:
@@ -679,7 +694,7 @@ func _place(node: Node3D, actor: Dictionary, aim: bool) -> void:
 	node.rotation.y = atan2(actor.facing.x, actor.facing.y)  # 모델 앞면 = +Z
 	_phase[node] = _phase.get(node, 0.0) + Vector2(node.position.x - was.x, node.position.z - was.z).length() * STEP_TURN
 	node.pose(_phase[node], 0.7 * (minf(1.0, actor.vel.length() / 1.5) if actor.has("vel") else float(actor.moving)), 1.0 if aim else 0.0)
-	node.shine(_bright(actor.pos))
+	node.shine(_paint(actor.pos))
 	node.rotation.x = 0.6 if actor.get("roll_left", 0.0) > 0.0 else 0.0  # 구르기: 앞으로 숙인 자세
 
 
@@ -741,6 +756,13 @@ func _build_world(db: Dictionary, player_skin: Texture2D) -> void:
 	var mask := _mask_view(soft.size, soft)
 	_blocks.mat.set_shader_parameter("mask", mask)
 	_blocks.mat.set_shader_parameter("size", window)
+	for name in ["", "_low"]:  # 내가 있는 층과, 위층에서 내려다보이는 땅
+		var light := RaidLight.new()
+		add_child(light)
+		light.setup(sim, _blocks.mat, name)
+		_blocks.mat.set_shader_parameter("rays" + name, _mask_view(window * RaidLight.PX, light.pen))
+		light.pen.get_parent().render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_lights.append(light)
 	var fog_mesh := PlaneMesh.new()
 	fog_mesh.size = ground + Vector2.ONE * (SiteView.BEYOND * 2.0 if L.has("scenery") else 0.0)
 	var fog_mat := ShaderMaterial.new()

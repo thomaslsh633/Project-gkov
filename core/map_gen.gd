@@ -264,6 +264,7 @@ static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 	b.stairs = wells.map(func(i): return r.position + Vector2i(i * BAY, 0))
 	var lift := bays / 2  # 가운데 칸: 7칸 이상이면 계단실과 겹치지 않는다
 	b.lift = Rect2i(r.position + Vector2i(lift * BAY, 0), LIFT)
+	b.rooms = []
 	var shafts := wells + [lift]
 	var lobby := rng.randi_range(1, bays - 2)  # 1층 남쪽 방 하나는 앞뒤가 트인 로비
 	var links := range(bays * 2).filter(func(_k): return rng.randf() < 0.2)  # 옆방으로 통하는 문이 있는 칸 (짝수 북쪽, 홀수 남쪽)
@@ -275,6 +276,8 @@ static func _large(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 		for i in bays:
 			var x := r.position.x + i * BAY
 			for south in [false, true]:
+				if south and not (f == 0 and i == lobby) or not south and not i in shafts:
+					b.rooms.append([f, Rect2i(x, hall + CORRIDOR if south else r.position.y, BAY, ROOM_DEPTH)])
 				if not south and i in wells:
 					stairwell(walls, size, Vector2i(x, r.position.y) + o, f, b.floors)
 					continue
@@ -303,7 +306,10 @@ static func _house(walls: PackedByteArray, size: Vector2i, rows: int, b: Diction
 	if b.floors > 1:
 		b.stairs = [Vector2i(r.position.x if rng.randf() < 0.5 else r.end.x - WELL.x, r.position.y)]
 	var split := rng.randi_range(1, maxi(r.size.x, r.size.y) / BAY - 1) * BAY
+	var near := Vector2i(split, 0) if r.size.x >= r.size.y else Vector2i(0, split)
+	b.rooms = []
 	for f in b.floors:
+		b.rooms.append_array([[f, Rect2i(r.position, Vector2i(split, r.size.y) if near.y == 0 else Vector2i(r.size.x, split))], [f, Rect2i(r.position + near, r.size - near)]])
 		var o := Vector2i(0, rows * f)
 		shell(walls, size, Rect2i(r.position + o, r.size))
 		if r.size.x >= r.size.y:
@@ -436,7 +442,7 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 					if a in rooms:  # 방에는 나무 상자, 복도에는 콘크리트
 						props.append({"kind": "wood", "rect": Rect2i(c + Vector2i(k, 0) + o, Vector2i.ONE)})
 
-	return {"depth": 1, "rooms": rooms, "halls": halls, "digs": [rooms + halls], "stairs": stairs, "bunkers": []}  # digs: 지하층마다 판 자리들
+	return {"depth": 1, "rooms": rooms, "halls": halls, "digs": [rooms + halls], "tunnels": [{"halls": halls, "rooms": rooms}], "stairs": stairs, "bunkers": []}  # digs: 지하층마다 판 자리들
 
 
 ## 지하층의 복도를 판다. o: 그 층의 첫 줄
@@ -587,6 +593,28 @@ static func room_cells(walls: PackedByteArray, size: Vector2i, rows: int, b: Dic
 			var c := Vector2i(x, y + rows * story)
 			if not in_well(b, Vector2i(x, y)) and SIDES.any(func(d): return Grid.side(walls, size, c, d) == Grid.WALL):
 				out.append(c)
+	return out
+
+
+## 등을 달 구역들 [{kind: room(방)|hall(복도와 나머지)|bunker(벙커와 지하의 방)|tunnel(지하의 복도), row(격자의 몇째 층), layers(그 등이 밝히는 층들), parts(차지한 자리들), cut(그 가운데 빠지는 자리: 다른 방, 계단실)}]
+static func zones(layout: Dictionary) -> Array:
+	var out := []
+	var all: int = layout.size.y / layout.rows
+	for b in layout.buildings.filter(func(o): return o.kind != "hatch") + layout.under.get("bunkers", []):
+		for f in range(b.get("low", 0), b.floors):
+			if on_deck(b, f):
+				continue
+			var at := {"row": posmod(f, all), "layers": [posmod(f, all)] if f < 0 else range(f, maxi(f + 1, b.get("high", 0) if f == b.floors - 1 else 0))}
+			var cut: Array = (b.stairs + b.get("cellars", []).map(func(s): return s.at)).map(func(p): return Rect2i(p, WELL)) + ([b.lift] if b.has("lift") else [])
+			var rooms: Array = b.get("rooms", []).filter(func(r): return r[0] == f).map(func(r): return r[1])
+			for r in rooms:
+				out.append(at.merged({"kind": "room" if f >= 0 else "bunker", "parts": [r], "cut": cut}))
+			out.append(at.merged({"kind": "hall" if f >= 0 else "bunker", "parts": [b.rect], "cut": cut + rooms}))
+	for k in layout.under.get("depth", 0):
+		var at := {"row": all - 1 - k, "layers": [all - 1 - k], "cut": wells(layout.under, -1 - k).map(func(s): return Rect2i(s.at, WELL))}
+		out.append(at.merged({"kind": "tunnel", "parts": layout.under.tunnels[k].halls}))
+		for r in layout.under.tunnels[k].rooms:
+			out.append(at.merged({"kind": "bunker", "parts": [r]}))
 	return out
 
 

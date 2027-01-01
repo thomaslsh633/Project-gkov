@@ -2,114 +2,31 @@
 ## 밝기(sim.glow)는 층(격자에서 몇째 층인지)마다 칸마다 0~255이다. 등에서 트인 칸으로 퍼지고, 모퉁이를 돌면 돌아간 만큼 흐려진다. 벽과 닫힌 문은 막고 창과 낮은 엄폐물은 지나간다.
 ## 불빛이 없는 자리는 땅 위면 시간대와 날씨(sim.cond), 지하면 늘 rules.light.under만큼 어둡다. 누가 보이는 거리는 보이는 쪽이 선 자리의 밝기로 정해진다.
 ## 땅 위의 등은 시간대에 lamps가 있을 때(새벽·저녁·밤) 켜지고, 지하의 등은 그 층의 차단기가 올라가 있으면 켜진다.
-## 배치(plan)는 지도를 만든 뒤 한 번 정한다. 배치가 없는 지도(테스트용 고정 지도, 거점)는 어디나 시간대와 날씨만 따른다
+## 등의 자리는 지도를 만든 뒤 한 번 정한다(core/lamp_plan.gd). 배치가 없는 지도(테스트용 고정 지도, 거점)는 어디나 시간대와 날씨만 따른다
 extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
-const MapGen = preload("res://core/map_gen.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 
 const PASS := [true, false, true, false, false, false, true, true]  # 경계의 종류(Grid)마다 빛이 지나가는지: 트임, 난간, 창
 const FULL := 1.5          # 등 가까이는 다 밝고, 범위의 1/3부터 흐려진다
-const LIT := 40            # 이만큼(0~255) 밝으면 다른 등이 없어도 되는 자리
-const STREET_GAP := 7.0    # 가로등끼리의 가장 가까운 거리 (길이 만나는 자리)
 
 
-# ---------- 배치 ----------
+# ---------- 빛이 닿는 자리 ----------
 
-## 등의 배치 [{cell(지도 칸), dir(붙은 벽 쪽. 가로등은 ZERO), kind: wall|street, face(가로등이 길을 보는 쪽), r, row(격자의 몇째 층), layers(밝히는 층들), broken, cells, lit}]
-static func plan(layout: Dictionary, rules: Dictionary, seed: int) -> Array:
-	var rng := RandomNumberGenerator.new()  # 상자와 적의 자리가 등 때문에 바뀌지 않게 따로
-	rng.seed = seed
-	var out := []
-	var rows: int = layout.rows
-	var size: Vector2i = layout.size
-	var tall: int = size.y / rows - layout.under.get("depth", 0)  # 땅 위의 층수
-	_streets(out, layout, tall, rules, rng)
-	for b in layout.buildings.filter(func(o): return o.kind != "hatch"):
-		for f in b.floors:
-			if not MapGen.on_deck(b, f):
-				_rooms(out, layout, b.rect, f, range(f, maxi(f + 1, b.get("high", 0) if f == b.floors - 1 else 0)), func(c): return MapGen.in_well(b, c), rules, rng)
-	for k in layout.under.get("depth", 0):
-		var wells := MapGen.wells(layout.under, -1 - k).map(func(s): return Rect2i(s.at, MapGen.WELL))
-		for r in layout.under.digs[k]:
-			_rooms(out, layout, r, size.y / rows - 1 - k, [size.y / rows - 1 - k], func(c): return wells.any(func(w): return w.has_point(c)), rules, rng)
-	return out
-
-
-## 가로등: 도면의 길가에 gap마다 번갈아, 도면이 없으면 야외에 그 간격으로 흩어 놓는다
-static func _streets(out: Array, layout: Dictionary, tall: int, rules: Dictionary, rng: RandomNumberGenerator) -> void:
-	var gap := float(rules.street_gap)
-	var spots := []  # [자리, 길 쪽]
-	var ways: Array = layout.get("scenery", {}).get("ways", []).filter(func(w): return w.kind == "road")
-	for w in ways:
-		var left := gap / 2.0
-		var side := 1.0
-		for i in w.line.size() - 1:
-			var a: Vector2 = w.line[i]
-			var b: Vector2 = w.line[i + 1]
-			while left <= a.distance_to(b):
-				var out_way := a.direction_to(b).orthogonal() * side
-				spots.append([a.move_toward(b, left) + out_way * (w.width / 2.0 + 1.0), -out_way])
-				left += gap
-				side = -side
-			left -= a.distance_to(b)
-	if ways.is_empty():
-		for y in range(0, int(layout.rows / gap)):
-			for x in range(0, int(layout.size.x / gap)):
-				spots.append([Vector2(x + rng.randf_range(0.2, 0.8), y + rng.randf_range(0.2, 0.8)) * gap, Vector2.DOWN])
-	for s in spots:
-		var c := Vector2i(s[0].floor())
-		if not Rect2i(1, 1, layout.size.x - 2, layout.rows - 2).has_point(c) or Grid.at(layout.walls, layout.size, c) != Grid.OPEN or layout.buildings.any(func(b): return b.rect.grow(1).has_point(c)) \
-				or out.any(func(l): return Vector2(l.cell - c).length() < STREET_GAP) \
-				or ways.any(func(w): return range(w.line.size() - 1).any(func(i): return Geometry2D.get_closest_point_to_segment(Vector2(c) + Vector2(0.5, 0.5), w.line[i], w.line[i + 1]).distance_to(Vector2(c) + Vector2(0.5, 0.5)) < w.width / 2.0)):
-			continue
-		_add(out, layout, {"cell": c, "dir": Vector2i.ZERO, "kind": "street", "face": s[1], "r": float(rules.street_r), "row": 0, "layers": range(tall)}, rules, rng)
-
-
-## 실내의 한 구역 r(평면): 아직 어두운 벽의 가운데마다 등을 단다. 북쪽 벽(화면에 보이는 면)부터. 천장에는 달지 않아 큰 방의 한가운데는 어둡다
-static func _rooms(out: Array, layout: Dictionary, r: Rect2i, row: int, layers: Array, taken: Callable, rules: Dictionary, rng: RandomNumberGenerator) -> void:
-	var o := Vector2i(0, row * layout.rows)
-	var bright := {}  # 등이 닿는 칸 (깨진 등도 센다: 그 방이 어두운 방이 된다)
-	for l in out:
-		if l.row == row and Rect2i(r.position - Vector2i.ONE, r.size + Vector2i.ONE * 2).has_point(l.cell - o):
-			_mark(bright, l)
-	for dir in [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]:
-		for y in range(r.position.y, r.end.y):
-			for x in range(r.position.x, r.end.x):
-				var mid := Vector2i(x, y) - r.position
-				if dir.x == 0 and mid.x % MapGen.BAY != MapGen.BAY / 2 or dir.y == 0 and mid.y % MapGen.BAY != MapGen.BAY / 2:
-					continue
-				var c := Vector2i(x, y) + o
-				if bright.has(y * layout.size.x + x) or Grid.at(layout.walls, layout.size, c) != Grid.OPEN or taken.call(Vector2i(x, y)) \
-						or not Grid.side(layout.walls, layout.size, c, dir) in [Grid.WALL, Grid.THIN]:
-					continue
-				_add(out, layout, {"cell": c, "dir": dir, "kind": "wall", "face": Vector2.ZERO, "r": float(rules.room_r), "row": row, "layers": layers}, rules, rng)
-				_mark(bright, out[-1])
-
-
-static func _mark(bright: Dictionary, l: Dictionary) -> void:
-	for k in l.cells.size():
-		if l.lit[k] >= LIT:
-			bright[l.cells[k]] = true
-
-
-static func _add(out: Array, layout: Dictionary, l: Dictionary, rules: Dictionary, rng: RandomNumberGenerator) -> void:
-	l.broken = rng.randf() >= float(rules.working)
-	_spread(layout.walls, layout.size, layout.rows, l)
-	out.append(l)
-
-
-## 등 l의 빛이 닿는 칸들(cells: 층을 뺀 칸 번호)과 그 밝기(lit)를 정한다
-static func _spread(walls: PackedByteArray, size: Vector2i, rows: int, l: Dictionary) -> void:
+## 등 l의 빛이 닿는 칸들(cells: 층을 뺀 칸 번호)과 그 밝기(lit)를 정한다. turn: 다시 정할 때마다 늘어난다 (화면이 그린 모양이 낡았는지)
+static func spread(walls: PackedByteArray, size: Vector2i, rows: int, l: Dictionary) -> void:
 	var w := size.x
 	var top: int = l.row * rows
-	var x0: int = l.cell.x
-	var y0: int = l.cell.y
+	var x0: float = (l.cell.x + l.twin.x) / 2.0
+	var y0: float = (l.cell.y + l.twin.y) / 2.0
 	var r: float = l.r
-	var line := PackedInt32Array([y0 * w + x0])
+	var line := PackedInt32Array([l.cell.y * w + l.cell.x])
 	var steps := PackedInt32Array([0])
-	var seen := {line[0]: true}
+	if l.twin != l.cell:
+		line.append(l.twin.y * w + l.twin.x)
+		steps.append(0)
+	var seen := {line[0]: true, line[-1]: true}
 	var cells := PackedInt32Array()
 	var lit := PackedByteArray()
 	var k := 0
@@ -132,6 +49,7 @@ static func _spread(walls: PackedByteArray, size: Vector2i, rows: int, l: Dictio
 				steps.append(steps[k - 1] + 1)
 	l.cells = cells
 	l.lit = lit
+	l.turn = l.get("turn", 0) + 1
 
 
 # ---------- 켜고 끄기 ----------
@@ -140,8 +58,9 @@ static func setup(sim) -> void:
 	for c in sim.layout.get("under", {}).get("breakers", []):
 		sim.breakers.append({"pos": sim.center(c), "cell": c, "on": true, "t": 0.0})
 	for l in sim.layout.get("lamps", []):
-		sim.lamp_on[l.cell] = sim.lamps.size()
-		sim.lamps.append(l.merged({"pos": sim.center(l.cell) + Vector2(l.dir) * 0.38}))
+		for c in [l.cell, l.twin]:
+			sim.lamp_on[c] = sim.lamps.size()
+		sim.lamps.append(l.duplicate())
 	if sim.lamps.is_empty():
 		return
 	for i in sim.layout.size.y / sim.rows:
@@ -174,7 +93,7 @@ static func _lay(sim, l: Dictionary, layers: Array) -> void:
 	var roofed: PackedByteArray = sim.roofed
 	for f in layers:
 		var g: PackedByteArray = sim.glow[f]
-		var air: bool = f > 0 and l.kind == "street"  # 가로등은 위층 높이에서도 땅을 밝히지만, 건물 안의 위층에는 닿지 않는다
+		var air: bool = f > 0 and l.dir == Vector2i.ZERO  # 기둥의 등은 위층 높이에서도 땅을 밝히지만, 건물 안의 위층에는 닿지 않는다
 		for k in cells.size():
 			var c := cells[k]
 			if lit[k] > g[c] and not (air and roofed[c] == 1):
@@ -194,13 +113,13 @@ static func _redo(sim, changed: Array, reshape := false) -> void:
 			sim.glow[f] = g
 	if reshape:
 		for l in changed:
-			_spread(sim.layout.walls, sim.layout.size, sim.rows, l)
+			spread(sim.layout.walls, sim.layout.size, sim.rows, l)
 	var low: int = layers.keys().min() if not layers.is_empty() else 0
 	var high: int = layers.keys().max() if not layers.is_empty() else -1
 	for o in sim.lamps:
 		if o.layers[0] > high or o.layers[-1] < low or not on(sim, o):  # 층은 이어져 있다
 			continue
-		if changed.any(func(l): return Vector2(l.cell.x - o.cell.x, l.cell.y % sim.rows - o.cell.y % sim.rows).length() < l.r + o.r):
+		if changed.any(func(l): return sim.flat(l.pos).distance_to(sim.flat(o.pos)) < l.r + o.r + 1.0):
 			_lay(sim, o, o.layers.filter(func(f): return layers.has(f)))
 	for f in layers:
 		sim.events.append({"type": "light", "layer": f})
@@ -213,7 +132,7 @@ static func reshape(sim, cell: Vector2i, dir: Vector2i) -> void:
 	var row: int = cell.y / sim.rows
 	var i: int = cell.y % sim.rows * sim.layout.size.x + cell.x
 	var n: int = i + dir.y * sim.layout.size.x + dir.x
-	var near: Array = sim.lamps.filter(func(l): return l.row == row and not l.broken and Vector2(l.cell - cell).length() <= l.r and (l.cells.has(i) or l.cells.has(n)))
+	var near: Array = sim.lamps.filter(func(l): return l.row == row and not l.broken and l.pos.distance_to(sim.center(cell)) <= l.r + 1.0 and (l.cells.has(i) or l.cells.has(n)))
 	if not near.is_empty():
 		_redo(sim, near, true)
 

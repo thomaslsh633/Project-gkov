@@ -45,6 +45,7 @@ const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
 const Props = preload("res://core/props.gd")
 const Lighting = preload("res://core/lighting.gd")
+const LampPlan = preload("res://core/lamp_plan.gd")
 const Squad = preload("res://core/squad.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
@@ -169,6 +170,7 @@ func _initialize() -> void:
 		_test_halls_063()
 		_test_props_screen_065()
 		_test_lamps_066()
+		_test_lamp_plan_067()
 		_test_lighting_screen_066()
 		_test_aim_fan_035()
 		_test_height_aim_049()
@@ -8515,7 +8517,7 @@ func _test_props_065() -> void:
 ## 재질의 화면 (0.65.0): 물건은 하나씩 상하고 사라지고, 석고 벽은 무늬와 총알구멍이 있다
 func _test_lighting_066() -> void:
 	# 지도: x=12의 벽에 (12, 10)의 문. 등은 왼쪽 방의 (9, 10)과 오른쪽 방의 (20, 4)
-	var rules: Dictionary = db.rules.light.merged({"working": 1.0}, true)
+	var rules: Dictionary = db.rules.light.merged({"working": 1.0, "r": {"street": 9.0}}, true)
 	var make := func(cond: Dictionary, kit := _raid_loadout()):
 		var L := _room_layout(28, 21)
 		MapGen.line(L.walls, L.size, Vector2i(12, 1), Vector2i.DOWN, 19, Grid.WALL)
@@ -8526,7 +8528,7 @@ func _test_lighting_066() -> void:
 		L.lamps = []
 		var rng := RandomNumberGenerator.new()
 		for c in [Vector2i(9, 10), Vector2i(20, 4)]:
-			Lighting._add(L.lamps, L, {"cell": c, "dir": Vector2i.ZERO, "kind": "street", "face": Vector2.ZERO, "r": 9.0, "row": 0, "layers": [0]}, rules, rng)
+			LampPlan._add(L.lamps, L, {"cell": c, "twin": c, "dir": Vector2i.ZERO, "kind": "street", "face": Vector2.ZERO, "row": 0, "layers": [0]}, rules, rng)
 		var s = RaidSim.new(db, "factory", kit, 1, L, {}, cond)
 		s.enemies = []
 		return s
@@ -8598,8 +8600,8 @@ func _test_lamps_066() -> void:
 		var same = RaidSim.new(db, id, _raid_loadout(), 7, {}, {}, db.conditions.day)
 		check(sim.lamps.map(func(l): return [l.cell, l.broken]) == same.lamps.map(func(l): return [l.cell, l.broken]), "%s: 같은 시드면 같은 등" % id)
 		var size: Vector2i = sim.layout.size
-		var loose: Array = sim.lamps.filter(func(l): return Grid.at(sim.layout.walls, size, l.cell) != Grid.OPEN or l.kind != "street" and not Grid.side(sim.layout.walls, size, l.cell, l.dir) in [Grid.WALL, Grid.THIN])
-		check(loose.is_empty(), "%s: 등은 빈 칸에, 벽등은 벽에 %s" % [id, loose.slice(0, 3)])
+		var loose: Array = sim.lamps.filter(func(l): return Grid.at(sim.layout.walls, size, l.cell) != Grid.OPEN if l.dir == Vector2i.ZERO else [l.cell, l.twin].any(func(c): return Grid.at(sim.layout.walls, size, c) == Grid.WALL or not Grid.side(sim.layout.walls, size, c, l.dir) in [Grid.WALL, Grid.THIN]))
+		check(loose.is_empty(), "%s: 기둥은 빈 칸에, 벽등은 벽에 %s" % [id, loose.slice(0, 3)])
 		var broken: float = float(sim.lamps.filter(func(l): return l.broken).size()) / sim.lamps.size()
 		check(absf(1.0 - broken - float(db.rules.light.working)) < 0.1, "%s: 켜지는 등의 비율 %s" % [id, 1.0 - broken])
 		var tall: int = sim.under_row / sim.rows
@@ -8632,6 +8634,67 @@ func _test_lamps_066() -> void:
 		check(b.on and sim.glow == was, "%s: 적이 다시 올림" % id)
 
 
+## 등의 배치 규칙: 벽마다 좌우 대칭, 같은 평면의 층은 같은 배열, 담은 같은 간격, 관문은 양쪽
+func _test_lamp_plan_067() -> void:
+	for id in ["factory", "depot"]:
+		var sim = RaidSim.new(db, id, _raid_loadout(), 11, {}, {}, db.conditions.night)
+		var L: Dictionary = sim.layout
+		var on := {}  # [칸, 벽 쪽] -> 등
+		for l in sim.lamps:
+			for c in [l.cell, l.twin]:
+				on[[c, l.dir]] = l
+		check(sim.lamps.all(func(l): return db.rules.light.r.has(l.kind) and RaidFx.GLOW.has(l.kind) and l.r == float(db.rules.light.r[l.kind])), "%s: 종류마다 밝히는 거리와 색" % id)
+		var skew := []
+		var empty := 0
+		var zones: Array = MapGen.zones(L)
+		for z in zones:
+			var cells := {}
+			for r in z.parts:
+				for i in r.get_area():
+					cells[r.position + Vector2i(i % r.size.x, i / r.size.x)] = true
+			for r in z.cut:
+				for i in r.get_area():
+					cells.erase(r.position + Vector2i(i % r.size.x, i / r.size.x))
+			var n := 0
+			for dir in MapGen.SIDES:
+				for w in LampPlan._runs(cells, dir):
+					var at := {}
+					for k in w.size:
+						var l = on.get([w.at + w.along * k + Vector2i(0, z.row * L.rows), dir])
+						if l != null:
+							at[snappedf(absf((l.pos - Vector2(w.at) - Vector2(0, z.row * L.rows)).dot(Vector2(w.along))), 0.5)] = true
+					n += at.size()
+					if at.keys().any(func(q): return not at.has(w.size - q)):
+						skew.append([z.kind, z.row, w, at.keys()])
+			empty += int(n == 0 and cells.size() >= 12)
+		check(skew.is_empty(), "%s: 등은 벽의 가운데를 두고 대칭 %s" % [id, skew.slice(0, 2)])
+		check(empty <= zones.size() / 20, "%s: 등이 없는 구역 %d/%d" % [id, empty, zones.size()])
+		check(sim.lamps.all(func(l): return l.dir == Vector2i.ZERO or not L.buildings.any(func(b): return l.row < sim.under_row / sim.rows and MapGen.in_well(b, Vector2i(l.cell.x, l.cell.y % sim.rows)))), "%s: 계단실에는 없음" % id)
+		if id == "depot":
+			var hq: Dictionary = L.buildings.filter(func(b): return b.name == "기지 본부")[0]
+			var floors: Array = range(1, 5).map(func(f): return sim.lamps.filter(func(l): return l.row == f and l.dir != Vector2i.ZERO and hq.rect.has_point(Vector2i(l.cell.x, l.cell.y % sim.rows))).map(func(l): return [l.kind, Vector2i(l.cell.x, l.cell.y % sim.rows), l.dir]))
+			check(floors[0].size() > 10 and floors.all(func(o): return o == floors[0]), "평면이 같은 층은 등도 같은 자리 %s" % [floors.map(func(o): return o.size())])
+			var kinds := {}
+			for l in sim.lamps:
+				kinds[l.kind] = kinds.get(l.kind, 0) + 1
+			check(kinds.size() == RaidFx.GLOW.size() and kinds.gate == 8, "광원 일곱 가지, 관문 넷의 양쪽 %s" % kinds)
+			check(sim.lamps.all(func(l): return l.kind != "gate" or not l.broken), "관문의 등은 처음부터 깨져 있지 않음")
+			var long: Array = L.scenery.ways.filter(func(w): return w.kind == "fence").map(func(w): return w.line)[0]
+			var row: Array = sim.lamps.filter(func(l): return l.kind == "fence" and Geometry2D.get_closest_point_to_segment(l.pos, long[0], long[1]).distance_to(l.pos) < 3.0)
+			row.sort_custom(func(a, b): return a.pos.x < b.pos.x)
+			var gaps: Array = range(row.size() - 1).map(func(i): return row[i].pos.distance_to(row[i + 1].pos))
+			check(row.size() >= 14 and gaps.max() - gaps.min() < 2.5 and absf(gaps[0] - float(db.rules.light.gap.fence)) < 2.0, "담의 경계등은 같은 간격 %s" % [gaps])
+			check(row.all(func(l): return Geometry2D.get_closest_point_to_segment(l.pos, long[0], long[1]).y < l.pos.y and l.face.y > 0.9), "경계등은 담 안쪽에서 안을 비춤")
+	var w := {"at": Vector2i(5, 5), "along": Vector2i.RIGHT, "size": 12, "deep": 6}
+	var M := _room_layout(28, 21)
+	M.merge({"rows": 21, "under": {}})
+	MapGen.line(M.walls, M.size, Vector2i(5, 5), Vector2i.RIGHT, 12, Grid.WALL)
+	var at := func() -> Array: return LampPlan._spots(M, 0, w, Vector2i.UP, 8.0).map(func(p): return p.map(func(s): return (s[0].x + s[1].x) / 2.0 - 4.5))
+	check(at.call() == [[3.0, 9.0]], "12m 벽에는 둘 %s" % [at.call()])
+	Grid.put_side(M.walls, M.size, Vector2i(7, 5), Vector2i.UP, Grid.WINDOW)
+	check(at.call() == [[3.5, 8.5]], "한쪽이 창에 걸리면 짝이 함께 비킴 %s" % [at.call()])
+
+
 func _test_lighting_screen_066() -> void:
 	var view := Raid.new()
 	root.add_child(view)
@@ -8643,22 +8706,27 @@ func _test_lighting_screen_066() -> void:
 	check(blocks._lamps.size() == sim.lamps.size() + sim.breakers.size(), "등과 차단기마다 블록 %d" % blocks._lamps.size())
 	var off: Array = sim.lamps.filter(func(l):
 		var box: Transform3D = blocks._lamp(l)[0][0]
-		return Vector2(box.origin.x, box.origin.z).distance_to(sim.flat(l.pos)) > 1.0 or floori(box.origin.y / Grid.STORY) != sim.floor_of(l.pos) + (1 if l.kind == "street" else 0))
+		return Vector2(box.origin.x, box.origin.z).distance_to(sim.flat(l.pos)) > 1.0 or floori(box.origin.y / Grid.STORY) != sim.floor_of(l.pos) + int(l.dir == Vector2i.ZERO))
 	check(off.is_empty(), "등은 제 층 제자리에 그려짐 %s" % [off.slice(0, 2)])
 	check(view._glow.get_layers() == sim.glow.size() and view._glow.get_width() == sim.layout.size.x and view._glow.get_height() == sim.rows, "밝기는 층마다 한 장")
 	view._physics_process(1.0 / 30.0)
 	view._process(1.0 / 30.0)
-	check(view._level == 1.0 and view._sun.light_energy == 1.0 and view._bright(sim.player.pos) == 1.0, "낮의 땅 위는 밝음")
+	check(view._level == 1.0 and view._sun.light_energy == 1.0 and view._paint(sim.player.pos) == Color.WHITE, "낮의 땅 위는 밝음")
 	var b: Dictionary = sim.breakers[0]
 	sim.player.pos = b.pos
 	view._physics_process(1.0 / 30.0)
 	view._process(1.0 / 30.0)
 	check(is_equal_approx(view._level, float(db.rules.light.under.light)) and is_equal_approx(view._sun.light_energy, view._level), "지하로 내려가면 어두워짐")
-	check(is_equal_approx(view._bright(b.pos), maxf(1.0, Lighting.at(sim, b.pos) / view._level)) and view._bright(b.pos) > 1.0, "등불 아래의 캐릭터는 밝음 %s" % view._bright(b.pos))
+	var drawn: Array = view._lights[0].around
+	check(view._lights[0].row == b.cell.y / sim.rows and not drawn.is_empty() and drawn.all(func(a): return int(a[1].y) / sim.rows == view._lights[0].row), "내 층의 등만 그림 %d" % drawn.size())
+	check(view._lights[1].around.is_empty(), "지하에서는 땅의 등을 그리지 않음")
+	var lit: Color = view._paint(b.pos)
+	check(lit.r > Raid.BRIGHTER.r and lit.g > Raid.BRIGHTER.g, "등불 아래의 캐릭터는 밝음 %s" % lit)
 	check(view._soft.get_shader_parameter("layer") == float(b.cell.y / sim.rows) and view._soft.get_shader_parameter("dark") < 10.0, "시야 그림자도 밝기를 따름")
 	Lighting.flip(sim, 0)
 	view._physics_process(1.0 / 30.0)
-	check(view._bright(b.pos) == 1.0, "차단기를 내리면 캐릭터도 어두움")
+	view._process(1.0 / 30.0)
+	check(view._paint(b.pos).is_equal_approx(Raid.BRIGHTER) and not view._lights[0].around.any(func(a): return a[3] != null), "차단기를 내리면 캐릭터도 어두움 %s" % view._paint(b.pos))
 	view.free()
 
 

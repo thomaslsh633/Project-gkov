@@ -21,9 +21,14 @@ uniform int layers = 1;         // glow의 장수
 uniform int deep = 0;           // 그 가운데 지하의 층수
 uniform float level = 1.0;      // 불빛이 없는 자리의 밝기 (햇빛의 세기). 등불 아래는 이것과 상관없이 밝다
 uniform vec3 lamp : source_color = vec3(1.0);
+uniform sampler2D rays : filter_linear, repeat_disable;  // 내 층의 등불을 종류마다의 색으로 그린 것 (raid_light.gd. mask와 같은 자리)
+uniform sampler2D rays_low : filter_linear, repeat_disable;  // 위층에 있을 때 내려다보이는 땅의 것
+uniform int here = -99;         // rays가 그린 층 (glow의 몇째 장)
+uniform int here_low = -99;
 uniform float fog_y = 0.0;      // 안개 판의 높이. 그 아래는 판이 덮으니 두 번 어둡게 하지 않는다
 
 const float STORY = 2.4;       // Grid.STORY
+const float POWER = 3.4;       // 등의 세기 (rays는 겹쳐도 넘치지 않게 절반으로 담겨 있다)
 const float LEFT = 0.12;       // 깎인 자리에 남기는 점의 비율
 const float STUB = 0.35;       // 깎아도 남기는 벽 밑동 높이(m): 어디가 벽인지는 보인다
 
@@ -47,6 +52,10 @@ void vertex() {
 
 float noise(vec2 p) {
 	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+vec3 beam(bool own, vec2 q) {
+	return (own ? textureLod(rays, q, 0.0).rgb : textureLod(rays_low, q, 0.0).rgb) * POWER;
 }
 
 // 재질의 무늬를 밝기로. p: 면 위의 자리, wide: 면의 크기 (둘 다 x는 블록의 긴 쪽), along: 월드에서 면을 따라 잰 자리
@@ -117,15 +126,36 @@ void fragment() {
 		shade = pattern(look, p, wide, top, turned ? world.z : world.x);
 	}
 	vec3 color = COLOR.rgb * shade;
+	vec3 glowing = vec3(0.0);
 	if (level < 1.0) {
 		float f = world.y < -0.1 ? floor((world.y + 0.05) / STORY) + float(layers) : clamp(floor((world.y - 0.005) / STORY), 0.0, float(layers - deep - 1));  // 벽 꼭대기는 그 층의 것
-		float more = max(0.0, textureLod(glow, vec3((world.xz + face.xz * 0.5) / ground, f), 0.0).r - level);  // 벽면은 그 앞의 바닥만큼 밝다
-		color *= (1.0 + more / level) * mix(vec3(1.0), lamp, more / (1.0 - level));
+		float night = clamp((1.0 - level) * 2.0, 0.0, 1.0);
+		vec2 q = (world.xz + face.xz * 0.35 - corner) / size;
+		bool wall = extent.y > 1.9;
+		bool own = int(f) == here;
+		if (wall && face.y > 0.5) {  // 잘린 벽의 윗면은 빛을 받지 않는다: 방과 방이 또렷이 갈린다
+			color *= mix(1.0, 0.3, night);
+		} else if ((own || int(f) == here_low) && q == clamp(q, vec2(0.0), vec2(1.0))) {
+			vec3 l = beam(own, q);
+			if (wall && abs(face.y) < 0.5) {  // 벽은 등의 높이에서 아래로 갈수록 어둡다
+				l *= mix(0.45, 1.15, smoothstep(0.0, 1.9, mod(world.y, STORY)));
+			} else if (abs(face.y) < 0.5) {  // 물건은 등 쪽 면이 밝고 반대쪽 면이 어둡다
+				vec2 o = 0.5 / size;
+				vec2 to = vec2(dot(beam(own, q + vec2(o.x, 0.0)) - beam(own, q - vec2(o.x, 0.0)), vec3(1.0)), dot(beam(own, q + vec2(0.0, o.y)) - beam(own, q - vec2(0.0, o.y)), vec3(1.0)));
+				l *= 0.3 + 0.9 * smoothstep(-0.5, 0.8, dot(to / max(length(to), 0.001), face.xz));
+			}
+			glowing = color * l * night;
+			color = mix(color, color * vec3(1.35, 1.12, 0.7), min(dot(l, vec3(0.6)), 1.0) * night);  // 등불 아래에서는 군청을 걷는다: 섞이면 보랏빛이 된다
+		} else {
+			float more = max(0.0, textureLod(glow, vec3((world.xz + face.xz * 0.5) / ground, f), 0.0).r - level);  // 벽면은 그 앞의 바닥만큼 밝다
+			color *= (1.0 + more / level) * mix(vec3(1.0), lamp, more / (1.0 - level));
+		}
 	}
 	float sight = 1.0 - darkness * (1.0 - lit * (1.0 - dim));
 	if (look.x > 3.5) {
-		EMISSION = lamp * look.y * sight;
-		color *= 1.0 - look.y;
+		glowing = COLOR.rgb * look.y;
+		color *= 0.55 * (1.0 - look.y);
 	}
+	EMISSION = glowing * sight;
 	ALBEDO = color * sight;
 }

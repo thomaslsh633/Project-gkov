@@ -144,7 +144,8 @@ const SHAPE := {
 			"assist_deg": "num>=0", "assist_rate": "num>0",  # 자동 조준: 당기는 폭(±도)과 빠르기(1초에 e의 몇 제곱으로 다가가는지)
 			"aim_up": "int>0"},  # 올려 겨눌 수 있는 가장 높은 층 (내려 겨누는 것은 땅까지)
 		"vision": {"range": "num>0", "deg": "num>0", "near_radius": "num>0", "grass_mult": "num>=0", "smoke_near": "num>=0"},
-		"light": {"working": "num>=0", "room_r": "num>0", "street_r": "num>0", "street_gap": "num>0", "hit": "num>0", "noise": "num>=0",  # 켜지는 등의 비율, 등이 밝히는 반지름, 가로등 간격, 총알이 이 안을 지나면 깨지고, 깨지는 소리가 들리는 거리
+		"light": {"working": "num>=0", "r": {"room": "num>0", "hall": "num>0", "bay": "num>0", "bunker": "num>0", "street": "num>0", "fence": "num>0", "gate": "num>0"},  # 켜지는 등의 비율, 등의 종류마다 밝히는 반지름
+			"gap": {"wall": "num>0", "street": "num>0", "fence": "num>0"}, "hit": "num>0", "noise": "num>=0",  # 등의 간격, 총알이 이 안을 지나면 깨지고, 깨지는 소리가 들리는 거리
 			"flare_sec": "num>=0", "callers": "int>=0", "reset_sec": "num>=0",  # 쏜 적이 총구 불빛에 드러나 있는 시간, 차단기를 보러 오는 적의 수, 적이 다시 올리는 시간
 			"under": {"vision": "num>0", "enemy_vision": "num>0", "light": "num>0"}},  # 불 꺼진 지하의 내 시야·적 시야·화면 밝기
 		"me": {"gun": "num>0", "head": "num>0", "melee": "num>0", "blast": "num>0", "range": "num>0", "bullet_speed": "num>0", "spread": "num>0", "reload": "num>0",

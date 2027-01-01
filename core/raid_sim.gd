@@ -30,6 +30,7 @@ extends RefCounted
 
 const Grid = preload("res://core/grid.gd")
 const Lighting = preload("res://core/lighting.gd")
+const LampPlan = preload("res://core/lamp_plan.gd")
 const Combat = preload("res://core/combat.gd")
 const Loadout = preload("res://core/loadout.gd")
 const MapGen = preload("res://core/map_gen.gd")
@@ -79,7 +80,7 @@ var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
 var props: Array = []    # 재질이 있는 낮은 엄폐물 {kind(data/props.json), rect, cells(차지한 칸. 부서지면 빈 배열), hp, whole(처음 칸 수)} (Props)
 var prop_on := {}        # 칸 -> props의 번호
-var lamps: Array = []    # 등 (Lighting.plan의 항목 + pos)
+var lamps: Array = []    # 등 (LampPlan.make의 항목)
 var lamp_on := {}        # 등이 있는 칸 -> lamps의 번호
 var glow: Array = []     # 격자의 층마다 칸마다 등불의 밝기 0~255 (PackedByteArray). 등이 없는 지도면 비어 있다
 var roofed := PackedByteArray()  # 평면의 칸마다 건물이 서 있는지 (등이 있는 지도만)
@@ -126,7 +127,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 		under_row = layout.size.y - rows * layout.under.depth
 	Props.setup(self)
 	if p_layout.is_empty():
-		layout.lamps = Lighting.plan(layout, rules.light, seed)
+		layout.lamps = LampPlan.make(layout, rules.light, seed)
 	Lighting.setup(self)
 	_build_paths()
 	corners = Senses.corners(layout.walls, layout.size, rows)

@@ -26,7 +26,7 @@ static func build(site: Dictionary, map: Dictionary, rng: RandomNumberGenerator,
 			var at := _cell(b.at) + _cell(p.area)
 			var more := {"high": int(p.high)} if p.has("high") else {}
 			buildings.append(more.merged({"kind": "site", "name": p.get("name", b.name), "rect": Rect2i(at, _rect(p.area).size), "roof": p.get("roof", ""), "floors": int(p.floors) + int(p.get("roof", "") == "deck"), "stairs": p.get("stairs", []).map(func(s): return at + _cell(s)),
-				"doors": p.doors, "blind": b.get("blind", false), "thin": b.get("thin", false), "plan": p.plan, "goods": _goods(at, p.plan)}))
+				"doors": p.doors, "blind": b.get("blind", false), "thin": b.get("thin", false), "plan": p.plan, "goods": _goods(at, p.plan), "rooms": _rooms(at, p.plan)}))
 	var houses := buildings.duplicate()  # 지하도 입구를 뺀 건물
 	var under := _bury(site.under, buildings) if site.has("under") else {}
 	var stories: int = houses.reduce(func(n, b): return maxi(n, MapGen.tall(b)), 1)
@@ -217,7 +217,7 @@ static func _windows(walls: PackedByteArray, size: Vector2i, rows: int, b: Dicti
 
 ## 지하의 얼개: 층(levels)마다 그 층만의 통로, 방, 시설이 있고, 계단은 top층과 deep층 사이만 잇는다. 1층에서 내려가는 계단은 그 자리에 선 건물의 cellars가 되고, 지하도의 입구는 buildings에 더한다
 static func _bury(under: Dictionary, buildings: Array) -> Dictionary:
-	var out := {"depth": under.levels.size(), "digs": [], "stairs": under.stairs.map(func(s): return {"at": _cell(s.at), "top": int(s.top), "deep": int(s.deep)}), "bunkers": [], "breakers": []}
+	var out := {"depth": under.levels.size(), "digs": [], "tunnels": [], "stairs": under.stairs.map(func(s): return {"at": _cell(s.at), "top": int(s.top), "deep": int(s.deep)}), "bunkers": [], "breakers": []}
 	for s in out.stairs.filter(func(o): return o.top == 0):
 		for b in buildings.filter(func(o): return o.rect.has_point(s.at)):
 			b.get_or_add("cellars", []).append(s)
@@ -226,13 +226,14 @@ static func _bury(under: Dictionary, buildings: Array) -> Dictionary:
 		buildings.append({"kind": "hatch", "name": "지하도 입구", "rect": Rect2i(_cell(h), MapGen.HATCH), "floors": 1, "stairs": [], "cellars": [out.stairs[-1]]})
 	for i in out.depth:
 		var level: Dictionary = under.levels[i]
+		out.tunnels.append({"halls": level.halls.map(_rect), "rooms": level.rooms.map(func(r): return _rect(r.area))})
 		out.digs.append(level.halls.map(_rect) + (level.rooms + level.bunkers).map(func(r): return _rect(r.area)))
 		for u in level.bunkers:
 			var r := _rect(u.area)
 			var on := {"floors": [-1.0 - i]}
 			var plan := [u.plan.merged(on)]
 			out.bunkers.append({"kind": "bunker", "name": u.name, "rect": r, "low": -1 - i, "floors": -i, "stairs": [], "cellars": MapGen.wells(out, -1 - i).filter(func(s): return r.has_point(s.at)),
-				"doors": u.doors.map(func(d): return d.merged(on)), "blind": true, "plan": plan, "goods": _goods(r.position, plan)})
+				"doors": u.doors.map(func(d): return d.merged(on)), "blind": true, "plan": plan, "goods": _goods(r.position, plan), "rooms": _rooms(r.position, plan)})
 	return out
 
 
@@ -256,6 +257,15 @@ static func _goods(at: Vector2i, plan: Array) -> Array:
 			for kind in ["racks", "tables"]:
 				for a in p.get(kind, []):
 					out.append({"rect": Rect2i(at + _cell(a), _rect(a).size), "story": _story(f), "tall": kind == "racks"})
+	return out
+
+
+## 층마다의 방 [층, 자리]
+static func _rooms(at: Vector2i, plan: Array) -> Array:
+	var out := []
+	for p in plan:
+		for f in p.floors:
+			out.append_array(p.get("rooms", []).map(func(r): return [_story(f), Rect2i(at + _cell(r.area), _rect(r.area).size)]))
 	return out
 
 
