@@ -13,6 +13,7 @@ const MapGen = preload("res://core/map_gen.gd")
 const Heights = preload("res://core/heights.gd")
 const Ally = preload("res://core/ally.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
+const Props = preload("res://core/props.gd")
 
 const FAN_STEP := 1.0  # 사격각의 테두리를 재는 간격 (도)
 const ALLY := -3       # 총알의 주인(by)이나 맞은 대상(hit)이 내 동료 (-1 나, 0+ 적, -2 없음)
@@ -230,7 +231,7 @@ static func update_flak(sim, dt: float) -> void:
 	sim.flak = flying
 
 
-## 총알을 이번 tick만큼 움직인다. 지나는 구간에서 처음 닿는 대상(또는 벽)에 맞고 사라진다.
+## 총알을 이번 tick만큼 움직인다. 지나는 구간에서 처음 닿는 대상(또는 벽)에 맞고 사라진다. 뚫리는 물건과 벽은 힘을 잃고 지나간다 (Props)
 static func update(sim, dt: float) -> void:
 	var flying := []
 	for b in sim.bullets:
@@ -252,7 +253,14 @@ static func update(sim, dt: float) -> void:
 		else:
 			Interact.break_glass(sim, b.pos, stop + b.dir * 0.02, b.by == -1)
 		if t.hit != -2 or t.dist < step - 0.001:
-			_impact(sim, b, stop, "body" if t.hit != -2 else "ground" if b.alt + b.slope * t.dist < 0.05 else "wall")
+			var high: float = b.alt + b.slope * t.dist
+			var met: Dictionary = {} if t.hit != -2 or high < 0.05 else Props.strike(sim, b, stop, high)
+			if met.has("out"):
+				_pierce(sim, b, met, high, run)
+				if b.left > 0.01:
+					flying.append(b)
+				continue
+			_impact(sim, b, stop, "body" if t.hit != -2 else "ground" if met.is_empty() else met.surface if met.surface != "" else "wall")
 			continue
 		b.pos += b.dir * step
 		b.alt += b.slope * step
@@ -262,6 +270,18 @@ static func update(sim, dt: float) -> void:
 		else:  # 사거리 끝: 바닥에 떨어진다
 			_impact(sim, b, b.pos, "ground")
 	sim.bullets = flying
+
+
+## 총알이 물건이나 얇은 벽을 뚫고 지나간다 (met: Props.strike). high: 땅에서 잰 높이
+static func _pierce(sim, b: Dictionary, met: Dictionary, high: float, run: float) -> void:
+	if b.by < 0:
+		EnemyAI.hear_shot(sim, met.at, float(sim.rules.enemy_ai.near_miss), b.from)
+	sim.events.append({"type": "pierce", "at": met.at, "dir": b.dir, "surface": met.surface, "line": met.line, "by": b.by, "alt": high - Heights.feet(sim, met.at) if b.lofty else high})
+	var gone: float = b.pos.distance_to(met.out)
+	b.pos = met.out
+	b.alt += b.slope * gone
+	b.left -= gone / run
+	b.w = met.w
 
 
 ## 총알이 멈춘 자리. by·speed·flown(날아온 거리)은 화면이 남은 궤적을 마저 그리는 데 쓴다

@@ -14,6 +14,7 @@ const TABLES := {
 	"allies": "allies.json",
 	"maps": "maps.json",
 	"sites": "sites.json",
+	"props": "props.json",
 	"conditions": "conditions.json",
 	"difficulty": "difficulty.json",
 	"stats": "stats.json",

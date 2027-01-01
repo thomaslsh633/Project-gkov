@@ -24,6 +24,7 @@ const RaidPlayer = preload("res://core/raid_player.gd")
 const Senses = preload("res://core/senses.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
+const Props = preload("res://core/props.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
 const DroneView = preload("res://scenes/raid/drone_view.gd")
 const Style = preload("res://scenes/ui/ui_style.gd")
@@ -263,6 +264,11 @@ func _physics_process(dt: float) -> void:
 				_hear(e)
 			"glass":
 				_blocks.shatter(e.cell, e.dir)
+			"pierce":
+				if e.line != Vector2i.ZERO:
+					_blocks.bore(e.at, e.alt, e.line)
+			"chipped", "broken":
+				_blocks.wear(e.index, Props.left(sim, sim.props[e.index]))
 			"shot":
 				if e.by == -1 and _buzz_t <= 0.0:
 					_buzz(15)

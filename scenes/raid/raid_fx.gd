@@ -11,6 +11,7 @@ const TRACER_ENEMY := Color(1.0, 0.55, 0.3)    # 적 총알: 주황, 더 짧게
 const FLASH := Color(1.0, 0.85, 0.5)
 const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
+const SURFACE := {"wood": Color(0.66, 0.52, 0.34), "plaster": Color(0.92, 0.91, 0.88), "sandbag": Color(0.66, 0.6, 0.46)}  # 재질마다의 파편
 const GLASS := Color(0.8, 0.88, 0.92)          # 창유리 조각
 const DUST := Color(0.52, 0.48, 0.42)          # 바닥 흙먼지, 폭풍 모래
 const GRASS := Color(0.34, 0.4, 0.3)           # 풀 (채도를 낮춰 회색 지형에 섞는다)
@@ -355,6 +356,15 @@ func consume(events: Array, sim) -> void:
 					_trails.append({"at": e.at, "dir": e.dir, "alt": e.alt, "slope": e.slope, "len": _trail_len(e.speed, e.flown, e.by < 0), "speed": e.speed, "mine": e.by < 0})
 				if Senses.can_see(sim, e.at) and (e.surface != "ground" or e.alt < HEIGHT * 2.0):  # 위로 쏜 총알은 바닥에 떨어지지 않는다
 					_burst(e.at, e.dir, e.surface).position.y += e.alt - HEIGHT
+			"pierce":  # 들어간 쪽으로 튀고 나간 쪽으로 뿜는다
+				if Senses.can_see(sim, e.at - e.dir * 0.3) or e.by < 0:
+					for dir in [e.dir, -e.dir]:
+						_burst(e.at, dir, e.surface).position.y += e.alt - HEIGHT
+			"broken":
+				var r := Rect2(e.rect)
+				if Senses.can_see(sim, sim.player.pos.clamp(r.position - Vector2(0.1, 0.1), r.end + Vector2(0.1, 0.1))):
+					for k in 4:
+						_burst(r.position + r.size * Vector2(_rng.randf(), _rng.randf()), Vector2.ZERO, e.surface).position.y -= 0.6
 			"glass":
 				if Senses.can_see(sim, e.at):
 					_burst(e.at, Vector2(e.dir), "glass")
@@ -578,6 +588,10 @@ func _burst(at: Vector2, dir: Vector2, surface: String) -> CPUParticles3D:
 			p.color = CHIP
 			p.position = place.call(at, HEIGHT)
 			p.direction = Vector3(-dir.x, 0.5, -dir.y)  # 튀어 돌아온다
+		"wood", "plaster", "sandbag":
+			p.color = SURFACE[surface]
+			p.position = place.call(at, HEIGHT)
+			p.direction = Vector3(-dir.x, 0.5, -dir.y)
 		"glass":
 			p.color = GLASS
 			p.position = place.call(at, 1.5)

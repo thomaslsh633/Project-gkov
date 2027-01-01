@@ -11,6 +11,7 @@ const Drone = preload("res://core/drone.gd")
 const Flight = preload("res://core/flight.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const SiteMap = preload("res://core/site_map.gd")
+const Props = preload("res://core/props.gd")
 const CATEGORIES := ["weapon", "mod", "ammo", "helmet", "armor", "bag", "consumable", "tool", "throw", "key", "loot", "drone"]
 const TOOL_USES := ["weapon", "armor", "battery", "drone"]
 const WEAPON_CLASSES := ["melee", "pistol", "smg", "rifle", "dmr", "shotgun"]
@@ -210,6 +211,16 @@ static func validate(db: Dictionary, resource_exists: Callable) -> PackedStringA
 
 	for id in db.sites:
 		_validate_site(e, id, db.sites[id], db.loot_tables)
+		for p in db.sites[id].get("props", []):
+			if not db.props.has(p.kind):
+				e.append("sites/%s: props의 kind '%s' 없음" % [id, p.kind])
+	for id in Props.KINDS:
+		if not db.props.has(id):
+			e.append("props: '%s' 없음" % id)
+	for id in db.props:
+		var m: Dictionary = db.props[id]
+		if m.has("pen") != m.has("keep") or float(m.get("keep", 1.0)) > 1.0:
+			e.append("props/%s: pen과 keep은 함께 있어야 하고 keep은 1 이하" % id)
 
 	for id in db.get("npcs", {}):
 		if not resource_exists.call(db.npcs[id].skin):
@@ -296,6 +307,12 @@ static func _validate_site(e: PackedStringArray, id: String, site: Dictionary, l
 				e.append("sites/%s: '%s'이 지도를 벗어나거나 다른 건물과 겹침 %s" % [id, b.name, r])
 			parts.append(r)
 			_validate_plan(e, "sites/%s: '%s'" % [id, p.get("name", b.name)], p, r.size, loot)
+	var placed: Array[Rect2i] = []
+	for p in site.get("props", []):
+		var r := Rect2i(int(p.area[0]), int(p.area[1]), int(p.area[2]), int(p.area[3]))
+		if not r.has_area() or not land.encloses(r) or (parts + placed).any(func(o): return o.grow(1).intersects(r)):
+			e.append("sites/%s: props가 지도를 벗어나거나 건물이나 다른 props에 붙음 %s" % [id, r])
+		placed.append(r)
 	if site.has("under"):
 		_validate_under(e, "sites/%s: under" % id, site.under, land, site.buildings, parts, loot)
 

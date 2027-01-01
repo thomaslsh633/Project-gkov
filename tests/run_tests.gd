@@ -43,6 +43,7 @@ const Quests = preload("res://core/quests.gd")
 const Facilities = preload("res://core/facilities.gd")
 const EnemyAI = preload("res://core/enemy_ai.gd")
 const Cover = preload("res://core/cover.gd")
+const Props = preload("res://core/props.gd")
 const Squad = preload("res://core/squad.gd")
 const Progress = preload("res://core/progress.gd")
 const Crafting = preload("res://core/crafting.gd")
@@ -139,6 +140,7 @@ func _initialize() -> void:
 		_test_smooth_steps_0551()
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
+		_test_props_065()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
 		await process_frame  # 여기부터는 창이 있어 화면이 실제로 배치된다
@@ -163,6 +165,7 @@ func _initialize() -> void:
 		_test_bunkers_062()
 		_test_fences_062()
 		_test_halls_063()
+		_test_props_screen_065()
 		_test_aim_fan_035()
 		_test_height_aim_049()
 		_test_extra_keys_050()
@@ -8400,3 +8403,149 @@ func _test_buildings() -> void:
 	blocks.update(1.0, Vector2(10, 10), 0, 28.0, {})
 	check(blocks._holes.is_empty() and blocks.mat.get_shader_parameter("hole_count") == 0, "대상이 없어지면 구멍도 닫힘")
 	blocks.free()
+
+
+## 재질이 있는 엄폐물과 벽 (0.65.0): 관통 등급, 줄어든 피해, 부서짐, 폭발, 길과 시야, 두 맵의 배치
+func _test_props_065() -> void:
+	var L := _room_layout(24, 24)
+	for y in range(9, 12):
+		_set_cell(L, 12, y, Grid.COVER)
+	_set_cell(L, 12, 14, Grid.COVER)
+	_set_cell(L, 12, 17, Grid.COVER)
+	L.props = [{"kind": "wood", "rect": Rect2i(12, 9, 1, 3)}, {"kind": "sandbag", "rect": Rect2i(12, 14, 1, 1)}]  # (12, 17)은 콘크리트
+	MapGen.line(L.walls, L.size, Vector2i(12, 2), Vector2i.DOWN, 5, Grid.THIN)
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	check(sim.props.size() == 2 and sim.prop_on.size() == 4 and sim.props[0].hp == 450.0, "칸마다 주인, 내구도는 칸 수만큼 %s" % [sim.props])
+	sim.enemies = [_idle_enemy(Vector2(16.5, 10.5), Vector2.LEFT)]
+	sim.player.pos = Vector2(3.5, 20.5)
+	var far := {"damage": 40.0, "range": 60.0, "pellets": 1, "spread_deg": 0.0, "bullet_speed": 60.0, "crit_mult": 1.0}
+	var fire := func(y: float, pen: float, dir := Vector2.RIGHT) -> Dictionary:  # 낮게 나는 한 발. 표적이 받은 피해와 생긴 일
+		sim.enemies[0].pos = Vector2(16.5 if dir.x > 0.0 else 8.5, y)
+		sim.enemies[0].hp = 1000.0
+		sim.events.clear()
+		sim.bullets = [{"pos": Vector2(8.5 if dir.x > 0.0 else 16.5, y), "alt": 1.2, "slope": 0.0, "lofty": false, "dir": dir, "speed": 60.0, "left": 60.0, "w": far.merged({"penetration": pen}), "by": -1, "from": Vector2(8.5, y), "cover_from": Grid.OVER_COVER}]
+		for k in 60:
+			Gunplay.update(sim, 1.0 / 30.0)
+		var stop: Array = sim.events.filter(func(e): return e.type == "impact")
+		return {"hurt": 1000.0 - sim.enemies[0].hp, "pierced": sim.events.filter(func(e): return e.type == "pierce").size(), "on": stop[0].surface if stop else "", "at": stop[0].at if stop else Vector2.ZERO}
+	var open: float = fire.call(20.5, 5.0).hurt  # 사이에 아무것도 없을 때
+	for dir in [Vector2.RIGHT, Vector2.LEFT]:
+		for c in [[10.5, 1.0, 0.0, 0, "wood"], [10.5, 2.0, 0.5, 1, "body"], [10.5, 5.0, 0.5, 1, "body"], [14.5, 9.0, 0.0, 0, "sandbag"], [17.5, 9.0, 0.0, 0, "wall"], [4.5, 1.0, 0.7, 1, "body"], [4.5, 0.0, 0.0, 0, "plaster"]]:
+			var got: Dictionary = fire.call(c[0], c[1], dir)
+			check(is_equal_approx(got.hurt, open * c[2]) and got.pierced == c[3] and got.on == c[4], "재질 %s, 관통 %s: 피해 %s배, %s %s" % [c[4], c[1], c[2], dir, got])
+	check(is_equal_approx(sim.props[0].hp, 450.0 - 40.0 * 6) and is_equal_approx(sim.props[1].hp, 1200.0 - 80.0), "맞은 만큼 내구도가 줄고, 멈춘 총알과 뚫은 총알이 똑같이 상하게 함 %s" % [sim.props])
+	check(fire.call(17.5, 9.0).at.x < 12.0 and fire.call(4.5, 0.0).at.x > 11.8, "맞은 자리는 물건의 앞면")
+
+	# 부서짐: 통째로 사라지고 길과 시야가 트인다
+	var id: Callable = func(x: int, y: int) -> int: return sim.point_id(Vector2i(x, y))
+	check(not sim.astar.has_point(id.call(12, 10)) and Grid.is_wall(L.walls, L.size, Vector2i(12, 10)), "부서지기 전에는 못 지나감")
+	sim.events.clear()
+	sim.props[0].hp = 30.0
+	var last: Dictionary = fire.call(10.5, 5.0)
+	check(sim.events.filter(func(e): return e.type == "broken").size() == 1 and last.hurt > 0.0 and sim.props[0].cells.is_empty() and sim.prop_on.size() == 1, "마지막 총알에 통째로 부서지고 그 총알은 지나감")
+	check(range(9, 12).all(func(y): return Grid.at(sim.layout.walls, L.size, Vector2i(12, y)) == Grid.OPEN and sim.astar.are_points_connected(id.call(11, y), id.call(12, y)) and sim.astar.are_points_connected(id.call(12, y), id.call(13, y))), "칸이 모두 트이고 좌우로 이어짐")
+	check(sim.astar.are_points_connected(id.call(11, 9), id.call(12, 10)) and sim.astar.are_points_connected(id.call(12, 10), id.call(13, 9)) and sim.astar.are_points_connected(id.call(12, 8), id.call(12, 9)), "대각선과 위아래도 이어짐")
+	check(not sim.astar.are_points_connected(id.call(12, 13), id.call(11, 14)) or not Grid.is_wall(sim.layout.walls, L.size, Vector2i(12, 14)), "남은 물건의 모서리는 가로지르지 않음")
+	check(fire.call(10.5, 1.0).hurt == open and EnemyAI.route(sim, Vector2(10.5, 10.5), Vector2(14.5, 10.5)).size() <= 5, "부서진 자리로 총알과 길이 곧장 지나감")
+	# 길은 처음부터 없었던 것과 같다
+	var fresh := _room_layout(24, 24)
+	_set_cell(fresh, 12, 14, Grid.COVER)
+	_set_cell(fresh, 12, 17, Grid.COVER)
+	MapGen.line(fresh.walls, fresh.size, Vector2i(12, 2), Vector2i.DOWN, 5, Grid.THIN)
+	var other = RaidSim.new(db, "factory", _raid_loadout(), 1, fresh)
+	var same := func(a: Object, b: Object) -> bool:
+		return a.get_point_count() == b.get_point_count() and Array(a.get_point_ids()).all(func(p):
+			var x := Array(a.get_point_connections(p))
+			var y := Array(b.get_point_connections(p))
+			x.sort()
+			y.sort()
+			return x == y)
+	check(same.call(sim.astar, other.astar), "부서진 뒤의 길은 처음부터 없었던 지도와 같음")
+
+	# 석고 벽: 걷기와 시야에는 벽, 폭발에도 안 무너짐. 폭발은 드러난 물건을 부순다
+	check(not Grid.line_of_sight(L.walls, L.size, Vector2(10.5, 4.5), Vector2(14.5, 4.5)) and Grid.walk(L.walls, L.size, 24, Vector2i(11, 4), Vector2i.RIGHT) == Vector2i(11, 4), "석고 벽은 시야와 몸을 막음")
+	var frag: Dictionary = db.items.throw_frag["throw"]
+	sim.props[1].hp = 100.0
+	sim.enemies[0].pos = Vector2(20.5, 20.5)
+	Throwables.explode(sim, Vector2(10.5, 14.5), frag, false)
+	check(sim.props[1].cells.is_empty() and Grid.side(L.walls, L.size, Vector2i(12, 6), Vector2i.LEFT) == Grid.THIN, "가까운 폭발은 물건을 부수고 석고 벽은 남김")
+	var W := _room_layout(24, 24)
+	_set_cell(W, 12, 10, Grid.COVER)
+	W.props = [{"kind": "wood", "rect": Rect2i(12, 10, 1, 1)}]
+	MapGen.line(W.walls, W.size, Vector2i(11, 1), Vector2i.DOWN, 22)
+	var shut = RaidSim.new(db, "factory", _raid_loadout(), 1, W)
+	Throwables.explode(shut, Vector2(10.5, 10.5), frag, false)
+	check(shut.props[0].hp == 150.0, "벽 뒤의 물건은 폭발에 안전함")
+
+	# 두 맵: 같은 모양은 어디서나 같은 재질. 부서져도 못 가는 데가 생기지 않는다
+	for map in ["factory", "depot"]:
+		var big = RaidSim.new(db, map, _raid_loadout(), 3)
+		var kinds := {}
+		for p in big.props:
+			kinds[p.kind] = kinds.get(p.kind, 0) + 1
+			if p.cells.size() != p.rect.get_area():
+				check(false, "%s: 물건이 제자리에 다 놓이지 않음 %s" % [map, p])
+		check(kinds.get("wood", 0) > 20 and kinds.get("sandbag", 0) >= 5, "%s: 나무와 모래주머니 %s" % [map, kinds])
+		if map == "depot":
+			var thin := 0
+			var size: Vector2i = big.layout.size
+			for i in big.layout.walls.size():
+				thin += int((big.layout.walls[i] >> 2 & 7) == Grid.THIN) + int((big.layout.walls[i] >> 5 & 7) == Grid.THIN)
+			check(thin > 1000 and big.layout.buildings.filter(func(b): return b.get("thin", false)).size() == 9, "보급 기지: 석고 칸막이 %d칸" % thin)
+			check(big.layout.buildings.all(func(b): return MapGen.SIDES.all(func(d): return MapGen.face(b.rect, d).all(func(c): return Grid.side(big.layout.walls, size, c, d) != Grid.THIN))), "바깥벽은 석고가 아님")
+		var t := Time.get_ticks_usec()
+		for i in big.props.size():
+			Props.hurt(big, i, 1e9)
+		t = Time.get_ticks_usec() - t
+		var clean: Dictionary = big.layout.duplicate()
+		clean.props = []
+		check(same.call(big.astar, RaidSim.new(db, map, _raid_loadout(), 3, clean).astar), "%s: 모두 부순 뒤의 길은 처음부터 없었던 지도와 같음 (%d개, 하나에 %dus)" % [map, big.props.size(), t / big.props.size()])
+	var bad: Dictionary = db.duplicate(true)
+	bad.props.wood.erase("keep")
+	bad.sites.depot.props[0].area = [94.0, 48.0, 40.0, 2.0]
+	bad.sites.depot.props[1].kind = "없는 재질"
+	var found := DataValidator.validate(bad, func(_s): return true)
+	check(found.size() == 3, "잘못된 재질, 자리, 이름을 잡음 %s" % [found])
+
+
+## 재질의 화면 (0.65.0): 물건은 하나씩 상하고 사라지고, 석고 벽은 무늬와 총알구멍이 있다
+func _test_props_screen_065() -> void:
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "depot", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, {})
+	view.set_physics_process(false)
+	var sim = view.sim
+	var blocks = view._blocks
+	check(blocks._things.size() == sim.props.size(), "물건마다 블록 %d/%d" % [blocks._things.size(), sim.props.size()])
+	var off: Array = sim.props.filter(func(p):  # 헤드리스에서는 블록 묶음의 값을 읽을 수 없어, 묶음에 넣기 전의 블록을 본다
+		var at: Transform3D = blocks._thing(p)[0][0]
+		return Vector2(at.origin.x, at.origin.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0) > 0.01 \
+				or absf(at.origin.y - at.basis.y.length() / 2.0 - sim.floor_of(Vector2(p.rect.position)) * Grid.STORY) > 0.01)
+	check(off.is_empty(), "물건은 제 층 제자리에 그려짐 %s" % [off.slice(0, 3)])
+	var bag: Array = blocks._thing(sim.props[15])
+	check(blocks._thing(sim.props[0]).size() == 1 and blocks._thing(sim.props[0])[0][2] == Color(RaidBlocks.LOOK.wood, 0, 0) and bag.size() == RaidBlocks.TIERS and bag[3][2] == Color(RaidBlocks.LOOK.sandbag, 0, 3), "나무는 상자 하나, 모래주머니는 네 층")
+	var home: Dictionary = sim.layout.buildings.filter(func(o): return o.rect.has_point(Vector2i(150, 110)))[0]
+	var board: Array = blocks._story(home, 1).filter(func(o): return o.size() > 2 and o[2].r == RaidBlocks.LOOK.plaster)
+	check(board.size() > 20 and board.any(func(o): return o[0].origin.y > Grid.STORY + RaidBlocks.DOOR_HEIGHT), "생활관의 칸막이는 문 위까지 석고 무늬 %d" % board.size())
+
+	# 쏘면 상하고, 다하면 사라진다
+	sim.enemies.map(func(e): e.hp = 0.0)
+	sim.player.pos = Vector2(92.5, 48.5)
+	Props.hurt(sim, 0, 300.0)
+	check(is_equal_approx(Props.left(sim, sim.props[0]), 0.5) and Props.left(sim, {"kind": "plaster", "cells": [1], "hp": INF, "whole": 1}) == 1.0, "남은 내구도의 비율")
+	sim.bullets = [{"pos": sim.player.pos, "dir": Vector2.RIGHT, "speed": 60.0, "left": 40.0, "w": db.items.rifle_t3.weapon.merged({"damage": 2000.0}, true), "by": -1, "from": sim.player.pos, "cover_from": Grid.OVER_COVER - 1.0, "alt": 1.2, "slope": 0.0, "lofty": false}]
+	var bursts: int = view._fx._next_burst
+	for i in 6:
+		view._physics_process(1.0 / 30.0)
+	check(sim.props[0].cells.is_empty() and view._fx._next_burst != bursts, "부서진 물건은 파편을 남김")
+
+	# 석고 벽의 총알구멍: 그 층의 노드에 붙어 층이 걷히면 함께 사라진다
+	var c := Vector2i(154, 110)  # 생활관 무기고의 서쪽 벽
+	check(Grid.side(sim.layout.walls, sim.layout.size, c, Vector2i.LEFT) == Grid.THIN, "무기고의 벽은 석고")
+	for story in [0, 1]:
+		for i in RaidBlocks.BORES + 2:
+			blocks.bore(Vector2(154, 110.5 + story * sim.rows), 1.2, Vector2i.LEFT)
+	check(blocks._bores.size() == 2 and blocks._bores.keys()[1].is_ancestor_of(blocks._bores.keys()[1].get_child(-1)), "층마다 구멍 묶음 하나")
+	var hole: MultiMesh = blocks._bores.values()[1][0]
+	check(hole.instance_count == RaidBlocks.BORES and blocks._bores.values()[1][1] == 2, "구멍은 층마다 %d개까지, 오래된 것부터 옮겨 씀" % RaidBlocks.BORES)
+	view.queue_free()

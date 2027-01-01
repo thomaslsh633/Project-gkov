@@ -7,6 +7,7 @@ const OPEN := 0
 const WALL := 1    # 이동·시야·총알을 모두 막는다
 const COVER := 2   # 낮은 엄폐물·난간: 이동을 막고 총알은 얼마쯤 막는다(rules.cover_block). 시야는 통과한다
 const GRASS := 3   # 풀 (칸에만): 아무것도 막지 않는다 (안에 가만히 있으면 숨는다)
+const THIN := 3    # 얇은 석고 벽 (경계에만): 벽과 같지만 총알이 뚫고 지나갈 수 있다 (core/props.gd)
 const DOOR := 4    # 닫힌 문 (경계에만): 벽과 같다. 열면 OPEN이 된다
 const STEP := 5    # 층계참 한가운데 (경계에만): 동쪽으로 넘으면 위층, 서쪽으로 넘으면 아래층. 건너편은 다른 층이라 보이지 않는다
 const WINDOW := 6  # 유리 있는 창 (경계에만): 이동만 막고 시야와 총알은 지나간다. 총알이 지나가면 SILL이 된다
@@ -195,6 +196,28 @@ static func ray(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vect
 		if kind == WALL or (kind == COVER and t >= cover_from):
 			return maxf(0.0, t - skin * INSIDE)
 	return max_dist
+
+
+## 광선이 멈춘 자리 from(ray가 돌려준 곳)에서 dir 쪽으로 처음 닿는 막힌 것 {cell, dir: 경계면 LEFT나 UP·칸이면 ZERO, thin: 얇은 벽인지, dist: 그 경계까지}.
+## 멈춘 까닭이 칸이나 경계가 아니면(지도 끝, 바닥판, 창턱) 빈 사전
+static func struck(walls: PackedByteArray, size: Vector2i, from: Vector2, dir: Vector2) -> Dictionary:
+	var c := cell_of(from)
+	var go := Vector2i(1 if dir.x > 0.0 else -1, 1 if dir.y > 0.0 else -1)
+	while true:
+		var t := Vector2(((c.x + maxi(go.x, 0)) - from.x) / dir.x if dir.x != 0.0 else INF, ((c.y + maxi(go.y, 0)) - from.y) / dir.y if dir.y != 0.0 else INF)
+		var axis := 0 if t.x < t.y else 1
+		var step := Vector2i(go.x, 0) if axis == 0 else Vector2i(0, go.y)
+		var n := c + step
+		var skin := HALF / absf(dir[axis])
+		if t[axis] > skin + 0.01 and t[1 - axis] > HALF / maxf(absf(dir[1 - axis]), 0.0001) + 0.01 or n.x < 0 or n.y < 0 or n.x >= size.x or n.y >= size.y:
+			return {}
+		var edge := side(walls, size, c, step)
+		if t[axis] <= skin + 0.01 and edge in [WALL, COVER, THIN, DOOR, STEP]:
+			return {"cell": Vector2i(maxi(c.x, n.x), maxi(c.y, n.y)), "dir": -step.abs(), "thin": edge == THIN, "dist": maxf(t[axis], 0.0)}
+		if t[axis] <= skin * INSIDE + 0.01 and is_wall(walls, size, n):
+			return {"cell": n, "dir": Vector2i.ZERO, "thin": false, "dist": maxf(t[axis], 0.0)}
+		c = n
+	return {}
 
 
 static func line_of_sight(walls: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2, cover_from := INF) -> bool:

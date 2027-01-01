@@ -39,6 +39,11 @@ const CEILING := -0.15       # 지하 벽의 꼭대기: 땅(두께 0.12m) 위로
 
 const WALL := Color(0.6, 0.6, 0.6)
 const COVER := Color(0.48, 0.48, 0.48)
+const BOARD := Color(0.68, 0.68, 0.68)     # 석고 벽
+const BORE := Color(0.16, 0.16, 0.16)      # 총알구멍
+const LOOK := {"plaster": 1.0, "wood": 2.0, "sandbag": 3.0}  # 재질마다의 무늬 (cutaway.gdshader)
+const TIERS := 4             # 모래주머니의 층
+const BORES := 48
 const RACK := Color(0.54, 0.54, 0.54)
 const GROUND := Color(0.32, 0.32, 0.32)
 const FLOOR := Color(0.38, 0.38, 0.38)
@@ -60,6 +65,9 @@ var _ground_fade := 0.0
 var _over_cell := {}         # 1층 칸 -> 그 자리에 선 건물 (_houses의 항목)
 var _steps := {}             # 바닥 높이가 달라지는 칸: 계단실
 var _leaves: Array = []      # 문짝 {door: sim.doors의 항목, blocks: 그 층의 블록 묶음, i: 몇 번째 블록, swing: 0 닫힘 ~ 1 열림, sign: '잠김' 이름표나 null}
+var _things := {}            # 물건(layout.props의 번호) -> [블록 묶음, 첫 블록, 블록 수]
+var _mine := {}              # 물건이 차지한 칸: 콘크리트 엄폐물과 겹쳐 그리지 않게
+var _bores := {}             # 층의 블록 묶음 -> [그 층 석고 벽의 총알구멍 묶음, 다음 자리]
 var _panes := {}             # 창유리 Vector3i(칸, LEFT면 -1 UP이면 0) -> [블록 묶음, 몇 번째 블록]
 var _holes := {}             # 대상 이름 -> Vector4 (구멍이 서서히 열리고 닫히게)
 
@@ -88,7 +96,12 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 				Grid.put_side(_solid, layout.size, p + Vector2i(MapGen.WELL.x / 2, i / b.floors + i % b.floors * _rows), Vector2i.LEFT, Grid.OPEN)
 	_over = layout.walls.duplicate()
 	for d in doors:
-		Grid.put_side(_over, layout.size, d.cell, d.dir, Grid.WALL)
+		var along := Vector2i(absi(d.dir.y), absi(d.dir.x))
+		var thin := [d.cell + along, d.cell - along].any(func(c): return Grid.side(layout.walls, layout.size, c, d.dir) == Grid.THIN)
+		Grid.put_side(_over, layout.size, d.cell, d.dir, Grid.THIN if thin else Grid.WALL)
+	for p in layout.get("props", []):
+		for i in p.rect.get_area():
+			_mine[p.rect.position + Vector2i(i % p.rect.size.x, i / p.rect.size.x)] = true
 	for b in layout.get("buildings", []):
 		for dir in MapGen.SIDES:
 			for c in MapGen.face(b.rect, dir):
@@ -162,11 +175,11 @@ func setup(layout: Dictionary, doors := [], lifts := []) -> void:
 	for q in Grid.runs(rest, layout.size, ground, Grid.WALL):
 		outdoor.append(_box(q, 0.0, WALL_HEIGHT, WALL))
 	for i in ground.get_area():
-		if rest[i] & 3 == Grid.COVER:
+		if rest[i] & 3 == Grid.COVER and not _mine.has(Vector2i(i % ground.size.x, i / ground.size.x)):
 			outdoor.append(_box(Rect2(i % ground.size.x, i / ground.size.x, 1, 1), 0.0, COVER_HEIGHT, COVER))
 	if scenery.is_empty():  # 지도 둘레의 담: 걸을 수 있는 칸 바로 바깥
 		outdoor.append_array(_rim(Rect2(ground), Grid.HALF * 2.0, 0.0, WALL_HEIGHT, WALL))
-	_outdoor = props(outdoor)
+	_outdoor = props(outdoor, BoxMesh.new(), ground)
 	if not scenery.is_empty():
 		var paint := MeshInstance3D.new()
 		paint.mesh = SiteView.ground(scenery)
@@ -299,14 +312,14 @@ func _level(row: float) -> int:
 	return floori((row - (_layout.size.y if row >= _under_row else 0)) / _rows)
 
 
-## 블록 묶음 하나를 만들고, 그 자리(칸 범위 part)의 문짝과 창유리를 뒤에 덧붙인다
+## 블록 묶음 하나를 만들고, 그 자리(칸 범위 part)의 문짝과 창유리, 물건을 뒤에 덧붙인다
 func _furnish(boxes: Array, part: Rect2i, doors: Array) -> MultiMeshInstance3D:
 	var fixed := boxes.size()
 	var here := doors.filter(func(d): return part.has_point(d.cell))
 	boxes.append_array(here.map(func(d): return _leaf(d, 1.0 if d.open else 0.0)))
 	var glass := _glass(part)
 	boxes.append_array(glass.values())
-	var node := props(boxes)
+	var node := props(boxes, BoxMesh.new(), part)
 	for k in here.size():
 		var sign = null
 		if here[k].key != "":
@@ -331,10 +344,10 @@ func _dig(under: Dictionary, story: int) -> Array:
 	_walls(out, Rect2i(r.position + part.position, r.size), base, base + STORY + CEILING)
 	for i in r.get_area():
 		var c: Vector2i = r.position + Vector2i(i % r.size.x, i / r.size.x)
-		if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER:
+		if Grid.at(_layout.walls, _layout.size, c + part.position) == Grid.COVER and not _mine.has(c + part.position):
 			out.append(_box(Rect2(c, Vector2.ONE), base, base + COVER_HEIGHT, COVER))
 	for b in under.bunkers:
-		_goods(out, b.goods.filter(func(g): return g.tall), story)
+		_goods(out, b.goods, story)
 	for s in stairs:
 		if s.top < -story:
 			_flight(out, Rect2(s.at, Vector2(2, 5)), base, base, base + STORY / 2.0)
@@ -379,12 +392,13 @@ func _rooms() -> Array:
 
 
 ## 한 층(칸 범위 part)의 벽, 난간, 창턱. 문·창·출입구는 벽에 난 구멍이라 그 위로는 벽이 top까지 끊기지 않는다
-func _walls(out: Array, part: Rect2i, low: float, top: float) -> void:
-	for k in [[_layout.walls, Grid.WALL, low, low + DOOR_HEIGHT, WALL], [_over, Grid.WALL, low + DOOR_HEIGHT, top, WALL],
+func _walls(out: Array, part: Rect2i, low: float, top: float, thin := false) -> void:
+	var board := [[_layout.walls, Grid.THIN, low, low + DOOR_HEIGHT, BOARD], [_over, Grid.THIN, low + DOOR_HEIGHT, top, BOARD]] if thin else []
+	for k in board + [[_layout.walls, Grid.WALL, low, low + DOOR_HEIGHT, WALL], [_over, Grid.WALL, low + DOOR_HEIGHT, top, WALL],
 			[_solid, Grid.COVER, low, low + COVER_HEIGHT, COVER], [_layout.walls, Grid.WINDOW, low, low + SILL_HEIGHT, WALL]]:
 		for q in Grid.runs(k[0], _layout.size, part, k[1]):
 			q.position.y -= part.position.y / _rows * _rows
-			out.append(_box(q, k[2], k[3], k[4]))
+			out.append(_box(q, k[2], k[3], k[4]) + ([Color(LOOK.plaster, 0, 0)] if k[1] == Grid.THIN else []))
 
 
 ## 바닥판: 줄마다 뚫린 칸(hole)에서 끊는다
@@ -402,7 +416,7 @@ func _slab(out: Array, r: Rect2i, hole: Callable, low: float, high: float, color
 func _story(b: Dictionary, f: int) -> Array:
 	var out := []
 	var base := f * STORY
-	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY)
+	_walls(out, Rect2i(b.rect.position + Vector2i(0, f * _rows), b.rect.size), base, base + STORY, b.get("thin", false))
 	_slab(out, b.rect, func(c): return _shaft(b, f, c), base - 0.12 if f > 0 else 0.0, base + 0.01, ROOF.darkened(0.12) if MapGen.on_deck(b, f) else FLOOR)  # 아래층 벽 꼭대기와 겹쳐 깜빡이지 않게 1cm 위
 	_goods(out, b.get("goods", []), f)
 	if f == 0:
@@ -431,11 +445,48 @@ func _upper(b: Dictionary) -> Array:
 	return _rim(Rect2(b.rect).grow(-Grid.HALF), Grid.HALF * 2.0, b.floors * STORY, MapGen.tall(b) * STORY, WALL)
 
 
-## story층의 선반과 낮은 물건
+## story층의 선반. 낮은 물건은 부서지므로 따로 그린다 (_thing)
 func _goods(out: Array, goods: Array, story: int) -> void:
 	var base := story * STORY
-	for g in goods.filter(func(o): return o.story == story):
-		out.append(_box(Rect2(g.rect).grow(-GOODS_GAP), base, base + (RACK_HEIGHT if g.tall else COVER_HEIGHT), RACK if g.tall else COVER))
+	for g in goods.filter(func(o): return o.story == story and o.tall):
+		out.append(_box(Rect2(g.rect).grow(-GOODS_GAP), base, base + RACK_HEIGHT, RACK))
+
+
+## 재질이 있는 낮은 엄폐물 p(layout.props의 항목)의 블록. 모래주머니는 위로 갈수록 좁아지는 층이고 나머지는 상자 하나다
+func _thing(p: Dictionary) -> Array:
+	var base := _level(p.rect.position.y) * STORY
+	var q := Rect2(p.rect.position.x, p.rect.position.y % _rows, p.rect.size.x, p.rect.size.y).grow(-GOODS_GAP)
+	var many := TIERS if p.kind == "sandbag" else 1
+	return range(many).map(func(k): return _box(q.grow(-0.05 * k), base + COVER_HEIGHT * k / many, base + COVER_HEIGHT * (k + 1) / many, COVER) + [Color(LOOK.get(p.kind, 0.0), 0, k)])
+
+
+## 물건 i가 상했다. left: 남은 내구도 (1 = 멀쩡함, 0 = 부서져 사라짐)
+func wear(i: int, left: float) -> void:
+	var t: Array = _things[i]
+	for k in range(t[1], t[1] + t[2]):
+		if left <= 0.0:
+			t[0].set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+		else:
+			var look: Color = t[0].get_instance_custom_data(k)
+			t[0].set_instance_custom_data(k, Color(look.r, 1.0 - left, look.b))
+
+
+## 석고 벽에 난 총알구멍. at: 지도 좌표의 벽 자리, alt: 바닥에서의 높이, line: 그 벽이 선 경계(LEFT나 UP). 층마다 BORES개까지, 그다음은 오래된 것부터 옮겨 쓴다
+func bore(at: Vector2, alt: float, line: Vector2i) -> void:
+	var h: Dictionary = _over_cell.get(Vector2i(int(at.x), posmod(int(at.y), _rows)), {})
+	if h.is_empty():
+		return
+	var layer: Node3D = h.layers[_level(at.y)]
+	if not _bores.has(layer):
+		var none := [Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO), BORE]
+		var node := props(range(BORES).map(func(_k): return none))
+		node.reparent(layer)  # 층이 걷히면 함께 사라진다
+		_bores[layer] = [node.multimesh, 0]
+	var b: Array = _bores[layer]
+	var deep := Grid.HALF + 0.015
+	b[0].set_instance_transform(b[1], _box(Rect2(at.x, fposmod(at.y, _rows), 0, 0).grow_individual(deep if line.x else 0.04, deep if line.y else 0.04, deep if line.x else 0.04, deep if line.y else 0.04),
+			_level(at.y) * STORY + alt - 0.04, _level(at.y) * STORY + alt + 0.04, BORE)[0])
+	b[1] = (b[1] + 1) % BORES
 
 
 ## ∧자 지붕: 긴 쪽을 따라 놓은 세모 기둥(PrismMesh)들. 처마가 조금 나오고, 양 끝에 벽 색의 세모(박공)가 보인다. 골이 진 슬레이트 판처럼 기둥마다 높이와 색이 조금 다르고, 용마루에 덮개가 있다
@@ -558,16 +609,25 @@ func _box(q: Rect2, low: float, high: float, color: Color) -> Array:
 	return [Transform3D(Basis.from_scale(Vector3(q.size.x, high - low, q.size.y)), Vector3(c.x, (low + high) / 2.0, c.y)), color]
 
 
-## 블록 묶음 [[Transform3D, 색], ...]을 벽과 같은 재질로 그린다
-func props(boxes: Array, mesh: Mesh = BoxMesh.new()) -> MultiMeshInstance3D:
+## 블록 묶음 [[Transform3D, 색, (무늬)], ...]을 벽과 같은 재질로 그린다. part: 이 칸 범위에 놓인 물건도 함께 (아직 그리지 않은 것만)
+## 무늬 = Color(LOOK의 번호, 상한 정도 0~1, 몇째 층)
+func props(boxes: Array, mesh: Mesh = BoxMesh.new(), part := Rect2i()) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
+	var all: Array = _layout.get("props", []) if part.has_area() else []
+	for i in all.size():
+		if part.has_point(all[i].rect.position) and not _things.has(i):
+			var made := _thing(all[i])
+			_things[i] = [mm, boxes.size(), made.size()]
+			boxes.append_array(made)
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
+	mm.use_custom_data = true
 	mm.mesh = mesh
 	mm.instance_count = boxes.size()
 	for i in boxes.size():
 		mm.set_instance_transform(i, boxes[i][0])
 		mm.set_instance_color(i, boxes[i][1])
+		mm.set_instance_custom_data(i, boxes[i][2] if boxes[i].size() > 2 else Color(0, 0, 0))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = mat

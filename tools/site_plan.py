@@ -201,6 +201,12 @@ for x, y in WELLS:
     dr.rectangle((X(x), Y(y), X(x + 4), Y(y + 5)), fill="#7fa8d1", outline="#3a6ea5", width=4)
 for x, y, w, h in M["stands"]:
     dr.rectangle((X(x), Y(y), X(x + w), Y(y + h)), fill="#ffffff", outline=INK, width=4)
+for p in M.get("props", []):  # 나무 상자는 X, 모래주머니는 검은 칸
+    x, y, w, h = p["area"]
+    dr.rectangle((X(x), Y(y), X(x + w), Y(y + h)), fill=INK if p["kind"] == "sandbag" else "#ffffff", outline=INK, width=3)
+    if p["kind"] == "wood":
+        dr.line((X(x), Y(y), X(x + w), Y(y + h)), fill=INK, width=3)
+        dr.line((X(x), Y(y + h), X(x + w), Y(y)), fill=INK, width=3)
 for x, y in M["towers"]:
     disc(dr, x, y, 1.5, fill="#ffffff", outline=INK, width=5)
     disc(dr, x, y, .7, fill=INK)

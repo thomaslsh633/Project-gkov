@@ -2,6 +2,7 @@
 //  fade  = 층 전체가 사라지는 정도 (지붕 투명화, 위층 숨기기). 노드마다 다르다
 //  색의 알파 = 비치는 정도 (창유리)
 //  mask = 시야. 보이지 않는 곳의 벽을 바닥의 안개 판(vision_fog.gdshader)과 같은 정도로 어둡게 한다
+//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 2 나무, 3 모래주머니 / y 상한 정도 / z 모래주머니의 몇째 층
 //  holes = 가려지면 안 되는 것들. 카메라와 그 사이에 끼인 부분만 둥글게 깎는다 (벽 컷어웨이)
 shader_type spatial;
 
@@ -21,6 +22,9 @@ const float STUB = 0.35;       // 깎아도 남기는 벽 밑동 높이(m): 어�
 varying vec3 world;
 varying flat vec3 face;        // 면이 보는 방향 (월드)
 varying flat vec2 across;      // 블록의 얇은 쪽: 벽이면 벽을 가로지르는 방향
+varying vec3 spot;             // 블록의 모서리에서 잰 자리 (m)
+varying flat vec3 extent;      // 블록의 크기 (m)
+varying flat vec3 look;
 
 void vertex() {
 	vec2 x = MODEL_MATRIX[0].xz;
@@ -28,6 +32,37 @@ void vertex() {
 	across = normalize(length(x) < length(z) ? x : z);
 	face = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	extent = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	spot = (VERTEX + 0.5) * extent;
+	look = INSTANCE_CUSTOM.xyz;
+}
+
+float noise(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// 재질의 무늬를 밝기로. p: 면 위의 자리, wide: 면의 크기 (둘 다 x는 블록의 긴 쪽), along: 월드에서 면을 따라 잰 자리
+float pattern(vec3 kind, vec2 p, vec2 wide, bool top, float along) {
+	float shade = 1.0;
+	if (kind.x < 1.5) {  // 석고: 속이 빈 두 겹의 판. 1m마다 이음매
+		shade = top ? (abs(p.y / wide.y - 0.5) < 0.22 ? 0.5 : 1.0) : abs(fract(along + 0.5) - 0.5) < 0.03 ? 0.7 : 1.0;
+	} else if (kind.x < 2.5) {  // 나무: 가장자리 틀과 널빤지
+		vec2 rim = min(p, wide - p);
+		float edge = min(rim.x, rim.y);
+		float row = p.y / 0.25;
+		shade = edge < 0.1 ? 1.3 : 1.0 + 0.16 * (noise(vec2(floor(row), wide.x)) - 0.5);
+		if (abs(edge - 0.11) < 0.02 || edge > 0.1 && abs(fract(row + 0.5) - 0.5) < 0.08) {
+			shade = 0.55;
+		}
+	} else {  // 모래주머니: 층마다 반 개씩 어긋난 둥근 자루
+		vec2 q = abs(vec2(fract(p.x / 0.5 + 0.5 * kind.z) - 0.5, top ? 0.0 : p.y / wide.y - 0.5)) * 2.0;
+		float far = max(q.x, q.y);
+		shade = 1.2 - 0.7 * far * far * far * far;
+	}
+	if (noise(floor(p / 0.125) + floor(wide * 7.0)) < kind.y * 0.45) {  // 떨어져 나간 자리
+		shade *= 0.5;
+	}
+	return shade;
 }
 
 float bayer2(vec2 p) {
@@ -65,5 +100,13 @@ void fragment() {
 		}
 		lit = abs(face.y) > 0.5 ? most : sum;
 	}
-	ALBEDO = COLOR.rgb * (1.0 - darkness * (1.0 - lit * (1.0 - dim)));
+	float shade = 1.0;
+	if (look.x > 0.5) {
+		bool top = abs(face.y) > 0.5;
+		bool turned = top ? extent.z > extent.x : abs(face.x) > 0.5;  // 면의 긴 쪽이 z인지
+		vec2 p = top ? (turned ? spot.zx : spot.xz) : vec2(turned ? spot.z : spot.x, spot.y);
+		vec2 wide = top ? (turned ? extent.zx : extent.xz) : vec2(turned ? extent.z : extent.x, extent.y);
+		shade = pattern(look, p, wide, top, turned ? world.z : world.x);
+	}
+	ALBEDO = COLOR.rgb * shade * (1.0 - darkness * (1.0 - lit * (1.0 - dim)));
 }

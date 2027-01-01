@@ -241,4 +241,6 @@ static func _shade(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vec
 	var kind := Grid.side(walls, size, c, dir)
 	if kind in [Grid.WALL, Grid.DOOR, Grid.STEP]:
 		return kind
+	if kind == Grid.THIN:
+		return Grid.WALL
 	return Grid.WALL if (Grid.at(walls, size, c) == Grid.WALL) != (Grid.at(walls, size, c + dir) == Grid.WALL) else 0

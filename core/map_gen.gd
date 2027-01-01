@@ -2,6 +2,7 @@
 ## 결과: { size, rows, walls(Grid의 칸과 경계), spawn, extracts: [Vector2i], crates: [{cell, table}], enemies: [{cell, id}], npcs: [{cell, id}],
 ##   doors: [{cell, dir, key(빈 글자면 안 잠긴 방문), open}](cell의 dir 쪽 경계. 문짝은 cell 쪽으로 열린다),
 ##   buildings: [{rect, floors, stairs: [계단실 왼쪽 위 칸], lift: 엘리베이터 칸의 Rect2i (대형 건물만)}],
+##   props: [{kind: 재질(data/props.json), rect}](낮은 엄폐물 가운데 콘크리트가 아닌 것, 격자 자리. 겹치면 앞의 것이 차지한다),
 ##   under: {} 또는 지하 시설 {depth: 지하의 층수, rooms, halls: 지하 1층의 [Rect2i], stairs: [{at: 계단실 왼쪽 위 칸, deep: 지하 몇 층까지}], bunkers: 여러 층짜리 [SiteMap의 bunker]} (모두 평면 자리) }
 ## 건물의 층은 같은 격자에 rows줄씩 아래로 이어 붙인다: 1층 (x, y)의 바로 위가 (x, y + rows). 층 사이가 모두 막혀 있어
 ## 시야·총알·연막·수색이 저절로 층마다 나뉜다. 지하(under)는 맨 끝에서부터 거꾸로다: 맨 끝 rows줄이 지하 1층, 그 앞이 지하 2층. 1층의 아래로 이어진다. 층을 잇는 것은 층계참(Grid.STEP)과 엘리베이터(core/lift.gd)뿐이고, 층을 넘는 거리는 RaidSim.flat으로 잰다.
@@ -25,6 +26,7 @@ const RISE := 2.4       # 용마루의 최대 높이 (m)
 const SPIRE := 0.7      # 피라미드 지붕의 기울기
 const NPC_NEAR := 14.0  # 말을 걸 수 있는 사람은 출발점에서 이 거리 안에 선다
 const HATCH := Vector2i(4, 8)  # 지하로 내려가는 입구 건물
+const OUTDOOR := ["", "wood", "sandbag", "wood"]  # 야외의 낮은 엄폐물에 차례로 섞는 재질 ("" = 콘크리트)
 const ROOMS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3)]  # 작은 건물과 지하 방의 크기 (BAY 단위)
 const SIDES: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 
@@ -55,7 +57,8 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 	var extracts := [corners[3 - s], corners[[1, 0, 3, 2][s]]]  # 대각선 반대편 + 옆 모서리
 
 	var doors := []
-	var under := _under(walls, size, ground, doors, rng.randi_range(int(map.under.stairs[0]), int(map.under.stairs[1])), rng) if map.has("under") else {}
+	var props := []
+	var under := _under(walls, size, ground, doors, props, rng.randi_range(int(map.under.stairs[0]), int(map.under.stairs[1])), rng) if map.has("under") else {}
 
 	# 건물 자리: 지하 입구를 먼저, 그다음 큰 것부터. 서로 3칸, 지도 가장자리에서 4칸, 모서리(출발점·탈출 지점)에서 떨어뜨린다
 	var buildings: Array = under.get("stairs", []).map(func(p): return {"kind": "hatch", "floors": 1, "rect": Rect2i(p.at, HATCH), "cellars": [p]})
@@ -104,6 +107,8 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 		for k in rng.randi_range(2, 3):
 			if _vacant(walls, ground, c + step * k, taken, corners):
 				Grid.put(walls, size, c + step * k, Grid.COVER)
+				if OUTDOOR[i % OUTDOOR.size()] != "":
+					props.append({"kind": OUTDOOR[i % OUTDOOR.size()], "rect": Rect2i(c + step * k, Vector2i.ONE)})
 	for i in rng.randi_range(int(map.grass[0]), int(map.grass[1])):
 		var c := _spot(walls, ground, rng, taken, corners)
 		var r := rng.randf_range(1.5, 2.6)
@@ -164,7 +169,7 @@ static func _try(map: Dictionary, rng: RandomNumberGenerator, enemy_mult: float)
 			open = open.filter(func(o): return o.distance_to(c) > 3.0)
 
 	return {"size": size, "rows": ground.y, "walls": walls, "spawn": spawn, "extracts": extracts, "crates": crates, "enemies": enemies, "npcs": npcs,
-		"doors": doors, "buildings": buildings, "under": under}
+		"doors": doors, "buildings": buildings, "under": under, "props": props}
 
 
 # ---------- 건물 ----------
@@ -376,7 +381,7 @@ static func shaft(walls: PackedByteArray, size: Vector2i, rows: int, s: Dictiona
 
 ## 지하 시설을 맨 끝 rows줄에 판다. 넓은 가로 복도와 좁은 세로 복도가 고리를 이루고 방이 복도 양옆에 붙는다. 계단은 가로 복도의 북쪽으로 난다.
 ## 파지 않은 칸은 빈 곳(Grid.WALL)으로 남는다
-static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doors: Array, stair_count: int, rng: RandomNumberGenerator) -> Dictionary:
+static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doors: Array, props: Array, stair_count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var o := Vector2i(0, size.y - ground.y)
 	var xs := [rng.randi_range(3, 5) * BAY]
 	for i in 2:
@@ -425,8 +430,10 @@ static func _under(walls: PackedByteArray, size: Vector2i, ground: Vector2i, doo
 		for i in rng.randi_range(1, 2):
 			var c := inner.position + Vector2i(rng.randi_range(0, inner.size.x - 1), rng.randi_range(0, inner.size.y - 1))
 			for k in 2:
-				if inner.has_point(c + Vector2i(k, 0)) and not stairs.any(func(s): return Rect2i(s.at, WELL).grow(3).has_point(c + Vector2i(k, 0))):
+				if inner.has_point(c + Vector2i(k, 0)) and Grid.at(walls, size, c + Vector2i(k, 0) + o) == Grid.OPEN and not stairs.any(func(s): return Rect2i(s.at, WELL).grow(3).has_point(c + Vector2i(k, 0))):
 					Grid.put(walls, size, c + Vector2i(k, 0) + o, Grid.COVER)
+					if a in rooms:  # 방에는 나무 상자, 복도에는 콘크리트
+						props.append({"kind": "wood", "rect": Rect2i(c + Vector2i(k, 0) + o, Vector2i.ONE)})
 
 	return {"depth": 1, "rooms": rooms, "halls": halls, "digs": [rooms + halls], "stairs": stairs, "bunkers": []}  # digs: 지하층마다 판 자리들
 
@@ -532,10 +539,12 @@ static func outline(walls: PackedByteArray, size: Vector2i, r: Rect2i, kind := G
 	line(walls, size, Vector2i(r.end.x, r.position.y), Vector2i.DOWN, r.size.y, kind)
 
 
-## 칸 c의 왼쪽 위 모서리에서 dir(오른쪽이나 아래)로 n칸 길이의 벽
+## 칸 c의 왼쪽 위 모서리에서 dir(오른쪽이나 아래)로 n칸 길이의 벽. 얇은 벽(THIN)은 이미 선 벽을 바꾸지 않는다
 static func line(walls: PackedByteArray, size: Vector2i, c: Vector2i, dir: Vector2i, n: int, kind := Grid.WALL) -> void:
+	var side := Vector2i.UP if dir.x > 0 else Vector2i.LEFT
 	for k in n:
-		Grid.put_side(walls, size, c + dir * k, Vector2i.UP if dir.x > 0 else Vector2i.LEFT, kind)
+		if kind != Grid.THIN or Grid.side(walls, size, c + dir * k, side) == Grid.OPEN:
+			Grid.put_side(walls, size, c + dir * k, side, kind)
 
 
 ## 계단실 한 층. p: 그 층의 왼쪽 위 칸 (WELL 참고). open: 오르는 계단과 내려가는 계단 사이가 난간이라 위아래층이 보인다 (Heights.ray). 지하로 가는 계단은 벽으로 막는다

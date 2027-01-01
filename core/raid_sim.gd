@@ -10,8 +10,9 @@
 ## 근접 무기는 누르는 동안 휘두른다.
 ## 총알은 즉시 맞지 않고 bullet_speed로 날아간다 (bullets). 옆으로 움직이거나 구르면 피할 수 있다.
 ## events(매 tick 새로 채움): {type: shot|swing|impact|player_hit|enemy_hit|enemy_died|opened|loot|bag_full|reload|heal|swap,
-##   throw|explosion|beep|locked|unlocked|glass|lift, ...}
-##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"} / swing{from, dir, arc, reach}
+##   throw|explosion|beep|locked|unlocked|glass|lift|pierce|chipped|broken, ...}
+##   연출용 필드: shot{from, dir, by} / impact{at, dir, alt(바닥에서 잰 높이), slope, surface: "wall"|"ground"(사거리 끝)|"body"|재질(data/props.json의 id)} / swing{from, dir, arc, reach}
+##   pierce{at, dir, alt, surface: 재질, line: 석고 벽의 경계(LEFT나 UP, 물건이면 ZERO)}: 총알이 뚫고 지나감 / chipped{index}·broken{index, surface, rect}: props의 물건이 상함·부서짐
 ##   explosion{at, radius} / beep{at} / locked·unlocked{name: 열쇠 이름} / glass{cell, dir(LEFT나 UP), at}: 창유리가 깨짐
 ##   enemy_hit{index, at, damage, head(머리에 맞음), by(-1 나, Gunplay.ALLY 동료)} / player_hit{damage, dir(총알이 날아온 방향)}
 ##   station{index}: 거점의 시설을 씀 (stations의 번호) / talk{index}: npcs의 사람에게 말을 검 (화면이 스토리 연출을 연다. 그동안 tick을 부르지 않으면 시간이 멈춘다)
@@ -22,7 +23,7 @@
 ##   noise{at, kind: walk|step|talk|door|shot, volume: 0~1(가까울수록 1), up: 1 위층 | 0 | -1 아래층}: 보이지 않는 적이 낸 소리가 들림
 ## 수색이 끝나면 opened에 상자 번호가 들어가고, 화면은 Bag.transfer()로 칸을 옮긴 뒤 close()한다.
 ## 이 파일은 상태와 진행 순서, 지도 위의 자리 계산만 맡는다. 하는 일은 역할별 파일에 있고, 모두 sim을 첫 인자로 받는 정적 함수다:
-##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론) ally(함께 온 동료)
+##   raid_player(내 행동) enemy_ai(적) squad(적의 무리) cover(적이 숨을 자리) gunplay(사격·피해) props(엄폐물의 재질) senses(시야·소리) interact(문·상자·창·대화) lift(엘리베이터) throwables(투척) drone(정찰 드론) ally(함께 온 동료)
 ##   bag(가방 창) supplies(탄·약·퀵슬롯)
 extends RefCounted
 
@@ -45,6 +46,7 @@ const RaidPlayer = preload("res://core/raid_player.gd")
 const Drone = preload("res://core/drone.gd")
 const Ally = preload("res://core/ally.gd")
 const AllyBag = preload("res://core/ally_bag.gd")
+const Props = preload("res://core/props.gd")
 
 var db: Dictionary
 var map_def: Dictionary
@@ -73,6 +75,8 @@ var door_on := {}        # 문의 한가운데 × 2 (정수) -> doors의 번호:
 var gates := {}          # 문 앞뒤 칸 -> 그 문의 한가운데. 적끼리 길을 양보한다
 var doors: Array = []    # 여닫는 문 {cell, dir(문이 선 경계), pos(문 한가운데), key(열쇠 아이템 id. 안 잠겼으면 빈 글자), open}
 var thinks := 0          # 이번 tick에 더 해도 되는 무거운 생각(숨을 자리, 돌아갈 길 찾기)의 수. 여럿이 한꺼번에 하면 화면이 끊긴다
+var props: Array = []    # 재질이 있는 낮은 엄폐물 {kind(data/props.json), rect, cells(차지한 칸. 부서지면 빈 배열), hp, whole(처음 칸 수)} (Props)
+var prop_on := {}        # 칸 -> props의 번호
 var stations: Array = [] # 거점의 시설 {name, page, rect, pos} (core/base_map.gd). 레이드에는 없다
 var npcs: Array = []     # 말을 걸 수 있는 사람 {id, pos, facing, moving}. 싸움에는 끼지 않는다: 적도 총알도 지나친다
 var lifts: Array = []    # 엘리베이터 (Lift.make)
@@ -113,6 +117,7 @@ func _init(p_db: Dictionary, map_id: String, p_loadout: Dictionary, seed: int, p
 	rows = layout.get("rows", layout.size.y)
 	if not layout.get("under", {}).is_empty():
 		under_row = layout.size.y - rows * layout.under.depth
+	Props.setup(self)
 	_build_paths()
 	corners = Senses.corners(layout.walls, layout.size, rows)
 	for b in layout.get("buildings", []):
@@ -382,23 +387,15 @@ func _build_paths() -> void:
 		if w[i] & 3 in [Grid.OPEN, Grid.GRASS]:
 			var c := Vector2i(i % size.x, i / size.x)
 			cells.append(c)
-			astar.add_point(i, Vector3(c.x, floor_of(c) * 4.0, c.y % rows))
+			_add_point(c)
 	for c in cells:
 		var i := point_id(c)
-		if c.x > 0 and c.x < size.x - 1 and c.y % rows < rows - 1 and w[i] + w[i + 1] + w[i + size.x - 1] + w[i + size.x] + w[i + size.x + 1] == 0:  # 둘레가 모두 빈 땅 (대부분)
-			for n in [1, size.x - 1, size.x, size.x + 1]:
+		if c.x < size.x - 1 and c.y % rows < rows - 1 and w[i] + w[i + 1] + w[i + size.x] + w[i + size.x + 1] == 0:  # 네 칸이 모두 빈 땅 (대부분)
+			for n in [1, size.x, size.x + 1]:
 				astar.connect_points(i, i + n)
+			astar.connect_points(i + 1, i + size.x)
 			continue
-		var down := Grid.walk(w, size, rows, c, Vector2i.DOWN)
-		if down != c:
-			astar.connect_points(point_id(c), point_id(down))
-		for dir in [Vector2i.RIGHT, Vector2i.LEFT]:
-			var side := Grid.walk(w, size, rows, c, dir)
-			if side != c and dir.x > 0 and Grid.walk(w, size, rows, side, Vector2i.LEFT) == c:  # 지하 계단참에서 위층 바닥으로는 되돌아올 수 없다: 실제로 걷지 못하는 자리
-				astar.connect_points(point_id(c), point_id(side))
-			var corner: Vector2i = c + dir + Vector2i.DOWN
-			if side == c + dir and down != c and Grid.walk(w, size, rows, side, Vector2i.DOWN) == corner and Grid.walk(w, size, rows, down, dir) == corner:
-				astar.connect_points(point_id(c), point_id(corner))
+		_link(c)
 	# 계단실의 맨 위아래층에는 아무도 못 서는 자리가 있다. 남겨 두면 거기로 가는 길을 찾느라 온 지도를 뒤진다
 	for b in layout.get("buildings", []):
 		for p in b.stairs:
@@ -409,6 +406,45 @@ func _build_paths() -> void:
 				astar.remove_point(id)
 	for s in layout.get("under", {}).get("stairs", []):
 		_clear_well(s.at, -s.deep, 1 - s.top)
+
+
+func _add_point(c: Vector2i) -> void:
+	astar.add_point(point_id(c), Vector3(c.x, floor_of(c) * 4.0, c.y % rows))
+
+
+## 칸 c를 오른쪽, 아래 칸과 잇고, c가 왼쪽 위인 네 칸 사이에 아무것도 없으면 대각선 둘도 잇는다
+func _link(c: Vector2i) -> void:
+	var walk := func(from: Vector2i, dir: Vector2i) -> Vector2i: return Grid.walk(layout.walls, layout.size, rows, from, dir)
+	var right: Vector2i = walk.call(c, Vector2i.RIGHT)
+	var down: Vector2i = walk.call(c, Vector2i.DOWN)
+	if down != c:
+		_join(c, down)
+	if right != c and walk.call(right, Vector2i.LEFT) == c:  # 지하 계단참에서 위층 바닥으로는 되돌아올 수 없다: 실제로 걷지 못하는 자리
+		_join(c, right)
+	var corner := c + Vector2i.ONE
+	if right == c + Vector2i.RIGHT and down != c and walk.call(right, Vector2i.DOWN) == corner and walk.call(down, Vector2i.RIGHT) == corner:
+		_join(c, corner)
+		_join(right, down)
+
+
+func _join(a: Vector2i, b: Vector2i) -> void:
+	if astar.has_point(point_id(a)) and astar.has_point(point_id(b)):
+		astar.connect_points(point_id(a), point_id(b))
+
+
+## 낮은 엄폐물이 부서진 칸 c를 트고 길에 잇는다
+func open_cell(c: Vector2i) -> void:
+	Grid.put(layout.walls, layout.size, c, Grid.OPEN)
+	var f := floor_of(c)
+	if f > 0 and not sky.is_empty():  # 1층은 지금 지도를 그대로 쓴다 (Heights)
+		Grid.put(sky[f].low, Vector2i(layout.size.x, rows), c - Vector2i(0, f * rows), Grid.OPEN)
+	_add_point(c)
+	for o in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.UP, -Vector2i.ONE]:
+		if astar.has_point(point_id(c + o)):
+			_link(c + o)
+	for dir in MapGen.SIDES:  # 적은 안 잠긴 닫힌 문도 열고 다닌다
+		if Interact.door_at(self, c, dir).get("key", "-") == "":
+			_join(c, c + dir)
 
 
 ## 계단실 p의 low층부터 high층 앞까지에서 밖으로 이어지지 않는 칸을 길에서 뺀다

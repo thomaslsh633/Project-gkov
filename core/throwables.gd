@@ -12,6 +12,7 @@ const Supplies = preload("res://core/supplies.gd")
 const Heights = preload("res://core/heights.gd")
 const MapGen = preload("res://core/map_gen.gd")
 const Flight = preload("res://core/flight.gd")
+const Props = preload("res://core/props.gd")
 
 const SILL := 0.3  # 창 너머로 던지면 벽에서 적어도 이만큼 밖에 떨어진다 (m)
 
@@ -207,6 +208,7 @@ static func explode(sim, at: Vector2, d: Dictionary, foe := false) -> void:
 		for side in [Vector2i.LEFT, Vector2i.UP]:
 			if Grid.side(sim.layout.walls, sim.layout.size, c, side) == Grid.WINDOW and (Vector2(c) + Vector2(0.5, 0.5) + Vector2(side) * 0.5).distance_to(at) <= float(d.radius):
 				Interact.shatter(sim, c, side, false)
+	Props.blast(sim, at, d)
 	EnemyAI.hear_shot(sim, at, INF, at)
 
 

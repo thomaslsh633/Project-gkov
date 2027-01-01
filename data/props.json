@@ -1,0 +1,5 @@
+[
+  { "id": "wood", "name": "나무", "pen": 2, "keep": 0.5, "hp": 150 },
+  { "id": "sandbag", "name": "모래주머니", "hp": 1200 },
+  { "id": "plaster", "name": "석고 벽", "pen": 1, "keep": 0.7 }
+]

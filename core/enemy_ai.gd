@@ -253,7 +253,7 @@ static func _flee(sim, e: Dictionary) -> void:
 	var best_gap: float = e.pos.distance_to(from) - Cover.TOWARD
 	for k in 8:
 		var goal: Vector2 = sim.center(Grid.cell_of(e.pos + from.direction_to(e.pos).rotated(sim.rng.randf_range(-1.5, 1.5)) * sim.rng.randf_range(FLEE_FAR[0], FLEE_FAR[1])))
-		if Grid.is_wall(sim.layout.walls, sim.layout.size, Grid.cell_of(goal)) or sim.floor_of(goal) != sim.floor_of(e.pos) or Cover.hits(sim, from, goal):
+		if not sim.astar.has_point(sim.point_id(Grid.cell_of(goal))) or sim.floor_of(goal) != sim.floor_of(e.pos) or Cover.hits(sim, from, goal):
 			continue
 		var way := route(sim, e.pos, goal)
 		if way.is_empty() or way[-1] != goal or way.size() > FLEE_STEPS:
