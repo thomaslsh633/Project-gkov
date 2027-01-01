@@ -424,7 +424,7 @@ def cellar(n):  # 지하 n층을 놓인 자리 그대로. 회색은 바로 위�
 
 
 sheet([cellar(1)], 4700, "depot-rooms-3.png", "%s 방 도면 ③ 지하 1층" % NAME)
-sheet([cellar(2), cellar(3)], 5400, "depot-rooms-4.png", "%s 방 도면 ④ 지하 2층과 3층: 층마다 다른 자리, 다른 길" % NAME)
+sheet([cellar(2)], 4700, "depot-rooms-4.png", "%s 방 도면 ④ 지하 2층: 지하 1층과 다른 자리, 다른 길" % NAME)
 
 land = sum(a[2] * a[3] for b in B for a in b["areas"])
 print("%d × %d m = 지금 맵의 %.1f배, 건물 %d동 %d㎡ (%.0f%%), 나무 %d그루" % (W, H, W * H / (OLD[0] * OLD[1]), len(B), land, 100 * land / (W * H), trees))

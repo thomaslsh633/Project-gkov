@@ -7,6 +7,7 @@ const Grid = preload("res://core/grid.gd")
 const Heights = preload("res://core/heights.gd")
 
 const THIN := "plaster"  # Grid.THIN의 재질
+const EDGE := 0.002  # 뚫고 나온 총알을 경계에서 떼어 놓는 거리 (m)
 const KINDS := ["wood", "sandbag", THIN]  # 코드가 이름으로 쓰는 재질 (나무는 실내의 낮은 물건)
 
 
@@ -43,22 +44,28 @@ static func strike(sim, b: Dictionary, stop: Vector2, alt: float) -> Dictionary:
 	if kind == "":
 		return out
 	var m: Dictionary = sim.db.props[kind]
+	var keep := float(m.keep) if m.has("pen") and float(b.w.penetration) >= float(m.pen) else 0.0
 	if i >= 0:
-		hurt(sim, i, float(b.w.damage) / int(b.w.get("pellets", 1)))
-	if not m.has("pen") or float(b.w.penetration) < float(m.pen):
+		var force := float(b.w.damage) / int(b.w.get("pellets", 1))
+		hurt(sim, i, force)
+		if sim.props[i].cells.is_empty():  # 부순 총알은 쓰고 남은 힘으로 지나간다
+			keep = maxf(keep, -sim.props[i].hp / force)
+	if keep <= 0.0:
 		return out
-	# 나온 자리: 석고 벽은 경계를 막 넘은 곳. 그 칸이 막혔으면 거기서 끝난다. 물건은 그 자리를 벗어나기 직전 (바로 뒤의 벽은 다음 번에 부딪힌다)
-	var far: float = met.dist + 0.002
+	# 나온 자리는 늘 들어간 경계의 너머다: 2mm도 못 지나는 모서리나 벽과 나란한 총알이 제자리에서 다시 부딪히지 않게 그 안쪽으로 맞춘다
+	# 석고 벽은 경계를 막 넘은 곳. 그 칸이 막혔으면 거기서 끝난다. 물건은 그 자리를 벗어나기 직전 (바로 뒤의 벽은 다음 번에 부딪힌다)
 	if met.thin:
-		if Grid.is_wall(walls, size, Grid.cell_of(stop + b.dir * far)):
+		var axis := 0 if met.dir.x != 0 else 1
+		out.out = stop + b.dir * met.dist
+		out.out[axis] = met.cell[axis] + EDGE * signf(b.dir[axis])
+		if Grid.is_wall(walls, size, Grid.cell_of(out.out)):
+			out.erase("out")
 			return out
 	else:
 		var r := Rect2(sim.props[i].rect)
-		var flat := Rect2(r.position - row, r.size)
-		far = _leaves(flat, stop, b.dir)
-		far = maxf(0.0, Grid.ray(walls, size, stop, b.dir, far) - 0.002)
-	out.out = stop + b.dir * far
-	out.w = b.w.merged({"damage": float(b.w.damage) * float(m.keep)}, true)
+		r.position -= row
+		out.out = (stop + b.dir * maxf(met.dist + EDGE, Grid.ray(walls, size, stop, b.dir, _leaves(r, stop, b.dir)))).clamp(r.position + Vector2.ONE * EDGE, r.end - Vector2.ONE * EDGE)
+	out.w = b.w.merged({"damage": float(b.w.damage) * keep}, true)
 	return out
 
 

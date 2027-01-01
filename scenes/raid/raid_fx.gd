@@ -12,6 +12,11 @@ const FLASH := Color(1.0, 0.85, 0.5)
 const BLOOD := Color(0.45, 0.03, 0.03)
 const CHIP := Color(0.78, 0.78, 0.74)          # 벽 파편
 const SURFACE := {"wood": Color(0.66, 0.52, 0.34), "plaster": Color(0.92, 0.91, 0.88), "sandbag": Color(0.66, 0.6, 0.46)}  # 재질마다의 파편
+const PAINT := {  # 물건의 모양(shapes.gd)을 칠하는 색: 계열마다 어두운 것부터 네 칸. 등불의 색이 잘 보이게 모두 탁하다
+	"wood": [Color(0.17, 0.125, 0.09), Color(0.36, 0.275, 0.2), Color(0.54, 0.43, 0.315), Color(0.68, 0.57, 0.435)],
+	"army": [Color(0.11, 0.13, 0.09), Color(0.24, 0.275, 0.19), Color(0.37, 0.42, 0.29), Color(0.52, 0.56, 0.41)],
+	"rust": [Color(0.17, 0.1, 0.07), Color(0.36, 0.21, 0.145), Color(0.52, 0.32, 0.22), Color(0.64, 0.45, 0.33)],
+	"stone": [Color(0.09, 0.09, 0.09), Color(0.34, 0.34, 0.33), Color(0.54, 0.54, 0.52), Color(0.72, 0.71, 0.68)]}
 const GLASS := Color(0.8, 0.88, 0.92)          # 창유리 조각
 const LAMP := Color(1.0, 0.95, 0.88)          # 내가 없는 층의 등불, 등의 유리 조각
 const GLOW := {  # 등의 종류(core/lamp_plan.gd)마다의 빛

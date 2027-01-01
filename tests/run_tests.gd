@@ -34,6 +34,7 @@ const RaidFx = preload("res://scenes/raid/raid_fx.gd")
 const RaidSky = preload("res://scenes/raid/raid_sky.gd")
 const RaidLight = preload("res://scenes/raid/raid_light.gd")
 const RaidBlocks = preload("res://scenes/raid/raid_blocks.gd")
+const Shapes = preload("res://scenes/raid/shapes.gd")
 const FxOverlay = preload("res://scenes/raid/fx_overlay.gd")
 const RaidHud = preload("res://scenes/raid/raid_hud.gd")
 const RaidWindow = preload("res://scenes/raid/raid_window.gd")
@@ -145,6 +146,7 @@ func _initialize() -> void:
 		_test_drone_enemies_041()
 		_test_drone_repair_041()
 		_test_props_065()
+		_test_stuck_069()
 		_test_lighting_066()
 		test_architecture()
 		root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE  # 헤드리스 창은 정사각형이라, 늘 기준 화면(1280×720)으로
@@ -171,6 +173,7 @@ func _initialize() -> void:
 		_test_fences_062()
 		_test_halls_063()
 		_test_props_screen_065()
+		_test_shapes_069()
 		_test_lamps_066()
 		_test_lamp_plan_067()
 		_test_sky_068()
@@ -2949,11 +2952,11 @@ func _test_halls_063() -> void:
 	check(stories["차량 정비고"] == 6 and ["보급 사무실", "교육대 생활관", "취사대 생활관", "기지 본부"].all(func(n): return stories[n] == 5) and stories["차고·부대 클럽"] == 3, "표시한 층수대로 %s" % stories)
 	check(["식량 창고", "피복 창고", "부속품 창고", "공구 창고", "통신 장비 창고"].all(func(n): return db.sites.depot.buildings.any(func(b): return b.name == n and b.parts.all(func(p): return p.floors == 1 and p.high == 2))), "보급 창고는 모두 한 층에 두 층 높이의 벽")
 	var under: Dictionary = db.sites.depot.under
-	check(under.levels.size() == 3 and under.stairs.all(func(s): return s.deep == s.top + 1.0) and under.levels.all(func(l): return l.halls.size() > 0 and l.rooms.size() >= 5 and l.bunkers.size() >= 2 and l.bunkers.all(func(b): return b.plan.rooms.size() >= 6)), "지하는 층마다 그 층만의 통로와 방, 계단은 두 층만 이음")
+	check(under.levels.size() == 2 and under.stairs.all(func(s): return s.deep == s.top + 1.0) and under.levels.all(func(l): return l.halls.size() > 0 and l.rooms.size() >= 5 and l.bunkers.size() >= 2 and l.bunkers.all(func(b): return b.plan.rooms.size() >= 6)), "지하는 층마다 그 층만의 통로와 방, 계단은 두 층만 이음")
 	var spots := []
 	for l in under.levels:
 		spots.append(l.bunkers.map(func(b): return b.area))
-	check(range(1, 3).all(func(k): return spots[k].all(func(a): return not a in spots[k - 1])), "바로 위층과 같은 자리의 시설은 없음")
+	check(not spots[1].any(func(a): return a in spots[0]), "바로 위층과 같은 자리의 시설은 없음")
 
 
 ## 0.62: 사선으로 그리는 담. 막는 것은 담을 따라가는 칸의 변이다
@@ -8519,6 +8522,50 @@ func _test_props_065() -> void:
 	check(found.size() == 3, "잘못된 재질, 자리, 이름을 잡음 %s" % [found])
 
 
+## 물건에 걸리는 총알 (0.69.0): 모서리나 벽과 나란한 총알도 제자리에 멈춰 있지 않고, 못 뚫는 총알도 부수고 나면 남은 힘으로 지나간다
+func _test_stuck_069() -> void:
+	var L := _room_layout(24, 860)  # 자리 값이 큰 아래쪽 줄에서만 걸리던 것도 있다 (소수의 한계)
+	for c in [Vector2i(10, 840), Vector2i(11, 840), Vector2i(10, 841), Vector2i(11, 841), Vector2i(10, 846)]:
+		_set_cell(L, c.x, c.y, Grid.COVER)
+	L.props = [{"kind": "wood", "rect": Rect2i(10, 840, 2, 2)}, {"kind": "sandbag", "rect": Rect2i(10, 846, 1, 1)}]
+	MapGen.line(L.walls, L.size, Vector2i(10, 842), Vector2i.RIGHT, 8, Grid.THIN)  # 나무에 붙은 석고 벽
+	var sim = RaidSim.new(db, "factory", _raid_loadout(), 1, L)
+	sim.enemies = [_idle_enemy(Vector2(20.5, 850.5), Vector2.LEFT)]
+	sim.player.pos = Vector2(3.5, 850.5)
+	var fly := func(from: Vector2, dir: Vector2, pen: float) -> bool:  # 낮게 난 총알이 2초 안에 사라지는지
+		sim.events.clear()
+		sim.bullets = [{"pos": from, "alt": 1.2, "slope": 0.0, "lofty": false, "dir": dir, "speed": 60.0, "left": 60.0, "by": -1, "from": from, "cover_from": 0.0,
+			"w": {"damage": 40.0, "range": 60.0, "penetration": pen, "crit_mult": 1.0}}]
+		for k in 60:
+			Gunplay.update(sim, 1.0 / 30.0)
+		return sim.bullets.is_empty()
+	for p in sim.props:
+		p.hp = 1e9
+	var stuck := 0
+	for k in 360:
+		var dir := Vector2.from_angle(deg_to_rad(k + 0.5))
+		for corner in [Vector2(10, 840), Vector2(12, 840), Vector2(10, 842), Vector2(12, 842)]:
+			for off in [-0.003, 0.0, 0.003]:
+				stuck += int(not fly.call(corner + dir.orthogonal() * off - dir * 1.5, dir, 5.0))
+	check(stuck == 0, "물건의 모서리를 스친 총알이 제자리에 걸림 %d" % stuck)
+	stuck = 0
+	for k in 200:
+		var dir := Vector2(1.0, (k - 100) * 0.0003).normalized()
+		stuck += int(not fly.call(Vector2(15.0, 842.0) - dir * 2.5, dir, 5.0)) + int(not fly.call(Vector2(15.0, 842.0) + dir * 4.5, -dir, 5.0))
+	check(stuck == 0, "석고 벽과 나란한 총알이 제자리에 걸림 %d" % stuck)
+	# 관통이 모자란 총알: 부수는 데 쓰고 남은 힘만큼
+	var hurt := func(y: float) -> float:
+		sim.enemies[0].pos = Vector2(14.5, y)
+		sim.enemies[0].hp = 1000.0
+		check(fly.call(Vector2(5.5, y), Vector2.RIGHT, 1.0), "총알이 사라짐")
+		return 1000.0 - sim.enemies[0].hp
+	var open: float = hurt.call(850.5)
+	for c in [[0, 840.5, 50.0, 0.0], [0, 840.5, 10.0, 0.75], [1, 846.5, 50.0, 0.0], [1, 846.5, 30.0, 0.25]]:  # 물건, 줄, 남은 내구도, 지나간 피해
+		sim.props[c[0]].hp = c[2]
+		var got: float = hurt.call(c[1])
+		check(is_equal_approx(got, open * c[3]) and sim.props[c[0]].cells.is_empty() == (c[3] > 0.0), "내구도 %s에 40을 쏘면 %s배가 지나감: %s" % [c[2], c[3], got / open])
+
+
 ## 재질의 화면 (0.65.0): 물건은 하나씩 상하고 사라지고, 석고 벽은 무늬와 총알구멍이 있다
 func _test_lighting_066() -> void:
 	# 지도: x=12의 벽에 (12, 10)의 문. 등은 왼쪽 방의 (9, 10)과 오른쪽 방의 (20, 4)
@@ -8761,7 +8808,12 @@ func _test_light_map_068() -> void:
 	view.set_physics_process(false)
 	var sim = view.sim
 	sim.enemies.map(func(e): e.hp = 0.0)
-	check(RaidLight.plan(sim).get_data() == sim.layout.walls, "벽 칸 그림은 격자 그대로")
+	var drawn: PackedByteArray = RaidLight.plan(sim).get_data()
+	for r in RaidBlocks.racks(sim.layout):
+		for i in r.get_area():
+			var k: int = (r.position.y + i / r.size.x) * sim.layout.size.x + r.position.x + i % r.size.x
+			drawn[k] = sim.layout.walls[k]
+	check(drawn == sim.layout.walls, "벽 칸 그림은 선반의 표시를 빼면 격자 그대로")
 	var step := func(n: int):
 		for i in n:
 			view._process(1.0 / 30.0)
@@ -8861,6 +8913,41 @@ func _test_lighting_screen_066() -> void:
 	view.free()
 
 
+## 0.69: 상자를 조합한 모양이 규격에 맞는지, 낮에 지하에서 올라오면 지하의 등이 꺼지는지
+func _test_shapes_069() -> void:
+	var tall := {"frame": [Vector3(2.2, 1.2, 0.5), 60], "crate": [Vector3(1.0, 1.0, 1.0), 150], "bench": [Vector3(1.0, 1.0, 1.0), 150], "rack": [Vector3(1.0, 1.9, 1.0), 300]}  # 들어갈 크기 (m), 삼각형
+	check(Shapes.SHAPES.keys() == tall.keys(), "모양마다 규격이 있음")
+	for shape in tall:
+		var mesh: ArrayMesh = Shapes.bake(shape)
+		var box := mesh.get_aabb()
+		var on: Array = mesh.surface_get_arrays(0)
+		var faces: int = on[Mesh.ARRAY_INDEX].size() / 3
+		check(mesh.get_surface_count() == 1 and faces <= tall[shape][1], "%s: 면 묶음 하나, 삼각형 %d개" % [shape, faces])
+		check(box.size.x <= tall[shape][0].x + 0.001 and box.size.y <= tall[shape][0].y + 0.001 and box.size.z <= tall[shape][0].z + 0.001 and absf(box.get_center().x) < 0.01 and absf(box.get_center().z) < 0.01, "%s: 칸 안에 들고 가운데가 중심 %s" % [shape, box])
+		var wrong := 0
+		for i in faces:
+			var v := range(3).map(func(k): return on[Mesh.ARRAY_VERTEX][on[Mesh.ARRAY_INDEX][i * 3 + k]])
+			var n: Vector3 = on[Mesh.ARRAY_NORMAL][on[Mesh.ARRAY_INDEX][i * 3]]
+			wrong += int((v[2] - v[0]).cross(v[1] - v[0]).dot(n) <= 0.0 or n.y < -0.5)
+		check(wrong == 0, "%s: 모든 면이 바깥을 보고 밑면은 없음 (%d)" % [shape, wrong])
+	check(RaidFx.PAINT.values().all(func(row): return row.size() == 4 and row.all(func(c): return c.s <= 0.65) and range(3).all(func(i): return row[i].v < row[i + 1].v)), "색상표는 네 칸씩, 탁하고 어두운 것부터")
+	check(range(4).all(func(k): return Shapes.turn(k).determinant() == 1.0 and Shapes.turn(k).y == Vector3.UP), "돌려도 크기는 그대로")
+
+	var view := Raid.new()
+	root.add_child(view)
+	view.start(db, "depot", _raid_loadout(), load("res://skins/player.png"), 5, {}, {}, {})
+	view.set_physics_process(false)
+	var sim = view.sim
+	var seen := []
+	for story in [-1, 0]:
+		sim.player.pos = Vector2(172, 140) + Vector2(MapGen.origin(sim.layout.size, sim.rows, story))
+		view._state = sim.hud()
+		view._process(1.0 / 30.0)
+		seen.append(view._lights.any(func(l): return l._halo.visible))
+	check(view._sky.night == 0.0 and seen == [true, false], "낮에 지하에서 올라오면 지하의 등은 보이지 않음 %s" % [seen])
+	view.free()
+
+
 func _test_props_screen_065() -> void:
 	var view := Raid.new()
 	root.add_child(view)
@@ -8870,12 +8957,14 @@ func _test_props_screen_065() -> void:
 	var blocks = view._blocks
 	check(blocks._things.size() == sim.props.size(), "물건마다 블록 %d/%d" % [blocks._things.size(), sim.props.size()])
 	var off: Array = sim.props.filter(func(p):  # 헤드리스에서는 블록 묶음의 값을 읽을 수 없어, 묶음에 넣기 전의 블록을 본다
-		var at: Transform3D = blocks._thing(p)[0][0]
-		return Vector2(at.origin.x, at.origin.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0) > 0.01 \
-				or absf(at.origin.y - at.basis.y.length() / 2.0 - sim.floor_of(Vector2(p.rect.position)) * Grid.STORY) > 0.01)
+		var made: Array = blocks._thing(p)
+		var mid: Vector3 = made.reduce(func(sum, b): return sum + b[0].origin, Vector3.ZERO) / made.size()
+		var foot: float = made[0][0].origin.y - (0.0 if p.kind == "wood" else made[0][0].basis.y.length() / 2.0)
+		return Vector2(mid.x, mid.z).distance_to(sim.flat(Vector2(p.rect.position)) + Vector2(p.rect.size) / 2.0) > 0.01 \
+				or absf(foot - sim.floor_of(Vector2(p.rect.position)) * Grid.STORY) > 0.01)
 	check(off.is_empty(), "물건은 제 층 제자리에 그려짐 %s" % [off.slice(0, 3)])
 	var bag: Array = blocks._thing(sim.props[15])
-	check(blocks._thing(sim.props[0]).size() == 1 and blocks._thing(sim.props[0])[0][2] == Color(RaidBlocks.LOOK.wood, 0, 0) and bag.size() == RaidBlocks.TIERS and bag[3][2] == Color(RaidBlocks.LOOK.sandbag, 0, 3), "나무는 상자 하나, 모래주머니는 네 층")
+	check(blocks._thing(sim.props[0]).size() == 4 and blocks._thing(sim.props[0])[0][2] == Color(RaidBlocks.LOOK.shape, 0, 0) and bag.size() == RaidBlocks.TIERS and bag[3][2] == Color(RaidBlocks.LOOK.sandbag, 0, 3), "나무는 1m 조각들, 모래주머니는 네 층")
 	var home: Dictionary = sim.layout.buildings.filter(func(o): return o.rect.has_point(Vector2i(150, 110)))[0]
 	var board: Array = blocks._story(home, 1).filter(func(o): return o.size() > 2 and o[2].r == RaidBlocks.LOOK.plaster)
 	check(board.size() > 20 and board.any(func(o): return o[0].origin.y > Grid.STORY + RaidBlocks.DOOR_HEIGHT), "생활관의 칸막이는 문 위까지 석고 무늬 %d" % board.size())
@@ -8890,6 +8979,21 @@ func _test_props_screen_065() -> void:
 	for i in 6:
 		view._physics_process(1.0 / 30.0)
 	check(sim.props[0].cells.is_empty() and view._fx._next_burst != bursts, "부서진 물건은 파편을 남김")
+
+	# 0.69: 모양이 있는 물건. 1m 조각을 늘리지 않고 칸마다 하나씩 잇는다
+	var even: Array = sim.props.filter(func(p): return p.kind == "wood" and (blocks._thing(p).size() != p.rect.get_area() or blocks._thing(p).any(func(b): return b[0].basis.determinant() != 1.0)))
+	check(even.is_empty(), "나무 물건은 칸마다 조각 하나, 크기는 그대로 %s" % [even.slice(0, 3)])
+	var kinds := {}
+	for p in sim.props:
+		kinds[blocks._shape(p)] = true
+	check(kinds.has_all(["", "bench", "crate"]), "실내의 좁고 긴 나무는 작업대, 나머지는 상자 %s" % [kinds.keys()])
+	var wide: Array = Grid.runs(sim.layout.walls, sim.layout.size, Rect2i(Vector2i.ZERO, sim.layout.size), Grid.WINDOW).filter(func(q): return maxf(q.size.x, q.size.y) != 2.0)
+	check(wide.is_empty(), "창은 모두 2m: 창틀 모양 하나로 됨 %s" % [wide.slice(0, 3)])
+	var shut: Array = blocks._inner.keys().filter(func(l): return blocks._houses.any(func(h): return h.layers.has(l) and h.fades[h.layers.find(l) + 1] == 0.0))
+	check(shut.size() > 20 and shut.all(func(l): return blocks._inner[l].all(func(n): return not n.visible)), "천장이 덮은 층의 물건은 그리지 않음 %d" % shut.size())
+	var rack: Rect2i = RaidBlocks.racks(sim.layout)[0]
+	var mark: int = int(RaidLight.plan(sim).get_pixelv(rack.position).r8)
+	check(mark & 3 == Grid.WALL and (mark >> 2 & 7 == Grid.SILL or mark >> 5 == Grid.SILL) and Grid.side(sim.layout.walls, sim.layout.size, rack.position, Vector2i.UP) != Grid.SILL, "선반의 칸은 빛 지도에서만 표시됨 %d" % mark)
 
 	# 석고 벽의 총알구멍: 그 층의 노드에 붙어 층이 걷히면 함께 사라진다
 	var c := Vector2i(154, 110)  # 생활관 무기고의 서쪽 벽

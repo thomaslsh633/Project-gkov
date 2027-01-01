@@ -68,9 +68,17 @@ static func _shader(path: String) -> ShaderMaterial:
 	return out
 
 
-## 벽 칸 그림: 칸마다 Grid의 한 바이트
+## 벽 칸 그림: 칸마다 Grid의 한 바이트. 선반의 칸은 벽 칸에 없는 창턱으로 표시한다: 제 윗면에는 빛이 닿는다
 static func plan(sim) -> Image:
-	return Image.create_from_data(sim.layout.size.x, sim.layout.size.y, false, Image.FORMAT_R8, sim.layout.walls)
+	var size: Vector2i = sim.layout.size
+	var walls: PackedByteArray = sim.layout.walls.duplicate()
+	for r in RaidBlocks.racks(sim.layout):
+		for i in r.get_area():
+			var k: int = (r.position.y + i / r.size.x) * size.x + r.position.x + i % r.size.x
+			for side in [2, 5]:
+				if walls[k] >> side & 7 == Grid.OPEN:
+					walls[k] |= Grid.SILL << side
+	return Image.create_from_data(size.x, size.y, false, Image.FORMAT_R8, walls)
 
 
 ## lights(지도 두 장)로 층 rows(격자의 몇째 층들, 둘까지)를 보인다. 이미 그려 둔 층은 그대로 쓴다. at: 화면이 보는 자리(평면)

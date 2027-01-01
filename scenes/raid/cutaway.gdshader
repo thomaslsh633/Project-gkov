@@ -2,7 +2,7 @@
 //  fade  = 층 전체가 사라지는 정도 (지붕 투명화, 위층 숨기기). 노드마다 다르다
 //  색의 알파 = 비치는 정도 (창유리)
 //  mask = 시야. 보이지 않는 곳의 벽을 바닥의 안개 판(vision_fog.gdshader)과 같은 정도로 어둡게 한다
-//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 2 나무, 3 모래주머니, 4 등 / y 상한 정도 (등은 켜짐 1) / z 모래주머니의 몇째 층
+//  INSTANCE_CUSTOM = 재질의 무늬 (raid_blocks.gd의 LOOK): x 1 석고 벽, 3 모래주머니, 4 등, 5 모양이 있는 물건(shapes.gd: 늘리지 않고, 색은 정점에) / y 상한 정도 (등은 켜짐 1) / z 모래주머니의 몇째 층
 //  rays = 등불 지도 (raid_light.gd): 내 층과 또 한 층(땅이나 겨눈 위층). 건물의 바깥벽은 위층 높이까지 땅의 불빛을 받고, 높을수록 어둡다. 그 밖의 층은 칸마다의 밝기(glow)만 쓴다
 //  holes = 가려지면 안 되는 것들. 카메라와 그 사이에 끼인 부분만 둥글게 깎는다 (벽 컷어웨이)
 shader_type spatial;
@@ -79,14 +79,6 @@ float pattern(vec3 kind, vec2 p, vec2 wide, bool top, float along) {
 	float shade = 1.0;
 	if (kind.x < 1.5) {  // 석고: 속이 빈 두 겹의 판. 1m마다 이음매
 		shade = top ? (abs(p.y / wide.y - 0.5) < 0.22 ? 0.5 : 1.0) : abs(fract(along + 0.5) - 0.5) < 0.03 ? 0.7 : 1.0;
-	} else if (kind.x < 2.5) {  // 나무: 가장자리 틀과 널빤지
-		vec2 rim = min(p, wide - p);
-		float edge = min(rim.x, rim.y);
-		float row = p.y / 0.25;
-		shade = edge < 0.1 ? 1.3 : 1.0 + 0.16 * (noise(vec2(floor(row), wide.x)) - 0.5);
-		if (abs(edge - 0.11) < 0.02 || edge > 0.1 && abs(fract(row + 0.5) - 0.5) < 0.08) {
-			shade = 0.55;
-		}
 	} else {  // 모래주머니: 층마다 반 개씩 어긋난 둥근 자루
 		vec2 q = abs(vec2(fract(p.x / 0.5 + 0.5 * kind.z) - 0.5, top ? 0.0 : p.y / wide.y - 0.5)) * 2.0;
 		float far = max(q.x, q.y);
@@ -147,6 +139,10 @@ void fragment() {
 		vec2 wide = top ? (turned ? extent.zx : extent.xz) : vec2(turned ? extent.z : extent.x, extent.y);
 		shade = pattern(look, p, wide, top, turned ? world.z : world.x);
 	}
+	if (look.x > 4.5) {
+		vec3 g = floor((world - face * 0.03) / 0.125);
+		shade = noise(g.xz + g.y * 7.3) < look.y * 0.45 ? 0.5 : 1.0;
+	}
 	vec3 color = COLOR.rgb * shade;
 	vec3 glowing = vec3(0.0);
 	vec3 veil = away;  // 보이지 않는 자리에 섞는 색. 등이 비추는 자리에는 같은 밝기의 등의 색
@@ -180,11 +176,11 @@ void fragment() {
 	if (upright) {
 		color *= mix(0.72, 1.0, smoothstep(0.0, 1.5, rise));  // 벽과 물건의 발치는 어둡다
 	}
-	if (upright || min(extent.x, extent.z) < 0.3) {
+	if (upright || min(extent.x, extent.z) < 0.3 || look.x > 4.5) {
 		color *= mix(WALL_SUN, 1.0, min(night * 2.0, 1.0));
 	}
 	float sight = pow(1.0 - darkness * (1.0 - lit * (1.0 - dim)), 1.6);  // 안개 판은 화면의 색에 섞으니 그만큼 맞춘다
-	if (look.x > 3.5) {
+	if (look.x > 3.5 && look.x < 4.5) {
 		glowing = COLOR.rgb * look.y;
 		color = mix(vec3(0.5), color, 0.25) * 0.55 * (1.0 - look.y);  // 꺼진 등의 유리는 잿빛
 	}

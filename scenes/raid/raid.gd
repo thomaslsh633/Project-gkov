@@ -541,14 +541,15 @@ func _update_fog(dt: float, story: int, eye: Dictionary, slip: Vector2, tops: Ar
 	_ground_fog.visible = _ride < 0  # 움직이는 엘리베이터는 칸 전체가 보인다
 	_ground_fog.position.y = minf(story, 0) * RaidBlocks.STORY + 0.03  # 지하에서는 지하 바닥에, 위층에서는 창밖의 땅에 깐다 (위층 바닥은 벽 재질이 어둡게 한다)
 	_blocks.mat.set_shader_parameter("darkness", 0.0 if _ride >= 0 else FOG_DARK)
+	var rows := []  # 해가 비추는 땅 위에서는 비운다: 지하에서 켠 등의 번짐이 바닥으로 비치지 않는다
 	if _sky.night > 0.0:
-		var rows := [posmod(story, sim.layout.size.y / sim.rows)]
+		rows = [posmod(story, sim.layout.size.y / sim.rows)]
 		if story > 0 or story == 0 and not tops.is_empty() and tops[0].z > 0.0:
 			rows.append(0 if story > 0 else int(tops[0].z))
 		if _replan:
 			_replan = false
 			_plan.update(RaidLight.plan(sim))
-		RaidLight.follow(_lights, rows, Vector2(_focus.x + _lead.x, _focus.z + _lead.y))
+	RaidLight.follow(_lights, rows, Vector2(_focus.x + _lead.x, _focus.z + _lead.y))
 	_blocks.mat.set_shader_parameter("fog_y", _ground_fog.position.y)
 	_ground_fog.material_override.set_shader_parameter("layer", posmod(mini(story, 0), sim.layout.size.y / sim.rows))
 

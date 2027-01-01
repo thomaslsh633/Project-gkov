@@ -45,8 +45,12 @@ float open(vec2 a, vec2 b) {
 			c.y += go.y;
 			t.y += jump.y;
 		}
-		if (shut(side) || (cell(c) & 3) == 1) {
+		if (shut(side)) {
 			return 0.0;
+		}
+		int kind = cell(c);
+		if ((kind & 3) == 1) {  // 선반(창턱 표시가 있는 벽 칸)은 뒤로는 막아도 제 윗면은 빛을 받는다
+			return min(t.x, t.y) >= 1.0 && ((kind >> 5 & 7) == 7 || (kind >> 2 & 7) == 7) ? 1.0 : 0.0;
 		}
 	}
 	return 1.0;
